@@ -12,6 +12,7 @@ import Textarea from "@/components/ui/Textarea.vue";
 import type { GuardrailCategory, ReasoningEffort } from "@/types/workflow";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
 import { useResponsesApiCapability } from "../useResponsesApiCapability";
+import { handleTemperatureInput } from "./nodeTemperature";
 
 const {
   workflowStore,
@@ -335,14 +336,15 @@ const fallbackBlocksResponses = computed((): boolean => {
         v-else
         class="space-y-2"
       >
-        <Label>Temperature</Label>
+        <Label for="agent-temperature">Temperature</Label>
         <Input
+          id="agent-temperature"
           type="number"
-          :model-value="selectedNode.data.temperature || 0.7"
+          :model-value="selectedNode.data.temperature ?? 0.7"
           min="0"
           max="2"
           step="0.1"
-          @update:model-value="updateNodeData('temperature', parseFloat($event as string))"
+          @update:model-value="handleTemperatureInput($event as string, updateNodeData)"
         />
       </div>
     </div>
