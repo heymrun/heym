@@ -1,0 +1,47 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/heymrun/heym/blob/main/docs/security/heym.openvex.json",
+  "author": "Heym <support@heym.run>",
+  "role": "Manufacturer",
+  "timestamp": "2026-11-29T00:00:00Z",
+  "version": 1,
+  "tooling": "Hand-written; reviewed with every release scan",
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2026-6653"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/heym?repository_url=ghcr.io%2Fheymrun%2Fheym",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libxml2"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "Debian's libxml2 is in the image only as a dependency of libarchive (Tesseract), shared-mime-info and libllvm19 (Mesa). None of them parses XML a Heym user supplies: Python XML parsing goes through lxml, whose wheels link their own libxml2 2.14 statically, or the standard library's expat, and the bundled Chromium does not use the system libxml2. Debian tracks the issue as no-dsa (minor issue) for trixie."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-47273"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/heym?repository_url=ghcr.io%2Fheymrun%2Fheym",
+          "subcomponents": [
+            {
+              "@id": "pkg:pypi/setuptools@70.3.0"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "setuptools 70.3.0 is reported from the SBOM of pip, which vendors only pkg_resources from it. The vulnerable PackageIndex code (setuptools.package_index) is not shipped."
+    }
+  ]
+}

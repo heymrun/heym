@@ -67,6 +67,51 @@ release.
 | Latest release / main | :white_check_mark: |
 | Older versions        | :x:                |
 
+## Supply Chain Security & Artifact Verification
+
+Official release images (`ghcr.io/heymrun/heym`) are built and pushed only by
+the `Publish Release Image` workflow
+(`.github/workflows/publish-release-image.yml`) from a `v*` tag on `main`. Every
+release image:
+
+- is signed by digest with [Sigstore Cosign](https://docs.sigstore.dev/) using
+  keyless GitHub Actions OIDC, so there is no long-lived signing key to leak;
+- ships with CycloneDX (`.cdx.json`) and SPDX (`.spdx.json`) SBOMs for
+  `linux/amd64` and `linux/arm64`, attached to its
+  [GitHub Release](https://github.com/heymrun/heym/releases) as
+  `heym-<version>-linux-<arch>.cdx.json` and `.spdx.json`, with the CycloneDX
+  SBOM also attached to the image as a signed attestation;
+- carries signed build provenance and is scanned with Trivy in the same
+  workflow;
+- ships with an OpenVEX document on the same release
+  (`heym-<version>.openvex.json`, maintained in
+  `docs/security/heym.openvex.json`) that lists scanner findings which do not
+  affect Heym, each with its justification.
+
+Images published before signing was introduced (0.0.172 and earlier) are not
+signed. Verify a release before you deploy it (Cosign v3 or later):
+
+```sh
+VERSION=0.0.173   # the release you deploy
+
+cosign verify \
+  --certificate-identity-regexp '^https://github\.com/heymrun/heym/\.github/workflows/publish-release-image\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  "ghcr.io/heymrun/heym:${VERSION}"
+
+cosign verify-attestation --type cyclonedx \
+  --certificate-identity-regexp '^https://github\.com/heymrun/heym/\.github/workflows/publish-release-image\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  "ghcr.io/heymrun/heym:${VERSION}" > heym-sbom-attestations.json
+```
+
+The build provenance can also be checked with the GitHub CLI:
+`gh attestation verify "oci://ghcr.io/heymrun/heym:${VERSION}" --repo heymrun/heym`.
+Deploy the verified digest (`ghcr.io/heymrun/heym@sha256:...`) rather than a
+tag; `latest` moves with every release. To apply our VEX statements in your own
+scans, pass the release's VEX document to your scanner, for example
+`trivy image --vex "heym-${VERSION}.openvex.json" "ghcr.io/heymrun/heym:${VERSION}"`.
+
 ## Acknowledgments
 
 We are grateful to the security researchers who responsibly disclose
