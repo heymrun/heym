@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/heym
+
 jobs:
   verify-source:
     runs-on: ubuntu-latest
@@ -32,6 +35,12 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+      digest: ${{ steps.build.outputs.digest }}
+      platforms: ${{ steps.platforms.outputs.json }}
 
     steps:
       - name: Checkout repository
@@ -60,7 +69,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/heym
+          images: ${{ env.IMAGE_NAME }}
           tags: |
             type=raw,value=${{ steps.version.outputs.value }}
             type=raw,value=latest
@@ -83,6 +92,7 @@ jobs:
             org.label-schema.schema-version=1.0
 
       - name: Build and push release image
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -91,14 +101,250 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: |
             APP_VERSION=${{ steps.version.outputs.value }}
-            HEYM_RELEASE_IMAGE=ghcr.io/${{ github.repository_owner }}/heym:${{ steps.version.outputs.value }}
+            HEYM_RELEASE_IMAGE=${{ env.IMAGE_NAME }}:${{ steps.version.outputs.value }}
             VITE_HEYM_WEB_URL=${{ vars.HEYM_WEB_URL || 'https://heym.run' }}
             OCI_SOURCE=https://github.com/heymrun/heym
             OCI_URL=https://heym.run
             OCI_DOCUMENTATION_URL=https://github.com/heymrun/heym/tree/main/docker
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          provenance: false
-          sbom: false
+          provenance: mode=max
+          sbom: true
           cache-from: type=gha,scope=release
           cache-to: type=gha,mode=max,scope=release
+
+      - name: Resolve platform digests
+        id: platforms
+        env:
+          INDEX_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          platforms="$(docker buildx imagetools inspect "${IMAGE_NAME}@${INDEX_DIGEST}" --format '{{json .Manifest}}' \
+            | jq -c '[.manifests[] | select(.platform.os == "linux") | {arch: .platform.architecture, digest}] | sort_by(.arch)')"
+          if [ "$(jq -r 'map(.arch) | join(",")' <<<"$platforms")" != "amd64,arm64" ]; then
+            echo "::error::Expected linux/amd64 and linux/arm64 manifests in ${INDEX_DIGEST}, got: ${platforms}"
+            exit 1
+          fi
+          echo "json=${platforms}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign release image by digest
+        env:
+          INDEX_DIGEST: ${{ steps.build.outputs.digest }}
+          PLATFORMS: ${{ steps.platforms.outputs.json }}
+        run: |
+          cosign sign --yes "${IMAGE_NAME}@${INDEX_DIGEST}"
+          for digest in $(jq -r '.[].digest' <<<"$PLATFORMS"); do
+            cosign sign --yes "${IMAGE_NAME}@${digest}"
+          done
+          {
+            echo "### Release image ${GITHUB_REF_NAME}"
+            echo ""
+            echo "Signed with Sigstore Cosign (keyless, GitHub OIDC):"
+            echo ""
+            echo "- index: \`${IMAGE_NAME}@${INDEX_DIGEST}\`"
+            jq -r --arg image "$IMAGE_NAME" '.[] | "- linux/\(.arch): `\($image)@\(.digest)`"' <<<"$PLATFORMS"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+  sbom:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.publish.outputs.version }}
+      PLATFORMS: ${{ needs.publish.outputs.platforms }}
+
+    steps:
+      - name: Install Syft
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+
+      - name: Generate CycloneDX and SPDX SBOMs
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+        run: |
+          mkdir -p sbom
+          for arch in $(jq -r '.[].arch' <<<"$PLATFORMS"); do
+            digest="$(jq -r --arg arch "$arch" '.[] | select(.arch == $arch) | .digest' <<<"$PLATFORMS")"
+            base="sbom/heym-${VERSION}-linux-${arch}"
+            # CycloneDX 1.7 is not readable by Trivy 0.70 and other common consumers yet.
+            "$SYFT" scan "registry:${IMAGE_NAME}@${digest}" \
+              -o "cyclonedx-json@1.6=${base}.cdx.json" \
+              -o "spdx-json=${base}.spdx.json"
+          done
+          ls -l sbom
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom/*.json
+          if-no-files-found: error
+
+  sbom-attest:
+    needs: [publish, sbom]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      VERSION: ${{ needs.publish.outputs.version }}
+      INDEX_DIGEST: ${{ needs.publish.outputs.digest }}
+      PLATFORMS: ${{ needs.publish.outputs.platforms }}
+
+    steps:
+      - name: Download SBOM artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sbom
+          path: sbom
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # Sequential on purpose: parallel attestations to the same index digest race on its referrers.
+      - name: Attach CycloneDX SBOM attestations
+        run: |
+          for arch in $(jq -r '.[].arch' <<<"$PLATFORMS"); do
+            digest="$(jq -r --arg arch "$arch" '.[] | select(.arch == $arch) | .digest' <<<"$PLATFORMS")"
+            predicate="sbom/heym-${VERSION}-linux-${arch}.cdx.json"
+            cosign attest --yes --type cyclonedx --predicate "$predicate" "${IMAGE_NAME}@${digest}"
+            cosign attest --yes --type cyclonedx --predicate "$predicate" "${IMAGE_NAME}@${INDEX_DIGEST}"
+          done
+
+  release-assets:
+    needs: sbom
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download SBOM artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sbom
+          path: sbom
+
+      - name: Add the VEX document
+        run: cp docs/security/heym.openvex.json "sbom/heym-${GITHUB_REF_NAME#v}.openvex.json"
+
+      - name: Attach SBOMs and VEX to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::No GitHub Release exists for ${RELEASE_TAG}. Publish the release, then re-run this job."
+            exit 1
+          fi
+          gh release upload "$RELEASE_TAG" sbom/*.json --clobber
+
+  scan:
+    needs: publish
+    name: scan (linux/${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.publish.outputs.platforms) }}
+    env:
+      IMAGE_REF: ghcr.io/${{ github.repository_owner }}/heym@${{ matrix.digest }}
+      REPORT: trivy-linux-${{ matrix.arch }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Scan release image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: remote
+          TRIVY_VEX: docs/security/heym.openvex.json
+          TRIVY_SHOW_SUPPRESSED: "true"
+        with:
+          image-ref: ${{ env.IMAGE_REF }}
+          scanners: vuln
+          format: json
+          output: ${{ env.REPORT }}.json
+          exit-code: "0"
+          timeout: 20m
+
+      - name: Convert CRITICAL and HIGH findings to SARIF
+        run: trivy convert --format sarif --severity CRITICAL,HIGH --output "${REPORT}.sarif" "${REPORT}.json"
+
+      # A tag ref is hidden from the default Security view; verify-source proved this commit is on main.
+      - name: Upload SARIF to code scanning
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ${{ env.REPORT }}.sarif
+          category: trivy-release-image-linux-${{ matrix.arch }}
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          sha: ${{ github.sha }}
+
+      - name: Summarize findings
+        env:
+          PLATFORM: linux/${{ matrix.arch }}
+        run: |
+          jq -r --arg platform "$PLATFORM" --arg image "$IMAGE_REF" '
+            def count(sev): map(select(.Severity == sev)) | length;
+            ([.Results[]?.Vulnerabilities[]?] | unique_by([.VulnerabilityID, .PkgName, .InstalledVersion])) as $all
+            | ($all | map(select(.Severity == "CRITICAL" or .Severity == "HIGH")) | sort_by(.Severity, .VulnerabilityID)) as $top
+            | ([.Results[]?.ExperimentalModifiedFindings[]?] | unique_by([.Finding.VulnerabilityID, .Finding.PkgName])) as $vex
+            | "### Trivy: \($platform)", "", "`\($image)`", "",
+              "| CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN |",
+              "| --- | --- | --- | --- | --- |",
+              "| \($all | count("CRITICAL")) | \($all | count("HIGH")) | \($all | count("MEDIUM")) | \($all | count("LOW")) | \($all | count("UNKNOWN")) |",
+              "",
+              if ($top | length) == 0 then "No CRITICAL or HIGH findings."
+              else
+                "**CRITICAL and HIGH findings** (\($top | length), first 50 shown):", "",
+                "| Severity | ID | Package | Installed | Fixed |",
+                "| --- | --- | --- | --- | --- |",
+                ($top[:50][] | "| \(.Severity) | \(.VulnerabilityID) | \(.PkgName) | \(.InstalledVersion) | \(.FixedVersion // "none") |")
+              end,
+              "",
+              "**Suppressed by VEX** (`docs/security/heym.openvex.json`): \($vex | length)",
+              ($vex[] | "- \(.Finding.Severity) \(.Finding.VulnerabilityID) in \(.Finding.PkgName): \(.Status), \(.Statement // "no justification")")
+          ' "${REPORT}.json" >> "$GITHUB_STEP_SUMMARY"
+          flagged="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL" or .Severity == "HIGH")] | unique_by([.VulnerabilityID, .PkgName, .InstalledVersion]) | length' "${REPORT}.json")"
+          if [ "$flagged" -gt 0 ]; then
+            echo "::warning title=Trivy ${PLATFORM}::${flagged} CRITICAL or HIGH findings in the release image. See the job summary and code scanning alerts."
+          fi
+
+      - name: Upload Trivy report
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.REPORT }}
+          path: |
+            ${{ env.REPORT }}.json
+            ${{ env.REPORT }}.sarif
+          if-no-files-found: error
