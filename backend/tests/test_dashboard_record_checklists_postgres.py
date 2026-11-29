@@ -3,6 +3,7 @@
 import asyncio
 import unittest
 import uuid
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from sqlalchemy import delete, select, text
@@ -13,7 +14,11 @@ from app.api import dashboards as dash_api
 from app.api import workflows as workflows_api
 from app.config import settings
 from app.db.models import Dashboard, DashboardWidget, User, Workflow, WorkflowVersion
-from app.models.dashboard_schemas import MarkdownTaskToggleRequest, MarkdownTaskUpdateRequest
+from app.models.dashboard_schemas import (
+    MarkdownTaskToggleRequest,
+    MarkdownTaskUpdateRequest,
+    WidgetDataResponse,
+)
 from app.models.schemas import RevertVersionRequest, WorkflowUpdate
 
 CHECKLIST = "- [ ] Call\n- [ ] Invoice"
@@ -190,6 +195,26 @@ class DetailPageChecklistPostgresTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*ticks)
 
         self.assertEqual(await self._shown("ACME-1"), "- [x] Call\n- [x] Invoice")
+
+    async def test_a_tick_saved_while_another_draws_its_chart_is_shown(self) -> None:
+        # The second tick commits after the first one's write, before the first one's chart.
+        compute = dash_api.compute_widget_data
+        interleaved = False
+
+        async def second_tick_lands_first(*args: Any, **kwargs: Any) -> WidgetDataResponse:
+            nonlocal interleaved
+            if kwargs.get("force") and not interleaved:
+                interleaved = True
+                await self._toggle(1, "ACME-1")
+            return await compute(*args, **kwargs)
+
+        with patch.object(dash_api, "compute_widget_data", second_tick_lands_first):
+            await self._toggle(0, "ACME-1")
+
+        self.assertTrue(interleaved)
+        both = "- [x] Call\n- [x] Invoice"
+        self.assertEqual((await self._chart_data())["recordData"], {"ACME-1": {"text": both}})
+        self.assertEqual(await self._shown("ACME-1"), both)
 
     async def test_other_saves_keep_the_records_checklists(self) -> None:
         await self._toggle(0, "ACME-1")

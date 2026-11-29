@@ -381,7 +381,13 @@ async def compute_widget_data(
     detail page's ``?record=`` value, already checked against the dashboard's record
     format; the workflow reads it as ``$page.record`` and its chart is cached per record.
     """
-    wf_result = await db.execute(select(Workflow).where(Workflow.id == widget.workflow_id))
+    # Read the row again even when the session holds it: the cache's version token comes from
+    # the row, and nodes the session kept would cache an older chart under a newer version.
+    wf_result = await db.execute(
+        select(Workflow)
+        .where(Workflow.id == widget.workflow_id)
+        .execution_options(populate_existing=True)
+    )
     workflow = wf_result.scalar_one_or_none()
     if workflow is None:
         return WidgetDataResponse(
