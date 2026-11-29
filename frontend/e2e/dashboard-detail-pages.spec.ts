@@ -422,3 +422,52 @@ test("a task list with Windows line endings shows and toggles every checkbox", a
     await deleteDashboard(page, dashboardId);
   }
 });
+
+test("a checklist ticked on a detail page stays with that record", async ({ page }) => {
+  const stamp = Date.now();
+  const dashboardId = await createDashboard(page, `Customer checklist ${stamp}`);
+
+  try {
+    const widget = await createWidget(
+      page,
+      dashboardId,
+      "Next steps",
+      "text",
+      [
+        {
+          id: "chart",
+          type: "chartOutput",
+          position: { x: 0, y: 0 },
+          data: { label: "steps", chartType: "text", text: "- [ ] Call\n- [ ] Invoice" },
+        },
+      ],
+      [],
+    );
+    const boxes = page.getByRole("checkbox");
+    const open = async (record: string | null): Promise<void> => {
+      const query = record === null ? "" : `&record=${record}`;
+      await page.goto(`/?tab=dashboard&dashboard=${dashboardId}${query}`);
+      await expect(boxes).toHaveCount(2, { timeout: 20_000 });
+    };
+
+    await open("ACME-1");
+    const saved = page.waitForResponse((response) =>
+      response.url().includes(`/api/dashboards/widgets/${widget.id}/markdown-task-toggle`),
+    );
+    await boxes.nth(1).click();
+    const response = await saved;
+    expect(response.ok()).toBeTruthy();
+    expect(response.request().postDataJSON()).toEqual({ line_index: 1, record: "ACME-1" });
+    await expect(boxes.nth(1)).toHaveAttribute("aria-checked", "true");
+
+    await open("GLOBEX-2");
+    await expect(boxes.nth(1)).toHaveAttribute("aria-checked", "false");
+    await open(null);
+    await expect(boxes.nth(1)).toHaveAttribute("aria-checked", "false");
+    await open("ACME-1");
+    await expect(boxes.nth(1)).toHaveAttribute("aria-checked", "true");
+    await expect(boxes.nth(0)).toHaveAttribute("aria-checked", "false");
+  } finally {
+    await deleteDashboard(page, dashboardId);
+  }
+});

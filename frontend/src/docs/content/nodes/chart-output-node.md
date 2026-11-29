@@ -118,13 +118,17 @@ Use GitHub-flavored markdown task list syntax in the static `text` field:
 - [ ] Option 3
 ```
 
-On the [Dashboard](../tabs/dashboard-tab.md), checkboxes render as clickable controls (dark and light mode friendly). Toggling a checkbox updates the widget workflow's `text` field and persists across refreshes.
+On the [Dashboard](../tabs/dashboard-tab.md), checkboxes render as clickable controls (dark and light mode friendly). Toggling a checkbox updates the widget workflow's `text` field (on a detail page, that record's checklist) and persists across refreshes.
 
 **Inline editing:** double-click a task item's label to edit it in place. Press Enter or click away to save; press Escape to cancel. Clear the label completely to remove that item from the list.
 
 **Links in task items:** when a label contains a markdown link (`[title](url)`), clicking the link opens the URL without toggling the checkbox. Click elsewhere on the row to toggle.
 
-**Static text only:** interactivity requires GFM task list syntax (`- [ ]` / `- [x]`). Plain dynamic status messages without task items stay read-only. When markdown comes from `valueField`, the first toggle copies it into the static `text` field so changes persist.
+**Static text only:** interactivity requires GFM task list syntax (`- [ ]` / `- [x]`). Plain dynamic status messages without task items stay read-only. On the dashboard opened without a record, when markdown comes from `valueField`, the first toggle copies it into the static `text` field so changes persist.
+
+**On a detail page:** on a dashboard opened with a record (see [Detail pages](#detail-pages-pagerecord)), ticks and edits are saved for that record only. The first tick on a record starts from what its page shows, ticks already saved in `text` included; after that the record shows its own checklist instead of the computed markdown, whether that came from `text` or `valueField`. The workflow's `text` and `valueField` do not change, so the dashboard without a record and every other record keep what they show. A record nobody has ticked yet shows the same as before.
+
+Heym keeps these checklists on the Chart Output node as `recordData`, one entry per record (`{"ACME-1": {"text": "- [x] Call"}}`). Only checkbox ticks and edits write it: a save from the canvas, an AI fine-tune, a revert or Edit History keeps the stored value, and the workflow the AI reads leaves it out.
 
 ### Numbered lists
 

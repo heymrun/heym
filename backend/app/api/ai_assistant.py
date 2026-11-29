@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from openai import OpenAI
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -205,6 +205,11 @@ from app.services.run_history import record_run_history
 from app.services.schedule_range import resolve_schedule_tool_range
 from app.services.ssrf_guard import SsrfBlockedError
 from app.services.timezone_utils import get_configured_timezone
+from app.services.widget_record_data import (
+    keep_stored_record_data,
+    without_record_data,
+    workflow_without_record_data,
+)
 from app.services.workflow_access import explicit_workflow_share_ids, user_can_write_workflow
 from app.services.workflow_dsl_prompt import (
     CLARIFY_PROTOCOL_PROMPT,
@@ -275,12 +280,24 @@ class AIAssistantRequest(BaseModel):
     target_node_id: str | None = None
     target_node_doc: str | None = None
 
+    @field_validator("current_workflow")
+    @classmethod
+    def _drop_record_data(cls, value: dict | None) -> dict | None:
+        """The canvas's workflow reaches the model without per-record checklists."""
+        return workflow_without_record_data(value)
+
 
 class AnalyzeWorkflowRequest(BaseModel):
     credential_id: uuid.UUID
     model: str
     current_workflow: dict | None = None
     execution_log: dict | None = None
+
+    @field_validator("current_workflow")
+    @classmethod
+    def _drop_record_data(cls, value: dict | None) -> dict | None:
+        """The canvas's workflow reaches the model without per-record checklists."""
+        return workflow_without_record_data(value)
 
 
 class FileAttachment(BaseModel):
@@ -1986,7 +2003,7 @@ def _build_workflow_editor_user_message(
         "id": str(workflow.id),
         "name": workflow.name,
         "description": workflow.description or "",
-        "nodes": workflow.nodes or [],
+        "nodes": without_record_data(workflow.nodes or []),
         "edges": workflow.edges or [],
     }
     parts = [
@@ -2043,7 +2060,7 @@ def _build_saved_workflow_payload(
             "name": workflow.name,
             "description": workflow.description,
             "url": f"/workflows/{workflow.id}",
-            "nodes": nodes,
+            "nodes": without_record_data(nodes),
             "edges": edges,
         },
         "input_fields": [field.model_dump(by_alias=True) for field in input_fields],
@@ -2360,7 +2377,8 @@ async def edit_and_run_generated_workflow_tool(
         )
         if table_pass.needs:
             return json.dumps(requires_data_table_payload(table_pass.needs))
-        nodes = table_pass.nodes
+        # Per-record checklists are written only by the dashboards' markdown-task endpoints.
+        nodes = keep_stored_record_data(table_pass.nodes, old_nodes)
         edges = workflow_config["edges"]
         workflow.name = workflow_config["name"]
         workflow.description = workflow_config["description"]
@@ -2956,7 +2974,7 @@ def _build_workflow_content_summary(workflow: Workflow) -> dict[str, Any]:
 
 def _build_workflow_full_dsl(workflow: Workflow) -> dict[str, Any]:
     """Return full workflow DSL (nodes + edges with all data) for detailed queries."""
-    nodes = workflow.nodes if isinstance(workflow.nodes, list) else []
+    nodes = without_record_data(workflow.nodes) if isinstance(workflow.nodes, list) else []
     edges = workflow.edges if isinstance(workflow.edges, list) else []
     return {
         "name": workflow.name,

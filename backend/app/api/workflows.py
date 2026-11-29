@@ -169,6 +169,7 @@ from app.services.run_history_list import (
 from app.services.run_history_list import filters_to_workflow_runs as filters_to_workflow_runs
 from app.services.run_history_meta import workflow_run_meta
 from app.services.user_lookup import find_user_by_email
+from app.services.widget_record_data import keep_stored_record_data
 from app.services.workflow_access import (
     PERMISSION_WRITE,
     disable_alerts_without_access,
@@ -2048,7 +2049,10 @@ async def update_workflow(
     old_cache_ttl_seconds = workflow.cache_ttl_seconds
     old_rate_limit_requests = workflow.rate_limit_requests
     old_rate_limit_window_seconds = workflow.rate_limit_window_seconds
-    sanitized_nodes = _sanitize_invalid_unicode(workflow_data.nodes)
+    # Per-record checklists are written only by the dashboards' markdown-task endpoints.
+    sanitized_nodes = keep_stored_record_data(
+        _sanitize_invalid_unicode(workflow_data.nodes), old_nodes
+    )
     sanitized_edges = _sanitize_invalid_unicode(workflow_data.edges)
     sanitized_sse_node_config = _sanitize_invalid_unicode(workflow_data.sse_node_config)
 
@@ -2763,7 +2767,10 @@ async def revert_workflow_to_version(
             detail="Revert confirmation required",
         )
 
-    reverted_nodes = _sanitize_invalid_unicode(version.nodes)
+    # A version's per-record checklists are older than the stored ones, which stay.
+    reverted_nodes = keep_stored_record_data(
+        _sanitize_invalid_unicode(version.nodes), workflow.nodes
+    )
     reverted_edges = _sanitize_invalid_unicode(version.edges)
     if getattr(workflow, "kind", None) == "dashboard_widget":
         blocked_error = dashboard_widget_blocked_nodes_error(reverted_nodes)

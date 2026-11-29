@@ -130,6 +130,12 @@ from app.services.widget_page_record import (
     open_detail_page_context,
     repair_page_record_paths,
 )
+from app.services.widget_record_data import (
+    keep_stored_record_data,
+    stored_record_text,
+    with_record_text,
+    without_record_data,
+)
 from app.services.widget_title import widget_title
 from app.services.workflow_access import revoke_execution_tokens_without_access
 from app.services.workflow_dsl_prompt import build_assistant_prompt
@@ -727,13 +733,61 @@ def _validate_text_task_widget(workflow: Workflow, payload: dict[str, Any]) -> s
     return str(displayed_text)
 
 
+def _check_page_record(record: str | None, dashboard: Dashboard) -> None:
+    """Refuse a detail page record the dashboard does not accept, as the data endpoint does."""
+    if record is not None and not is_valid_record(record, dashboard.record_format):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="This page does not accept that record",
+        )
+
+
+async def _lock_widget_workflow(db: AsyncSession, widget: DashboardWidget) -> Workflow:
+    """The widget's workflow, read again and locked until the checkbox edit commits.
+
+    Two quick ticks can reach different instances; the lock makes the second one start
+    from what the first one saved instead of overwriting it.
+    """
+    wf_result = await db.execute(
+        select(Workflow)
+        .where(Workflow.id == widget.workflow_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    workflow = wf_result.scalar_one_or_none()
+    if workflow is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
+    return workflow
+
+
+def _displayed_task_text(workflow: Workflow, payload: dict[str, Any], record: str | None) -> str:
+    """The checklist the edit starts from, checked like ``_validate_text_task_widget``.
+
+    On a detail page that is the record's saved checklist when it has one, else what the
+    page shows, so ticks already saved in ``text`` carry over to the record's first tick.
+    """
+    if record is not None:
+        ticked = stored_record_text(workflow.nodes, record)
+        if ticked is not None:
+            payload = {**payload, "text": ticked, "text_interactive": True}
+    return _validate_text_task_widget(workflow, payload)
+
+
 async def _apply_markdown_text_to_widget(
     db: AsyncSession,
     widget: DashboardWidget,
     workflow: Workflow,
     run_as_user_id: uuid.UUID,
     updated_text: str,
+    record: str | None = None,
 ) -> WidgetDataResponse:
+    if record is not None:
+        # A detail page's checklist is that record's: `text` and `valueField` stay as they are.
+        workflow.nodes = with_record_text(workflow.nodes, record, updated_text)
+        flag_modified(workflow, "nodes")
+        await db.commit()
+        await db.refresh(widget)
+        return await compute_widget_data(db, widget, run_as_user_id, force=True, record=record)
     nodes = list(workflow.nodes or [])
     for index, node in enumerate(nodes):
         if isinstance(node, dict) and node.get("type") == "chartOutput":
@@ -1329,11 +1383,13 @@ async def toggle_markdown_task(
     db: AsyncSession = Depends(get_db),
 ) -> WidgetDataResponse:
     widget, dashboard, _ = await _load_widget_for_user(db, widget_id, current_user, write=True)
-    workflow = await _load_widget_workflow(db, widget)
+    _check_page_record(body.record, dashboard)
 
-    current = await compute_widget_data(db, widget, dashboard.owner_id, force=False)
-    payload = current.payload or {}
-    displayed_text = _validate_text_task_widget(workflow, payload)
+    current = await compute_widget_data(
+        db, widget, dashboard.owner_id, force=False, record=body.record
+    )
+    workflow = await _lock_widget_workflow(db, widget)
+    displayed_text = _displayed_task_text(workflow, current.payload or {}, body.record)
 
     try:
         updated_text = toggle_task_item(displayed_text, body.line_index)
@@ -1341,7 +1397,7 @@ async def toggle_markdown_task(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     return await _apply_markdown_text_to_widget(
-        db, widget, workflow, dashboard.owner_id, updated_text
+        db, widget, workflow, dashboard.owner_id, updated_text, body.record
     )
 
 
@@ -1353,11 +1409,13 @@ async def update_markdown_task(
     db: AsyncSession = Depends(get_db),
 ) -> WidgetDataResponse:
     widget, dashboard, _ = await _load_widget_for_user(db, widget_id, current_user, write=True)
-    workflow = await _load_widget_workflow(db, widget)
+    _check_page_record(body.record, dashboard)
 
-    current = await compute_widget_data(db, widget, dashboard.owner_id, force=False)
-    payload = current.payload or {}
-    displayed_text = _validate_text_task_widget(workflow, payload)
+    current = await compute_widget_data(
+        db, widget, dashboard.owner_id, force=False, record=body.record
+    )
+    workflow = await _lock_widget_workflow(db, widget)
+    displayed_text = _displayed_task_text(workflow, current.payload or {}, body.record)
 
     try:
         updated_text = update_or_remove_task_item(displayed_text, body.line_index, body.text)
@@ -1365,7 +1423,7 @@ async def update_markdown_task(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     return await _apply_markdown_text_to_widget(
-        db, widget, workflow, dashboard.owner_id, updated_text
+        db, widget, workflow, dashboard.owner_id, updated_text, body.record
     )
 
 
@@ -1604,7 +1662,7 @@ def widget_workflow_snapshot(workflow: Workflow) -> dict[str, Any]:
     return {
         "name": workflow.name,
         "description": workflow.description,
-        "nodes": workflow.nodes,
+        "nodes": without_record_data(workflow.nodes),
         "edges": workflow.edges,
     }
 
@@ -1666,7 +1724,7 @@ async def apply_refined_widget(
             old_edges=workflow.edges or [],
         )
 
-    workflow.nodes = nodes
+    workflow.nodes = keep_stored_record_data(nodes, workflow.nodes)
     workflow.edges = edges
     widget.chart_type = (chart_node.get("data") or {}).get("chartType", widget.chart_type)
     # Invalidate the widget cache so the next load recomputes with the new workflow.
@@ -1768,7 +1826,7 @@ async def revert_widget(
     chart = WidgetActionGraph(nodes, edges).render_chart()
 
     await add_workflow_version(db, workflow, WorkflowSnapshot.capture(workflow), current_user.id)
-    workflow.nodes = nodes
+    workflow.nodes = keep_stored_record_data(nodes, workflow.nodes)
     workflow.edges = edges
     if chart is not None:
         widget.chart_type = (chart.get("data") or {}).get("chartType", widget.chart_type)

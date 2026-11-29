@@ -102,6 +102,7 @@ from app.services.skill_apply import (
     unchanged_edits,
 )
 from app.services.skill_archive import SkillBundle, decode_zip_payload, read_zip
+from app.services.widget_record_data import keep_stored_record_data
 from app.services.workflow_access import user_can_write_workflow
 from app.services.workflow_dsl_prompt import build_assistant_prompt, workflow_dsl_reference
 from app.services.workflow_save import (
@@ -595,6 +596,8 @@ class ChatBuildSession:
                 if not any(node.get("type") == "chartOutput" for node in nodes):
                     return tool_error(DASHBOARD_WIDGET_NEEDS_CHART_ERROR)
             before = WorkflowSnapshot.capture(existing)
+            # Per-record checklists are written only by the dashboards' markdown-task endpoints.
+            nodes = keep_stored_record_data(nodes, before.nodes)
             existing.name = config["name"]
             existing.description = config["description"]
             existing.nodes = nodes
@@ -802,6 +805,7 @@ class ChatBuildSession:
         version_number: int | None = None
         if existing is not None:
             before = WorkflowSnapshot.capture(existing)
+            nodes = keep_stored_record_data(nodes, before.nodes)
             existing.nodes = nodes
             existing.edges = edges
             if before.nodes != nodes or before.edges != edges:

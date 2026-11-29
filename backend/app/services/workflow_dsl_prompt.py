@@ -5992,6 +5992,8 @@ def build_assistant_prompt(
     """The AI Builder prompt; without `include_reference`, only the parts that vary per user."""
     import json
 
+    from app.services.widget_record_data import without_record_data
+
     prompt = workflow_dsl_reference() if include_reference else ""
 
     if user_rules and user_rules.strip():
@@ -6084,7 +6086,7 @@ def build_assistant_prompt(
             {
                 "name": current_workflow.get("name", ""),
                 "description": current_workflow.get("description", ""),
-                "nodes": current_workflow.get("nodes", []),
+                "nodes": without_record_data(current_workflow.get("nodes", [])),
                 "edges": current_workflow.get("edges", []),
             },
             ensure_ascii=False,
