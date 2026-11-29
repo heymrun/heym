@@ -14,17 +14,38 @@ const emit = defineEmits<{
 }>();
 
 function clamp(value: number): number {
-  return Math.max(props.min, Math.min(props.max, value));
+  const min = props.min ?? 1;
+  const max = props.max ?? 20;
+  return Math.max(min, Math.min(max, value));
+}
+
+function isValidIntegerInput(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed === "") return false;
+  return /^[+-]?\d+$/.test(trimmed);
 }
 
 function onInput(event: Event): void {
-  const parsed = parseInt((event.target as HTMLInputElement).value, 10);
-  if (!Number.isNaN(parsed)) emit("update:modelValue", clamp(parsed));
+  const raw = (event.target as HTMLInputElement).value;
+  if (!isValidIntegerInput(raw)) {
+    return;
+  }
+  const parsed = Number(raw.trim());
+  if (Number.isSafeInteger(parsed)) {
+    emit("update:modelValue", clamp(parsed));
+  }
 }
 
 function onBlur(event: Event): void {
   (event.target as HTMLInputElement).value = String(props.modelValue);
 }
+
+defineExpose({
+  clamp,
+  isValidIntegerInput,
+  onInput,
+  onBlur,
+});
 </script>
 
 <template>

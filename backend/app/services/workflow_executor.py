@@ -85,6 +85,7 @@ from app.services.websocket_utils import (
 )
 from app.services.widget_actions import WidgetAction, WidgetActionGraph
 from app.services.workflow_branch_routing import WorkflowBranchRoutingMixin
+from app.services.workflow_retry import resolve_node_retry_parameters
 
 logger = logging.getLogger(__name__)
 
@@ -7209,9 +7210,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         node_data = node.get("data", {})
         node_label = node_data.get("label", node_id)
 
-        retry_enabled = node_data.get("retryEnabled", False)
-        retry_max_attempts = node_data.get("retryMaxAttempts", 3) if retry_enabled else 1
-        retry_wait_seconds = node_data.get("retryWaitSeconds", 5) if retry_enabled else 0
+        retry_max_attempts, retry_wait_seconds = resolve_node_retry_parameters(node_data)
         on_error_enabled = node_data.get("onErrorEnabled", False)
 
         last_error = None
