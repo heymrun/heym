@@ -149,7 +149,7 @@ export type SSEChunk =
   | { type: 'workflow_created'; workflow: WorkflowPreview; message_id?: string }
   | { type: 'eval_suite_saved'; suite_id: string; suite_name: string; suite_type: 'prompt' | 'agent'; suite_url: string; message_id?: string }
   | { type: 'title'; title: string }
-  | { type: 'assistant_done'; message_id?: string; paused_for_clarification?: boolean; cancelled?: boolean }
+  | { type: 'assistant_done'; message_id?: string; paused_for_clarification?: boolean; cancelled?: boolean; created_at?: string }
   | { type: 'queued_message_created'; queued_message: QueuedMessage }
   | { type: 'queued_message_updated'; queued_message: QueuedMessage }
   | { type: 'queued_message_deleted'; queued_message_id: string }

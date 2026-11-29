@@ -28,6 +28,7 @@ import ChatContextChips from "@/components/Chat/ChatContextChips.vue";
 import ChatEvalSuiteCards from "@/components/Chat/ChatEvalSuiteCards.vue";
 import ChatMessageEditor from "@/components/Chat/ChatMessageEditor.vue";
 import ChatMessageQueue from "@/components/Chat/ChatMessageQueue.vue";
+import ChatMessageTime from "@/components/Chat/ChatMessageTime.vue";
 import ReadonlyCanvasPreview from "@/components/Canvas/ReadonlyCanvasPreview.vue";
 import Button from "@/components/ui/Button.vue";
 import ClarifyCard from "@/components/ui/ClarifyCard.vue";
@@ -52,6 +53,7 @@ import {
 import { editableMessage, editedMessageContent } from "@/lib/chatMessageEdit";
 import { estimateTokens } from "@/lib/contextEstimator";
 import { markdownToPlainText, renderMarkdown } from "@/lib/markdown";
+import { replyStartedAt } from "@/lib/messageTime";
 import { aiApi, getErrorDetail } from "@/services/api";
 import { useChatModelSelection } from "@/composables/useChatModelSelection";
 import { useDictation } from "@/composables/useDictation";
@@ -992,7 +994,7 @@ onUnmounted(() => {
           </div>
         </div>
         <div
-          v-for="msg in messages"
+          v-for="(msg, msgIndex) in messages"
           :key="msg.id"
           :class="['flex gap-3', msg.role === 'user' ? 'justify-end' : 'justify-start']"
         >
@@ -1014,197 +1016,211 @@ onUnmounted(() => {
             @save="(text: string) => saveMessageEdit(msg, text)"
             @cancel="cancelMessageEdit"
           />
+          <!-- The bubble and, under it, when it was sent or received. -->
           <div
             v-else
             :class="[
-              'group/message relative min-w-0 rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words',
+              'flex min-w-0 flex-col gap-1',
               msg.workflowPreview ? 'w-[min(92%,920px)] max-w-[920px]' : 'max-w-[88%] sm:max-w-[72%]',
-              msg.role === 'user'
-                ? 'bg-primary text-primary-foreground rounded-tr-sm pr-[6.25rem] sm:pr-4'
-                : 'bg-muted text-foreground rounded-tl-sm pr-[4.25rem]'
+              msg.role === 'user' ? 'items-end' : 'items-start',
             ]"
           >
-            <!-- On wider screens a question's actions sit outside the bubble, to its left,
-                 so a short question keeps a short bubble. -->
             <div
               :class="[
-                'absolute right-1.5 top-1.5 flex items-center',
+                'group/message relative min-w-0 max-w-full rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words',
+                msg.workflowPreview ? 'w-full' : '',
                 msg.role === 'user'
-                  ? 'sm:right-full sm:pr-1.5 sm:text-muted-foreground'
-                  : '',
+                  ? 'bg-primary text-primary-foreground rounded-tr-sm pr-[6.25rem] sm:pr-4'
+                  : 'bg-muted text-foreground rounded-tl-sm pr-[4.25rem]'
               ]"
-              data-testid="chat-message-actions"
             >
-              <button
-                type="button"
-                class="flex h-7 w-7 items-center justify-center rounded-lg text-current opacity-60 transition-opacity hover:bg-black/10 sm:opacity-0 sm:group-hover/message:opacity-70 hover:opacity-100"
-                :title="tts.playingId.value === msg.id ? 'Stop' : 'Read aloud'"
-                :aria-label="tts.playingId.value === msg.id ? 'Stop reading' : 'Read message aloud'"
-                @click="readMessageAloud(msg)"
-              >
-                <Square
-                  v-if="tts.playingId.value === msg.id"
-                  class="w-3.5 h-3.5"
-                />
-                <Volume2
-                  v-else
-                  class="w-3.5 h-3.5"
-                />
-              </button>
-              <button
-                v-if="msg.role === 'user'"
-                type="button"
-                class="flex h-7 w-7 items-center justify-center rounded-lg text-current opacity-60 transition-opacity hover:bg-black/10 hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 sm:opacity-0 sm:group-hover/message:opacity-70 sm:disabled:opacity-0 sm:group-hover/message:disabled:opacity-30"
-                :title="isThisConvStreaming ? 'Wait for the reply to finish to edit' : 'Edit'"
-                aria-label="Edit message"
-                data-testid="chat-message-edit"
-                :disabled="isThisConvStreaming"
-                @click="startMessageEdit(msg)"
-              >
-                <Pencil class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                class="flex h-7 w-7 items-center justify-center rounded-lg text-current opacity-60 transition-opacity hover:bg-black/10 sm:opacity-0 sm:group-hover/message:opacity-70 hover:opacity-100"
-                :title="copiedMessageId === msg.id ? 'Copied' : 'Copy'"
-                :aria-label="copiedMessageId === msg.id ? 'Copied' : 'Copy message'"
-                @click="copyMessage(msg)"
-              >
-                <Check
-                  v-if="copiedMessageId === msg.id"
-                  class="w-3.5 h-3.5"
-                />
-                <Copy
-                  v-else
-                  class="w-3.5 h-3.5"
-                />
-              </button>
-            </div>
-            <div
-              v-if="msg.role === 'assistant' && msg.tool_calls && msg.tool_calls.length > 0"
-              class="mb-2 flex flex-col gap-1.5"
-            >
-              <template
-                v-for="tc in msg.tool_calls"
-                :key="tc.id"
-              >
-                <!-- eslint-disable vue/no-v-html -->
-                <div
-                  v-if="tc.narration"
-                  class="chat-markdown my-1"
-                  data-testid="chat-tool-narration"
-                  v-html="renderMarkdown(tc.narration)"
-                />
-                <!-- eslint-enable vue/no-v-html -->
-                <ChatToolCall :tool-call="tc" />
-              </template>
-            </div>
-            <!-- eslint-disable vue/no-v-html -->
-            <div
-              class="chat-markdown"
-              @click="handleMarkdownImageClick"
-              v-html="renderMarkdown(clarifyFor(msg) ? stripClarifyBlock(msg.content) : messageText(msg))"
-            />
-            <!-- eslint-enable vue/no-v-html -->
-            <ChatContextChips
-              v-if="messageContextItems(msg).length > 0"
-              class="mt-2"
-              :items="messageContextItems(msg)"
-              variant="message"
-            />
-            <ClarifyCard
-              v-if="clarifyFor(msg)"
-              :questions="clarifyFor(msg)!"
-              :disabled="answeredClarify.has(msg.id)"
-              @submit="(answers: ClarifyAnswer[]) => handleClarifySubmit(msg.id, clarifyFor(msg)!, answers)"
-            />
-            <div
-              v-if="msg.images && msg.images.length > 0"
-              class="mt-2 flex flex-wrap gap-2"
-            >
-              <img
-                v-for="(imgSrc, index) in msg.images"
-                :key="`${msg.id}-${index}`"
-                :src="imgSrc"
-                alt="Generated image"
-                class="max-h-48 max-w-full rounded-lg object-contain cursor-zoom-in border border-border/30 hover:border-border/60 transition-colors"
-                @click.stop="openImageLightbox(imgSrc, msg.images)"
-              >
-            </div>
-            <div
-              v-if="msg.workflowPreview"
-              class="mt-3 overflow-hidden rounded-xl border border-border/50 bg-background/70"
-            >
-              <div class="flex flex-col gap-2 border-b border-border/50 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-                <div class="min-w-0">
-                  <p class="truncate text-sm font-semibold">
-                    {{ msg.workflowPreview.name }}
-                  </p>
-                  <p
-                    v-if="msg.workflowPreview.description"
-                    class="line-clamp-2 text-xs text-muted-foreground"
-                  >
-                    {{ msg.workflowPreview.description }}
-                  </p>
-                </div>
-                <div class="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    class="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border/60 bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
-                    @click="runWorkflowFromCard(msg.workflowPreview)"
-                  >
-                    <Play class="h-3.5 w-3.5" />
-                    Run
-                  </button>
-                  <a
-                    :href="msg.workflowPreview.url"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border/60 bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-                  >
-                    <ExternalLink class="h-3.5 w-3.5" />
-                    Open workflow
-                  </a>
-                </div>
-              </div>
+              <!-- On wider screens a question's actions sit outside the bubble, to its left,
+                   so a short question keeps a short bubble. -->
               <div
                 :class="[
-                  'min-h-0 w-full transition-[height] duration-200',
-                  hasWorkflowPreviewSelection(msg.workflowPreview) ? 'h-[30rem] lg:h-64' : 'h-64',
+                  'absolute right-1.5 top-1.5 flex items-center',
+                  msg.role === 'user'
+                    ? 'sm:right-full sm:pr-1.5 sm:text-muted-foreground'
+                    : '',
                 ]"
+                data-testid="chat-message-actions"
               >
-                <ReadonlyCanvasPreview
-                  :nodes="msg.workflowPreview.nodes"
-                  :edges="msg.workflowPreview.edges"
-                  :flow-key="msg.workflowPreview.id"
-                  :selected-node="selectedWorkflowPreviewNodes[msg.workflowPreview.id] ?? null"
-                  empty-message="No workflow preview"
-                  :show-mini-map="false"
-                  :show-controls="false"
-                  :max-zoom="1.1"
-                  :background-gap="28"
-                  :framed="false"
-                  @update:selected-node="(node) => setWorkflowPreviewSelection(msg.workflowPreview!.id, node)"
-                />
+                <button
+                  type="button"
+                  class="flex h-7 w-7 items-center justify-center rounded-lg text-current opacity-60 transition-opacity hover:bg-black/10 sm:opacity-0 sm:group-hover/message:opacity-70 hover:opacity-100"
+                  :title="tts.playingId.value === msg.id ? 'Stop' : 'Read aloud'"
+                  :aria-label="tts.playingId.value === msg.id ? 'Stop reading' : 'Read message aloud'"
+                  @click="readMessageAloud(msg)"
+                >
+                  <Square
+                    v-if="tts.playingId.value === msg.id"
+                    class="w-3.5 h-3.5"
+                  />
+                  <Volume2
+                    v-else
+                    class="w-3.5 h-3.5"
+                  />
+                </button>
+                <button
+                  v-if="msg.role === 'user'"
+                  type="button"
+                  class="flex h-7 w-7 items-center justify-center rounded-lg text-current opacity-60 transition-opacity hover:bg-black/10 hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 sm:opacity-0 sm:group-hover/message:opacity-70 sm:disabled:opacity-0 sm:group-hover/message:disabled:opacity-30"
+                  :title="isThisConvStreaming ? 'Wait for the reply to finish to edit' : 'Edit'"
+                  aria-label="Edit message"
+                  data-testid="chat-message-edit"
+                  :disabled="isThisConvStreaming"
+                  @click="startMessageEdit(msg)"
+                >
+                  <Pencil class="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  class="flex h-7 w-7 items-center justify-center rounded-lg text-current opacity-60 transition-opacity hover:bg-black/10 sm:opacity-0 sm:group-hover/message:opacity-70 hover:opacity-100"
+                  :title="copiedMessageId === msg.id ? 'Copied' : 'Copy'"
+                  :aria-label="copiedMessageId === msg.id ? 'Copied' : 'Copy message'"
+                  @click="copyMessage(msg)"
+                >
+                  <Check
+                    v-if="copiedMessageId === msg.id"
+                    class="w-3.5 h-3.5"
+                  />
+                  <Copy
+                    v-else
+                    class="w-3.5 h-3.5"
+                  />
+                </button>
               </div>
-            </div>
-            <ChatEvalSuiteCards
-              v-if="msg.evalSuites?.length"
-              :suites="msg.evalSuites"
-            />
-            <div
-              v-if="messageAttachmentNames(msg).length > 0"
-              class="mt-1.5 flex flex-col gap-0.5 text-xs opacity-70"
-            >
               <div
-                v-for="(name, index) in messageAttachmentNames(msg)"
-                :key="index"
-                class="flex min-w-0 items-center gap-1"
+                v-if="msg.role === 'assistant' && msg.tool_calls && msg.tool_calls.length > 0"
+                class="mb-2 flex flex-col gap-1.5"
               >
-                <Paperclip class="w-3 h-3 shrink-0" />
-                <span class="truncate">{{ name }}</span>
+                <template
+                  v-for="tc in msg.tool_calls"
+                  :key="tc.id"
+                >
+                  <!-- eslint-disable vue/no-v-html -->
+                  <div
+                    v-if="tc.narration"
+                    class="chat-markdown my-1"
+                    data-testid="chat-tool-narration"
+                    v-html="renderMarkdown(tc.narration)"
+                  />
+                  <!-- eslint-enable vue/no-v-html -->
+                  <ChatToolCall :tool-call="tc" />
+                </template>
+              </div>
+              <!-- eslint-disable vue/no-v-html -->
+              <div
+                class="chat-markdown"
+                @click="handleMarkdownImageClick"
+                v-html="renderMarkdown(clarifyFor(msg) ? stripClarifyBlock(msg.content) : messageText(msg))"
+              />
+              <!-- eslint-enable vue/no-v-html -->
+              <ChatContextChips
+                v-if="messageContextItems(msg).length > 0"
+                class="mt-2"
+                :items="messageContextItems(msg)"
+                variant="message"
+              />
+              <ClarifyCard
+                v-if="clarifyFor(msg)"
+                :questions="clarifyFor(msg)!"
+                :disabled="answeredClarify.has(msg.id)"
+                @submit="(answers: ClarifyAnswer[]) => handleClarifySubmit(msg.id, clarifyFor(msg)!, answers)"
+              />
+              <div
+                v-if="msg.images && msg.images.length > 0"
+                class="mt-2 flex flex-wrap gap-2"
+              >
+                <img
+                  v-for="(imgSrc, index) in msg.images"
+                  :key="`${msg.id}-${index}`"
+                  :src="imgSrc"
+                  alt="Generated image"
+                  class="max-h-48 max-w-full rounded-lg object-contain cursor-zoom-in border border-border/30 hover:border-border/60 transition-colors"
+                  @click.stop="openImageLightbox(imgSrc, msg.images)"
+                >
+              </div>
+              <div
+                v-if="msg.workflowPreview"
+                class="mt-3 overflow-hidden rounded-xl border border-border/50 bg-background/70"
+              >
+                <div class="flex flex-col gap-2 border-b border-border/50 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div class="min-w-0">
+                    <p class="truncate text-sm font-semibold">
+                      {{ msg.workflowPreview.name }}
+                    </p>
+                    <p
+                      v-if="msg.workflowPreview.description"
+                      class="line-clamp-2 text-xs text-muted-foreground"
+                    >
+                      {{ msg.workflowPreview.description }}
+                    </p>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      class="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border/60 bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                      @click="runWorkflowFromCard(msg.workflowPreview)"
+                    >
+                      <Play class="h-3.5 w-3.5" />
+                      Run
+                    </button>
+                    <a
+                      :href="msg.workflowPreview.url"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border/60 bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                    >
+                      <ExternalLink class="h-3.5 w-3.5" />
+                      Open workflow
+                    </a>
+                  </div>
+                </div>
+                <div
+                  :class="[
+                    'min-h-0 w-full transition-[height] duration-200',
+                    hasWorkflowPreviewSelection(msg.workflowPreview) ? 'h-[30rem] lg:h-64' : 'h-64',
+                  ]"
+                >
+                  <ReadonlyCanvasPreview
+                    :nodes="msg.workflowPreview.nodes"
+                    :edges="msg.workflowPreview.edges"
+                    :flow-key="msg.workflowPreview.id"
+                    :selected-node="selectedWorkflowPreviewNodes[msg.workflowPreview.id] ?? null"
+                    empty-message="No workflow preview"
+                    :show-mini-map="false"
+                    :show-controls="false"
+                    :max-zoom="1.1"
+                    :background-gap="28"
+                    :framed="false"
+                    @update:selected-node="(node) => setWorkflowPreviewSelection(msg.workflowPreview!.id, node)"
+                  />
+                </div>
+              </div>
+              <ChatEvalSuiteCards
+                v-if="msg.evalSuites?.length"
+                :suites="msg.evalSuites"
+              />
+              <div
+                v-if="messageAttachmentNames(msg).length > 0"
+                class="mt-1.5 flex flex-col gap-0.5 text-xs opacity-70"
+              >
+                <div
+                  v-for="(name, index) in messageAttachmentNames(msg)"
+                  :key="index"
+                  class="flex min-w-0 items-center gap-1"
+                >
+                  <Paperclip class="w-3 h-3 shrink-0" />
+                  <span class="truncate">{{ name }}</span>
+                </div>
               </div>
             </div>
+            <ChatMessageTime
+              :created-at="msg.created_at"
+              :replied-from="replyStartedAt(messages, msgIndex)"
+              :align="msg.role === 'user' ? 'end' : 'start'"
+            />
           </div>
 
           <UserAvatar

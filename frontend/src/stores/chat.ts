@@ -8,6 +8,7 @@ import { CHAT_CONTEXT_HEADER } from "@/lib/chatContext";
 import { messagesBeforeEdit } from "@/lib/chatMessageEdit";
 import { applyChatLiveEvent, visibleDraft } from "@/lib/chatLive";
 import { mergeEvalSuite } from "@/lib/evalSuitePreview";
+import { withServerTimes } from "@/lib/messageTime";
 import { chatApi } from "@/services/api";
 import { useAuthStore } from "@/stores/auth";
 import { useWidgetRevertsStore } from "@/stores/widgetReverts";
@@ -452,7 +453,8 @@ export const useChatStore = defineStore("chat", () => {
     void _writeCachedConversation(activeConversation.value);
   }
 
-  function _finalizeStreamingAssistant(conversationId: string): boolean {
+  // `savedAt` is the time Heym stored the reply; the browser clock stands in when it is missing.
+  function _finalizeStreamingAssistant(conversationId: string, savedAt?: string): boolean {
     const final = getStreamState(conversationId);
     const hasContent =
       final.content.length > 0 ||
@@ -469,7 +471,7 @@ export const useChatStore = defineStore("chat", () => {
         ...(final.workflowPreview ? { workflowPreview: final.workflowPreview } : {}),
         ...(final.evalSuites.length > 0 ? { evalSuites: [...final.evalSuites] } : {}),
         ...(final.toolCalls.length > 0 ? { tool_calls: [...final.toolCalls] } : {}),
-        created_at: new Date().toISOString(),
+        created_at: savedAt ?? new Date().toISOString(),
       });
     }
     return hasContent;
@@ -623,7 +625,7 @@ export const useChatStore = defineStore("chat", () => {
                 : tool),
             });
           }
-          const hasContent = _finalizeStreamingAssistant(conversationId);
+          const hasContent = _finalizeStreamingAssistant(conversationId, payload.createdAt);
           _setStreamState(conversationId, _emptyStreamingPatch(true));
           _refreshConversationTimestamp(conversationId);
           if (hasContent) _playDing();
@@ -858,16 +860,18 @@ export const useChatStore = defineStore("chat", () => {
     if (current.messages.length === 0 || editedElsewhere) {
       return { ...fetched, queued_messages: fetched.queued_messages ?? [] };
     }
+    // The local copy keeps fields only the stream carried, but the saved times win.
+    const local = withServerTimes(current.messages, fetched.messages);
     if (fetched.messages.length <= current.messages.length) {
       return {
         ...fetched,
-        messages: current.messages,
+        messages: local,
         queued_messages: fetched.queued_messages ?? [],
       };
     }
     return {
       ...fetched,
-      messages: [...current.messages, ...fetched.messages.slice(current.messages.length)],
+      messages: [...local, ...fetched.messages.slice(current.messages.length)],
       queued_messages: fetched.queued_messages ?? [],
     };
   }

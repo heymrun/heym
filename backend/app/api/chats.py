@@ -262,6 +262,11 @@ async def _publish_payload_with_message_id(
     await registry.publish(conv_id, payload)
 
 
+def _saved_at_field(saved_at: datetime | None) -> dict[str, str]:
+    """The saved reply's time for `assistant_done`, so the live view shows the stored time."""
+    return {"created_at": saved_at.isoformat()} if saved_at is not None else {}
+
+
 async def _clear_queue_items(
     db: AsyncSession,
     conversation_id: uuid.UUID,
@@ -590,13 +595,17 @@ async def _run_chat_turn(
                     assistant_content += marker
 
             paused_for_clarification = _has_clarify_block(assistant_content)
+            saved_at: datetime | None = None
             if assistant_content or tool_calls_for_message:
+                # Explicit: the column default is the transaction start, i.e. the turn start.
+                saved_at = datetime.now(timezone.utc)
                 db.add(
                     DashboardMessage(
                         id=assistant_message_id,
                         conversation_id=conv_uuid,
                         role="assistant",
                         content=assistant_content,
+                        created_at=saved_at,
                         tool_calls=tool_calls_for_message or None,
                         a2a_task_id=turn.a2a_task_id,
                     )
@@ -624,6 +633,7 @@ async def _run_chat_turn(
                     "type": "assistant_done",
                     "message_id": str(assistant_message_id),
                     "paused_for_clarification": paused_for_clarification,
+                    **_saved_at_field(saved_at),
                 },
             )
             return ChatTurnResult(
@@ -666,14 +676,17 @@ async def _run_chat_turn(
                 entry["status"] = "cancelled"
                 if not entry.get("response_summary"):
                     entry["response_summary"] = "Cancelled"
+        cancelled_saved_at: datetime | None = None
         async with async_session_maker() as cancel_db:
             if assistant_content or tool_calls_for_message:
+                cancelled_saved_at = datetime.now(timezone.utc)
                 cancel_db.add(
                     DashboardMessage(
                         id=assistant_message_id,
                         conversation_id=conv_uuid,
                         role="assistant",
                         content=assistant_content,
+                        created_at=cancelled_saved_at,
                         tool_calls=tool_calls_for_message or None,
                         a2a_task_id=turn.a2a_task_id,
                     )
@@ -697,6 +710,7 @@ async def _run_chat_turn(
                 "type": "assistant_done",
                 "message_id": str(assistant_message_id),
                 "cancelled": True,
+                **_saved_at_field(cancelled_saved_at),
             },
         )
         raise
