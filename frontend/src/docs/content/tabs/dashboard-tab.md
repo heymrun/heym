@@ -78,6 +78,7 @@ On the detail dashboard, every widget workflow reads the value as `$page.record`
 - **Record format.** The record comes from the URL, so the detail dashboard decides what it accepts. In its settings, **Detail page records** is one of: IDs (letters, digits, `-`, `_` and `.`, up to 128 characters; the default), numbers, UUIDs, or email addresses. Any other value is refused before a widget runs, and the widgets show "This page does not accept that record".
 - **Still the owner's run.** Widgets run as the dashboard owner on a detail page too. Builders should pass `$page.record` only where a node escapes it, never into query text.
 - **Caching.** Each widget caches its chart per record, for the same time-to-live as the widget, and keeps the 50 most recently used records.
+- **Checklists.** Ticking a text widget's checkbox on a detail page saves it for that record only; other records and the dashboard without a record keep theirs (see [Interactive task lists](../nodes/chart-output-node.md#interactive-task-lists)).
 
 ## Run widgets
 

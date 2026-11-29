@@ -1985,22 +1985,29 @@ export const dashboardApi = {
     return response.data;
   },
 
-  toggleMarkdownTask: async (id: string, lineIndex: number): Promise<WidgetDataResponse> => {
+  /** Ticks a text widget's checkbox; on a detail page, `record` saves it for that record only. */
+  toggleMarkdownTask: async (
+    id: string,
+    lineIndex: number,
+    record: string | null = null,
+  ): Promise<WidgetDataResponse> => {
     const response = await api.patch<WidgetDataResponse>(
       `/dashboards/widgets/${id}/markdown-task-toggle`,
-      { line_index: lineIndex },
+      { line_index: lineIndex, ...(record !== null ? { record } : {}) },
     );
     return response.data;
   },
 
+  /** Renames or removes a checklist item; on a detail page, `record` saves it for that record. */
   updateMarkdownTask: async (
     id: string,
     lineIndex: number,
     text: string,
+    record: string | null = null,
   ): Promise<WidgetDataResponse> => {
     const response = await api.patch<WidgetDataResponse>(
       `/dashboards/widgets/${id}/markdown-task-update`,
-      { line_index: lineIndex, text },
+      { line_index: lineIndex, text, ...(record !== null ? { record } : {}) },
     );
     return response.data;
   },

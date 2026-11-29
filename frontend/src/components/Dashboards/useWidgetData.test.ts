@@ -76,6 +76,37 @@ describe("useWidgetData", () => {
     expect(data.markdownTaskSaving.value).toBe(false);
   });
 
+  it("saves checklist edits for the detail page's record", async () => {
+    const checklist = { type: "text", text: "- [ ] Ship", text_interactive: true } as const;
+    api.getWidgetData.mockResolvedValue(response(checklist));
+    api.toggleMarkdownTask.mockResolvedValue(response({ ...checklist, text: "- [x] Ship" }));
+    api.updateMarkdownTask.mockResolvedValue(response({ ...checklist, text: "- [x] Launch" }));
+    const data = useWidgetData(
+      () => "w-1",
+      () => "ACME-1",
+    );
+    await data.loadData();
+
+    await data.toggleMarkdownTask(0);
+    await data.updateMarkdownTask({ lineIndex: 0, text: "Launch" });
+
+    expect(api.toggleMarkdownTask).toHaveBeenCalledWith("w-1", 0, "ACME-1");
+    expect(api.updateMarkdownTask).toHaveBeenCalledWith("w-1", 0, "Launch", "ACME-1");
+    expect(data.payload.value).toEqual({ ...checklist, text: "- [x] Launch" });
+  });
+
+  it("saves checklist edits without a record on the dashboard itself", async () => {
+    const checklist = { type: "text", text: "- [ ] Ship", text_interactive: true } as const;
+    api.getWidgetData.mockResolvedValue(response(checklist));
+    api.toggleMarkdownTask.mockResolvedValue(response({ ...checklist, text: "- [x] Ship" }));
+    const data = useWidgetData(() => "w-1");
+    await data.loadData();
+
+    await data.toggleMarkdownTask(0);
+
+    expect(api.toggleMarkdownTask).toHaveBeenCalledWith("w-1", 0, null);
+  });
+
   it("leaves charts that are not interactive checklists alone", async () => {
     api.getWidgetData.mockResolvedValue(response({ type: "text", text: "Hello" }));
     const data = useWidgetData(() => "w-1");
