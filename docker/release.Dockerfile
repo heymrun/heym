@@ -26,10 +26,15 @@ RUN bun run build
 # (see vite.config.ts), so the runtime keeps vite. It does not need the rest of the build
 # toolchain: vite.config.ts imports only vite and @vitejs/plugin-vue. Installing just those
 # two against bun.lock keeps their locked versions, and their own dependencies', in about
-# 37 MB instead of the full ~300 MB tree.
+# 37 MB instead of the full ~300 MB tree. The one exception is esbuild, which vite only uses
+# here to load vite.config.ts: vite 6 locks it to 0.25.x, built with a Go toolchain that has
+# known CVEs, so the runtime pins a release built with a patched Go.
 FROM node:22-bookworm-slim AS frontend-runtime-deps
 
 COPY --from=oven/bun:1.4.2 /usr/local/bin/bun /usr/local/bin/bun
+
+# The runtime copies this npm; the one bundled with Node 22 vendors packages with known CVEs.
+RUN npm install -g npm@11.21.3 && npm --version
 
 WORKDIR /app
 
@@ -39,6 +44,7 @@ RUN node -e ' \
     const pkg = JSON.parse(fs.readFileSync("package.json", "utf8")); \
     const keep = ["vite", "@vitejs/plugin-vue"]; \
     pkg.dependencies = Object.fromEntries(keep.map((name) => [name, pkg.devDependencies[name]])); \
+    pkg.overrides = { ...pkg.overrides, esbuild: "0.28.2" }; \
     delete pkg.devDependencies; \
     fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2)); \
     ' \
@@ -71,7 +77,8 @@ FROM python:3.14-slim
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Upgrade first: Debian security fixes reach the base image's packages before a new base image does.
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     bubblewrap \
     ca-certificates \
     curl \
@@ -175,7 +182,8 @@ ENV DOCS_DIR=/app/docs \
     BACKEND_PORT=10105 \
     BACKEND_WORKERS=8
 
-RUN pip install uv
+# The base image's pip vendors msgpack and urllib3 releases with known CVEs.
+RUN pip install --no-cache-dir --upgrade "pip>=26.3" && pip install uv
 
 # The file-analysis sandbox runs this image's system Python (not the venv) with no
 # network, so its libraries are baked in here.
