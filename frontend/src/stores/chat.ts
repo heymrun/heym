@@ -452,7 +452,8 @@ export const useChatStore = defineStore("chat", () => {
     void _writeCachedConversation(activeConversation.value);
   }
 
-  function _finalizeStreamingAssistant(conversationId: string): boolean {
+  // `savedAt` is the time Heym stored the reply; the browser clock stands in when it is missing.
+  function _finalizeStreamingAssistant(conversationId: string, savedAt?: string): boolean {
     const final = getStreamState(conversationId);
     const hasContent =
       final.content.length > 0 ||
@@ -469,7 +470,7 @@ export const useChatStore = defineStore("chat", () => {
         ...(final.workflowPreview ? { workflowPreview: final.workflowPreview } : {}),
         ...(final.evalSuites.length > 0 ? { evalSuites: [...final.evalSuites] } : {}),
         ...(final.toolCalls.length > 0 ? { tool_calls: [...final.toolCalls] } : {}),
-        created_at: new Date().toISOString(),
+        created_at: savedAt ?? new Date().toISOString(),
       });
     }
     return hasContent;
@@ -623,7 +624,7 @@ export const useChatStore = defineStore("chat", () => {
                 : tool),
             });
           }
-          const hasContent = _finalizeStreamingAssistant(conversationId);
+          const hasContent = _finalizeStreamingAssistant(conversationId, payload.createdAt);
           _setStreamState(conversationId, _emptyStreamingPatch(true));
           _refreshConversationTimestamp(conversationId);
           if (hasContent) _playDing();

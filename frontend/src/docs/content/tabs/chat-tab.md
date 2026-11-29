@@ -34,6 +34,7 @@ You can also start a conversation from the chat box on the [Workflows tab](./wor
 - **Stop response** – Interrupt the current streaming answer at any time; stopping also clears queued messages for that conversation
 - **Markdown rendering** – Responses support markdown formatting, including inline images
 - **Image display** – Images embedded in responses (e.g. from LLM image generation) appear inline; click any image to view it fullscreen. Press **Esc** or the back button (mobile) to close the fullscreen view
+- **Message times** – Under each message is the time you sent it or the answer arrived, in your browser's time zone and language, such as `14:32`, `Yesterday 14:32` or `Nov 27 14:32`. An answer also shows how long it took after your message, such as `14:33 · 48s`. Hover a time to see the full date with seconds and time zone. Heym Work's Chat shows the same times
 - **Copy messages** – Copy any message to the clipboard
 - **Edit and resend** – Hover one of your messages and click the pencil next to **Copy** to edit it in place. **Save and send** (or **Enter**) removes that message and every message after it, then sends the edited text with the model selected above, so the conversation continues as if the later turns never happened. Context chips and the attached files stay with the message. Press **Esc** or **Cancel** to keep the conversation as it is. Editing waits until a running reply finishes or is stopped. Anything the removed turns already did, such as a saved workflow, stays as it is
 - **Clear chat** – Start a new conversation

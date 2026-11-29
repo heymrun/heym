@@ -4205,7 +4205,7 @@ export const chatApi = {
     onWorkflowCreated?: (workflow: WorkflowPreview, messageId?: string) => void,
     onCompressed?: (payload: { messages_compressed: number; tokens_before: number; tokens_after: number; elapsed_ms: number; messageId?: string }) => void,
     onContext?: (payload: ContextUsage) => void,
-    onAssistantDone?: (payload: { messageId?: string; pausedForClarification: boolean; cancelled: boolean }) => void,
+    onAssistantDone?: (payload: { messageId?: string; pausedForClarification: boolean; cancelled: boolean; createdAt?: string }) => void,
     onQueuedMessageCreated?: (queuedMessage: QueuedMessage) => void,
     onQueuedMessageUpdated?: (queuedMessage: QueuedMessage) => void,
     onQueuedMessageDeleted?: (queuedMessageId: string) => void,
@@ -4273,6 +4273,7 @@ export const chatApi = {
               messageId,
               pausedForClarification: parsed.paused_for_clarification === true,
               cancelled: parsed.cancelled === true,
+              createdAt: typeof parsed.created_at === "string" ? parsed.created_at : undefined,
             });
           }
           else if (parsed.type === "error") {
