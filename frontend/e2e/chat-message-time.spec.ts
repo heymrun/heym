@@ -19,10 +19,12 @@ async function mockChat(
   page: Page,
   messages: MockMessage[],
   stream: Record<string, unknown>[] = [],
+  savedAfterStream: MockMessage[] | null = null,
 ): Promise<void> {
   await page.clock.setFixedTime(NOW);
   await prepareAuthenticatedPage(page);
   const stamp = NOW.toISOString();
+  let streamed = false;
   const conversation = {
     id: CONVERSATION_ID, title: "Quarterly summary", is_running: stream.length > 0,
     is_pinned: false, has_unread: false, created_at: stamp, updated_at: stamp,
@@ -36,11 +38,14 @@ async function mockChat(
   });
   await page.route(/\/api\/chats(?:[/?]|$)/, async (route) => {
     const path = new URL(route.request().url()).pathname;
+    const saved = streamed && savedAfterStream !== null;
+    const current = saved ? { ...conversation, is_running: false } : conversation;
     if (path === "/api/chats") {
-      await route.fulfill({ json: { conversations: [conversation] } });
+      await route.fulfill({ json: { conversations: [current] } });
     } else if (path === `/api/chats/${CONVERSATION_ID}`) {
-      await route.fulfill({ json: { ...conversation, messages, queued_messages: [] } });
+      await route.fulfill({ json: { ...current, messages: saved ? savedAfterStream : messages, queued_messages: [] } });
     } else if (path.endsWith("/stream")) {
+      streamed = true;
       await route.fulfill({
         headers: { "content-type": "text/event-stream" },
         body: [...stream, { type: "done" }].map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
@@ -89,5 +94,28 @@ test("stamps a reply that arrives live with the time the server saved it", async
 
   const thread = page.locator("#chat-messages-scroll");
   await expect(thread.getByText("Here is the draft.", { exact: true })).toBeVisible();
+  await expect(thread.getByTestId("chat-message-time")).toHaveText(["14:40", "14:40 · 12s"]);
+});
+
+test("shows the saved time over the browser clock a cached live reply was stamped with", async ({ page }) => {
+  const question: MockMessage = {
+    id: "66666666-6666-4666-8666-666666666641", role: "user", content: "Draft the email", created_at: "2026-11-29T11:40:00Z",
+  };
+  // An older Heym sends no time with assistant_done, so the live reply takes the browser clock.
+  await mockChat(
+    page,
+    [question],
+    [
+      { type: "content", text: "Here is the draft.", message_id: LIVE_REPLY_ID },
+      { type: "assistant_done", message_id: LIVE_REPLY_ID },
+    ],
+    [question, { id: LIVE_REPLY_ID, role: "assistant", content: "Here is the draft.", created_at: "2026-11-29T11:40:12Z" }],
+  );
+  await page.goto(`/chats/${CONVERSATION_ID}`);
+  const thread = page.locator("#chat-messages-scroll");
+  await expect(thread.getByText("Here is the draft.", { exact: true })).toBeVisible();
+
+  await page.reload();
+
   await expect(thread.getByTestId("chat-message-time")).toHaveText(["14:40", "14:40 · 12s"]);
 });

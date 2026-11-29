@@ -76,15 +76,18 @@ export function formatMessageTimeTitle(iso: string, options: MessageTimeOptions 
   }).format(date);
 }
 
-/** How long a reply took: `<1s`, `48s`, `2m 05s`, `1h 03m`; null outside 0 to 24 hours. */
+/**
+ * How long a reply took: `48s`, `2m 05s`, `1h 03m`; null under a second or from a day on.
+ * Replies saved before Heym stamped them at save time carry their question's time, a few
+ * milliseconds after it; no model answers within a second, so no duration beats a false `<1s`.
+ */
 export function formatReplyDuration(fromIso: string, toIso: string): string | null {
   const from = parse(fromIso);
   const to = parse(toIso);
   if (!from || !to) return null;
   const ms = to.getTime() - from.getTime();
-  if (ms < 0 || ms >= DAY_MS) return null;
+  if (ms < 1000 || ms >= DAY_MS) return null;
   const seconds = Math.floor(ms / 1000);
-  if (seconds < 1) return "<1s";
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   const pad = (value: number): string => String(value).padStart(2, "0");
@@ -98,4 +101,20 @@ export function replyStartedAt(messages: readonly DatedMessage[], index: number)
   const previous = index > 0 ? messages[index - 1] : undefined;
   if (message?.role !== "assistant" || previous?.role !== "user") return null;
   return previous.created_at;
+}
+
+/**
+ * The local messages with the server's `created_at` where the server has them. The chat cache
+ * keeps a reply the browser added live, stamped with the browser clock; the saved time is the
+ * one every view (Heym Work too) shows. Other local fields, such as a workflow preview, stay.
+ */
+export function withServerTimes<T extends { id: string; created_at: string }>(
+  local: readonly T[],
+  server: readonly { id: string; created_at: string }[],
+): T[] {
+  const saved = new Map(server.map((message) => [message.id, message.created_at]));
+  return local.map((message) => {
+    const createdAt = saved.get(message.id);
+    return createdAt && createdAt !== message.created_at ? { ...message, created_at: createdAt } : message;
+  });
 }

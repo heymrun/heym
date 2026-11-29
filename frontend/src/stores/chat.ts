@@ -8,6 +8,7 @@ import { CHAT_CONTEXT_HEADER } from "@/lib/chatContext";
 import { messagesBeforeEdit } from "@/lib/chatMessageEdit";
 import { applyChatLiveEvent, visibleDraft } from "@/lib/chatLive";
 import { mergeEvalSuite } from "@/lib/evalSuitePreview";
+import { withServerTimes } from "@/lib/messageTime";
 import { chatApi } from "@/services/api";
 import { useAuthStore } from "@/stores/auth";
 import { useWidgetRevertsStore } from "@/stores/widgetReverts";
@@ -859,16 +860,18 @@ export const useChatStore = defineStore("chat", () => {
     if (current.messages.length === 0 || editedElsewhere) {
       return { ...fetched, queued_messages: fetched.queued_messages ?? [] };
     }
+    // The local copy keeps fields only the stream carried, but the saved times win.
+    const local = withServerTimes(current.messages, fetched.messages);
     if (fetched.messages.length <= current.messages.length) {
       return {
         ...fetched,
-        messages: current.messages,
+        messages: local,
         queued_messages: fetched.queued_messages ?? [],
       };
     }
     return {
       ...fetched,
-      messages: [...current.messages, ...fetched.messages.slice(current.messages.length)],
+      messages: [...local, ...fetched.messages.slice(current.messages.length)],
       queued_messages: fetched.queued_messages ?? [],
     };
   }

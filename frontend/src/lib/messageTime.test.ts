@@ -5,6 +5,7 @@ import {
   formatMessageTimeTitle,
   formatReplyDuration,
   replyStartedAt,
+  withServerTimes,
 } from "./messageTime";
 
 // ICU separates "PM" with a narrow no-break space; compare with plain spaces.
@@ -87,9 +88,11 @@ describe("formatReplyDuration", () => {
     expect(formatReplyDuration(sent, "2026-11-29T11:32:59.900Z")).toBe("59s");
   });
 
-  it("shows a reply under a second as <1s", () => {
-    expect(formatReplyDuration(sent, sent)).toBe("<1s");
-    expect(formatReplyDuration(sent, "2026-11-29T11:32:00.400Z")).toBe("<1s");
+  it("shows nothing under a second, where replies saved before the fix sit (their question's time)", () => {
+    expect(formatReplyDuration(sent, sent)).toBeNull();
+    expect(formatReplyDuration(sent, "2026-11-29T11:32:00.023Z")).toBeNull();
+    expect(formatReplyDuration(sent, "2026-11-29T11:32:00.999Z")).toBeNull();
+    expect(formatReplyDuration(sent, "2026-11-29T11:32:01.000Z")).toBe("1s");
   });
 
   it("shows minutes with padded seconds, and hours with padded minutes", () => {
@@ -116,5 +119,30 @@ describe("replyStartedAt", () => {
     expect(replyStartedAt([question, answer], 0)).toBeNull();
     expect(replyStartedAt([answer], 0)).toBeNull();
     expect(replyStartedAt([question, answer, answer], 2)).toBeNull();
+  });
+});
+
+describe("withServerTimes", () => {
+  const question = { id: "q1", role: "user", created_at: "2026-11-23T18:20:20.539Z" };
+  // A reply the browser added live with its own clock, kept in the local chat cache.
+  const cachedReply = {
+    id: "a1",
+    role: "assistant",
+    created_at: "2026-11-23T18:20:30.400Z",
+    workflowPreview: { id: "wf" },
+  };
+  const savedReply = { id: "a1", role: "assistant", created_at: "2026-11-23T18:20:30.568Z" };
+
+  it("takes the saved time for a message the server has, keeping the local fields", () => {
+    const merged = withServerTimes([question, cachedReply], [question, savedReply]);
+
+    expect(merged[1]).toEqual({ ...cachedReply, created_at: savedReply.created_at });
+  });
+
+  it("keeps a message the server does not have yet, and unchanged messages as they are", () => {
+    const merged = withServerTimes([question, cachedReply], [question]);
+
+    expect(merged[0]).toBe(question);
+    expect(merged[1]).toBe(cachedReply);
   });
 });
