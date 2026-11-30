@@ -253,7 +253,7 @@ describe("useWholeNumberSetting composable", () => {
     expect(updateMock).not.toHaveBeenCalled();
   });
 
-  it("updates node data only when input is valid whole number", () => {
+  it("updates node data on blur only when input is valid whole number", () => {
     const updateMock = vi.fn((key: string, val: unknown) => {
       (node.value.data as Record<string, unknown>)[key] = val;
     });
@@ -264,7 +264,7 @@ describe("useWholeNumberSetting composable", () => {
       data: { label: "Agent", maxToolIterations: 30 },
     });
 
-    const { draft, error, handleInput } = useWholeNumberSetting({
+    const { draft, error, handleInput, handleBlur } = useWholeNumberSetting({
       selectedNode: node,
       updateNodeData: updateMock,
       fieldKey: "maxToolIterations",
@@ -276,6 +276,9 @@ describe("useWholeNumberSetting composable", () => {
     handleInput("5");
     expect(draft.value).toBe("5");
     expect(error.value).toBeNull();
+    expect(updateMock).not.toHaveBeenCalled();
+
+    handleBlur();
     expect(updateMock).toHaveBeenCalledWith("maxToolIterations", 5);
     expect(node.value.data.maxToolIterations).toBe(5);
   });
@@ -305,6 +308,7 @@ describe("useWholeNumberSetting composable", () => {
     handleBlur();
     expect(draft.value).toBe("30");
     expect(error.value).toBeNull();
+    expect(updateMock).not.toHaveBeenCalled();
   });
 
   it("handles allowEmpty with emptyValue (DataTable limit)", () => {
@@ -346,12 +350,15 @@ describe("useWholeNumberSetting composable", () => {
     handleInput("0");
     expect(draft.value).toBe("0");
     expect(error.value).toBeNull();
+    expect(updateMock).not.toHaveBeenCalled();
+    handleBlur();
     expect(updateMock).toHaveBeenCalledWith("dataTableLimit", 0);
 
     // Enter empty again
     handleInput("");
     expect(draft.value).toBe("");
     expect(error.value).toBeNull();
+    handleBlur();
     expect(updateMock).toHaveBeenCalledWith("dataTableLimit", null);
   });
 });
@@ -395,6 +402,8 @@ describe("useIndexedWholeNumberSetting composable", () => {
     handleInput(1, "45");
     expect(getDraft(1)).toBe("45");
     expect(getError(1)).toBeNull();
+    expect(updateMock).not.toHaveBeenCalled();
+    handleBlur(1);
     expect(updateMock).toHaveBeenCalledWith(1, 45);
   });
 });

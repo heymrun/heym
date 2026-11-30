@@ -200,17 +200,18 @@ export function useWholeNumberSetting<T = number | null>(
       return;
     }
     error.value = null;
-    setter(validation.value);
   }
 
   function handleBlur(): void {
-    const currentSaved = getter();
-    const lastValidStr = formatSavedValue(currentSaved);
-    const lastValidVal = validateWholeNumber(lastValidStr, options);
     const currentValidation = validateWholeNumber(draft.value, options);
-
-    if (!currentValidation.isValid) {
+    if (currentValidation.isValid) {
+      setter(currentValidation.value);
+      error.value = null;
+    } else {
+      const currentSaved = getter();
+      const lastValidStr = formatSavedValue(currentSaved);
       draft.value = lastValidStr;
+      const lastValidVal = validateWholeNumber(lastValidStr, options);
       error.value = lastValidVal.isValid ? null : lastValidVal.error;
     }
   }
@@ -300,13 +301,15 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
       return;
     }
     errors.value = { ...errors.value, [index]: null };
-    options.updateItemValue(index, validation.value);
   }
 
   function handleBlur(index: number): void {
     const currentDraft = drafts.value[index] ?? formatItem(index);
     const currentValidation = validateWholeNumber(currentDraft, options);
-    if (!currentValidation.isValid) {
+    if (currentValidation.isValid) {
+      options.updateItemValue(index, currentValidation.value);
+      errors.value = { ...errors.value, [index]: null };
+    } else {
       const restored = formatItem(index);
       drafts.value = { ...drafts.value, [index]: restored };
       const restoredVal = validateWholeNumber(restored, options);
