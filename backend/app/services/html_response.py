@@ -69,11 +69,44 @@ def find_sole_html_terminal(
     return str(node_id) if node_id else None
 
 
+DEFAULT_CONTENT_TYPE = "text/html; charset=utf-8"
+
+
+def _html_response_from_output(output: Any) -> HTMLResponse | None:
+    """Build a sandboxed HTMLResponse from a single htmlOutputMapper output dict."""
+    if not isinstance(output, dict) or "html" not in output:
+        return None
+    status_code = output.get("statusCode")
+    valid_status = (
+        status_code
+        if isinstance(status_code, int)
+        and not isinstance(status_code, bool)
+        and 100 <= status_code <= 599
+        else 200
+    )
+    raw_content_type = str(output.get("contentType") or DEFAULT_CONTENT_TYPE).strip()
+    if not raw_content_type or "\r" in raw_content_type or "\n" in raw_content_type:
+        raw_content_type = DEFAULT_CONTENT_TYPE
+    return HTMLResponse(
+        content=str(output.get("html") or ""),
+        status_code=valid_status,
+        media_type=raw_content_type,
+        headers=dict(PAGE_SECURITY_HEADERS),
+    )
+
+
 def build_html_response(
     node_results: list[Any] | None,
     node_id: str,
+    *,
+    outputs: dict[str, Any] | None = None,
+    html_terminal: dict[str, Any] | None = None,
 ) -> HTMLResponse | None:
     """Turn the html node's structured output into a response, or None if it produced none.
+
+    Reads ``node_results`` first for in-process runs. For offloaded or cached runs where
+    ``node_results`` is omitted, reads ``outputs[html_terminal["node_label"]]`` only when
+    ``html_terminal`` confirms that ``node_id`` ran and succeeded as an htmlOutputMapper.
 
     Every response carries ``PAGE_SECURITY_HEADERS``, so the page runs sandboxed.
     """
@@ -82,14 +115,15 @@ def build_html_response(
             continue
         if row.get("status") != "success":
             return None
-        output = row.get("output")
-        if not isinstance(output, dict) or "html" not in output:
-            return None
-        status_code = output.get("statusCode")
-        return HTMLResponse(
-            content=str(output.get("html") or ""),
-            status_code=status_code if isinstance(status_code, int) else 200,
-            media_type=str(output.get("contentType") or "text/html; charset=utf-8"),
-            headers=dict(PAGE_SECURITY_HEADERS),
-        )
+        return _html_response_from_output(row.get("output"))
+
+    if (
+        isinstance(html_terminal, dict)
+        and html_terminal.get("node_id") == node_id
+        and isinstance(outputs, dict)
+    ):
+        label = html_terminal.get("node_label")
+        if isinstance(label, str) and label in outputs:
+            return _html_response_from_output(outputs[label])
+
     return None

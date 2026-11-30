@@ -97,7 +97,7 @@ from app.services.auth import create_workflow_execution_token, decode_token
 from app.services.cache_rate_limit import rate_limiter, response_cache
 from app.services.cluster.attribution import started_by_user_options
 from app.services.cluster.dispatch import dispatch_workflow, resolve_placement
-from app.services.cluster.run_history import throw_error_http_status_code
+from app.services.cluster.run_history import html_terminal_summary, throw_error_http_status_code
 from app.services.codex_followup_service import (
     is_codex_pending_execution,
     persist_pending_codex_followup_execution,
@@ -3807,6 +3807,16 @@ async def execute_workflow_endpoint(
                 await db.flush()
 
                 if simple_response:
+                    html_node_id = find_sole_html_terminal(workflow.nodes, workflow.edges)
+                    if html_node_id:
+                        html_response = build_html_response(
+                            None,
+                            html_node_id,
+                            outputs=cached_response.get("outputs"),
+                            html_terminal=cached_response.get("html_terminal"),
+                        )
+                        if html_response is not None:
+                            return html_response
                     return JSONResponse(content=cached_response["outputs"])
                 return WorkflowExecuteResponse(
                     workflow_id=workflow.id,
@@ -4039,12 +4049,16 @@ async def execute_workflow_endpoint(
         and workflow.cache_ttl_seconds > 0
         and execution_result.status == "success"
     ):
+        cached_payload: dict[str, Any] = {"outputs": execution_result.outputs}
+        cached_html_terminal = html_terminal_summary(execution_result)
+        if cached_html_terminal is not None:
+            cached_payload["html_terminal"] = cached_html_terminal
         await response_cache.set(
             db,
             workflow_id_str,
             raw_body,
             dict(request.query_params),
-            {"outputs": execution_result.outputs},
+            cached_payload,
             workflow.cache_ttl_seconds,
         )
 
@@ -4096,8 +4110,18 @@ async def execute_workflow_endpoint(
             )
             if simple_response:
                 html_node_id = find_sole_html_terminal(workflow.nodes, workflow.edges)
+                html_terminal = (
+                    getattr(execution_result, "html_terminal", None)
+                    if execution_result.status == "success"
+                    else None
+                )
                 html_response = (
-                    build_html_response(execution_result.node_results, html_node_id)
+                    build_html_response(
+                        execution_result.node_results,
+                        html_node_id,
+                        outputs=execution_result.outputs,
+                        html_terminal=html_terminal,
+                    )
                     if html_node_id
                     else None
                 )
@@ -4180,7 +4204,17 @@ async def execute_workflow_endpoint(
     if simple_response:
         html_node_id = find_sole_html_terminal(workflow.nodes, workflow.edges)
         if html_node_id:
-            html_response = build_html_response(execution_result.node_results, html_node_id)
+            html_terminal = (
+                getattr(execution_result, "html_terminal", None)
+                if execution_result.status == "success"
+                else None
+            )
+            html_response = build_html_response(
+                execution_result.node_results,
+                html_node_id,
+                outputs=execution_result.outputs,
+                html_terminal=html_terminal,
+            )
             if html_response is not None:
                 return html_response
         return JSONResponse(content=execution_result.outputs)
