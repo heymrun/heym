@@ -1,6 +1,7 @@
 import { ref, watch, type Ref } from "vue";
 
 import type { WorkflowNode } from "@/types/workflow";
+import { validateWholeNumber } from "./wholeNumberSetting";
 
 export interface RetrySettingValidation {
   isValid: boolean;
@@ -27,37 +28,7 @@ export function validateRetrySetting(
   max: number,
   fieldName: string,
 ): RetrySettingValidation {
-  const trimmed = raw.trim();
-  if (trimmed === "") {
-    return {
-      isValid: false,
-      value: null,
-      error: `${fieldName} must be a whole number from ${min} to ${max}`,
-    };
-  }
-
-  if (!/^\+?\d+$/.test(trimmed)) {
-    return {
-      isValid: false,
-      value: null,
-      error: `${fieldName} must be a whole number from ${min} to ${max}`,
-    };
-  }
-
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < min || parsed > max) {
-    return {
-      isValid: false,
-      value: null,
-      error: `${fieldName} must be a whole number from ${min} to ${max}`,
-    };
-  }
-
-  return {
-    isValid: true,
-    value: parsed,
-    error: null,
-  };
+  return validateWholeNumber(raw, { min, max, fieldName });
 }
 
 export interface UseNodeRetrySettingsResult {

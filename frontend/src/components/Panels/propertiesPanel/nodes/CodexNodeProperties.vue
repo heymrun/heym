@@ -11,6 +11,7 @@ import {
   type CodexReasoningEffort,
 } from "@/lib/codexCatalog";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import { useWholeNumberSetting } from "../wholeNumberSetting";
 
 const {
   workflowStore,
@@ -28,6 +29,20 @@ const {
   onCodexRegisterExpressionFieldIndex,
   updateNodeData,
 } = usePropertiesPanelContext();
+
+const {
+  draft: timeoutDraft,
+  error: timeoutError,
+  handleInput: handleTimeoutInput,
+  handleBlur: handleTimeoutBlur,
+} = useWholeNumberSetting({
+  selectedNode,
+  updateNodeData,
+  fieldKey: "timeoutSeconds",
+  min: 1,
+  defaultValue: 3600,
+  fieldName: "Timeout",
+});
 </script>
 
 <template>
@@ -107,12 +122,19 @@ const {
         <Label>Timeout</Label>
         <Input
           type="number"
-          :model-value="String(selectedNode.data.timeoutSeconds ?? 3600)"
-          min="60"
-          max="21600"
-          step="60"
-          @update:model-value="updateNodeData('timeoutSeconds', parseInt($event as string, 10) || 3600)"
+          :model-value="timeoutDraft"
+          min="1"
+          placeholder="3600"
+          :error="Boolean(timeoutError)"
+          @update:model-value="handleTimeoutInput"
+          @blur="handleTimeoutBlur"
         />
+        <p
+          v-if="timeoutError"
+          class="text-xs text-destructive"
+        >
+          {{ timeoutError }}
+        </p>
       </div>
     </div>
 

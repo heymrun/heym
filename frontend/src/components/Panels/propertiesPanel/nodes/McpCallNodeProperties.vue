@@ -7,6 +7,7 @@ import Label from "@/components/ui/Label.vue";
 import Select from "@/components/ui/Select.vue";
 import Textarea from "@/components/ui/Textarea.vue";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import { useWholeNumberSetting } from "../wholeNumberSetting";
 
 const {
   workflowStore,
@@ -27,6 +28,20 @@ const {
   mcpCallSelectedTool,
   mcpCallToolOptions,
 } = usePropertiesPanelContext();
+
+const {
+  draft: timeoutDraft,
+  error: timeoutError,
+  handleInput: handleTimeoutInput,
+  handleBlur: handleTimeoutBlur,
+} = useWholeNumberSetting({
+  getter: () => selectedNode.value?.data?.connection?.timeoutSeconds,
+  setter: (val) => updateMCPCallConnectionField("timeoutSeconds", val),
+  nodeId: () => selectedNode.value?.id,
+  min: 1,
+  defaultValue: 30,
+  fieldName: "Timeout",
+});
 </script>
 
 <template>
@@ -56,12 +71,19 @@ const {
               <Label class="text-xs">Timeout (s)</Label>
               <Input
                 type="number"
-                :model-value="String(selectedNode.data.connection?.timeoutSeconds ?? 30)"
+                :model-value="timeoutDraft"
                 min="1"
-                max="3600"
                 placeholder="30"
-                @update:model-value="updateMCPCallConnectionField('timeoutSeconds', parseInt($event, 10) || 30)"
+                :error="Boolean(timeoutError)"
+                @update:model-value="handleTimeoutInput"
+                @blur="handleTimeoutBlur"
               />
+              <p
+                v-if="timeoutError"
+                class="text-xs text-destructive"
+              >
+                {{ timeoutError }}
+              </p>
             </div>
           </div>
           <div>

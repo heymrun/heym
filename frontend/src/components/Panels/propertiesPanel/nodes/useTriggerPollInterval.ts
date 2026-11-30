@@ -1,6 +1,7 @@
 import { ref, watch, type Ref } from "vue";
 
 import type { WorkflowNode } from "@/types/workflow";
+import { validateWholeNumber } from "../wholeNumberSetting";
 
 export interface TriggerPollIntervalValidation {
   isValid: boolean;
@@ -14,34 +15,10 @@ export interface TriggerPollIntervalValidation {
  * Only positive integers (>= 1) are valid.
  */
 export function validatePollIntervalInput(raw: string): TriggerPollIntervalValidation {
-  const trimmed = raw.trim();
-  if (trimmed === "") {
-    return {
-      isValid: false,
-      value: null,
-      error: "Poll interval must be a whole number of 1 or more",
-    };
-  }
-  if (!/^\+?\d+$/.test(trimmed)) {
-    return {
-      isValid: false,
-      value: null,
-      error: "Poll interval must be a whole number of 1 or more",
-    };
-  }
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 1) {
-    return {
-      isValid: false,
-      value: null,
-      error: "Poll interval must be a whole number of 1 or more",
-    };
-  }
-  return {
-    isValid: true,
-    value: parsed,
-    error: null,
-  };
+  return validateWholeNumber(raw, {
+    min: 1,
+    fieldName: "Poll interval",
+  });
 }
 
 export interface UseTriggerPollIntervalResult {
