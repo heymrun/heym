@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi import Request
 
 from app.api.workflows import execute_workflow_endpoint
+from app.services.cluster.run_history import from_summary, summarize
 from app.services.html_response import (
     PAGE_CONTENT_SECURITY_POLICY,
     PAGE_SECURITY_HEADERS,
@@ -202,6 +203,124 @@ class ExecuteEndpointPageSandboxTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response.status_code, 404)
         _assert_sandboxed(self, response)
+
+    async def test_offloaded_html_and_svg_pages_are_sandboxed(self) -> None:
+        for output, expected_ct in (
+            (
+                {
+                    "html": _SCRIPT_PAGE,
+                    "statusCode": 200,
+                    "contentType": "text/html; charset=utf-8",
+                },
+                "text/html",
+            ),
+            (
+                {"html": _SVG_PAGE, "statusCode": 200, "contentType": "image/svg+xml"},
+                "image/svg+xml",
+            ),
+        ):
+            with self.subTest(expected_ct=expected_ct):
+                workflow = SimpleNamespace(
+                    id=uuid.uuid4(),
+                    owner_id=uuid.uuid4(),
+                    nodes=[_INPUT_NODE, _HTML_NODE],
+                    edges=_EDGES,
+                    rate_limit_requests=None,
+                    rate_limit_window_seconds=None,
+                    cache_ttl_seconds=None,
+                    sse_enabled=False,
+                    http_method="GET",
+                    name="Page Workflow",
+                )
+                local_result = ExecutionResult(
+                    workflow_id=workflow.id,
+                    status="success",
+                    outputs={"page": output},
+                    node_results=_node_results(output),
+                    execution_time_ms=10.0,
+                )
+                offloaded = from_summary(summarize(local_result, uuid.uuid4()))
+                db = AsyncMock()
+                db.execute = AsyncMock(return_value=_ScalarResult(workflow))
+                with (
+                    patch("app.api.workflows.validate_workflow_auth", AsyncMock()),
+                    patch(
+                        "app.api.workflows.collect_referenced_workflows",
+                        AsyncMock(return_value={}),
+                    ),
+                    patch("app.api.workflows.get_credentials_context", AsyncMock(return_value={})),
+                    patch(
+                        "app.api.workflows.get_global_variables_context",
+                        AsyncMock(return_value={}),
+                    ),
+                    patch("app.api.workflows.register_execution", return_value=Event()),
+                    patch("app.api.workflows.clear_active_execution"),
+                    patch("app.api.workflows.upsert_workflow_analytics_snapshot", AsyncMock()),
+                    patch("app.api.workflows.dispatch_workflow", AsyncMock(return_value=offloaded)),
+                ):
+                    response = await execute_workflow_endpoint(
+                        workflow_id=workflow.id,
+                        request=_make_request("GET"),
+                        current_user=None,
+                        db=db,
+                    )
+                self.assertTrue(response.headers["content-type"].startswith(expected_ct))
+                _assert_sandboxed(self, response)
+
+    async def test_cached_html_and_svg_pages_are_sandboxed(self) -> None:
+        for output, expected_ct in (
+            (
+                {
+                    "html": _SCRIPT_PAGE,
+                    "statusCode": 200,
+                    "contentType": "text/html; charset=utf-8",
+                },
+                "text/html",
+            ),
+            (
+                {"html": _SVG_PAGE, "statusCode": 200, "contentType": "image/svg+xml"},
+                "image/svg+xml",
+            ),
+        ):
+            with self.subTest(expected_ct=expected_ct):
+                workflow = SimpleNamespace(
+                    id=uuid.uuid4(),
+                    owner_id=uuid.uuid4(),
+                    nodes=[_INPUT_NODE, _HTML_NODE],
+                    edges=_EDGES,
+                    rate_limit_requests=None,
+                    rate_limit_window_seconds=None,
+                    cache_ttl_seconds=60,
+                    sse_enabled=False,
+                    http_method="GET",
+                    name="Page Workflow",
+                )
+                cached = {
+                    "outputs": {"page": output},
+                    "html_terminal": {"node_id": "html1", "node_label": "page"},
+                }
+                db = AsyncMock()
+                db.execute = AsyncMock(return_value=_ScalarResult(workflow))
+                with (
+                    patch("app.api.workflows.validate_workflow_auth", AsyncMock()),
+                    patch(
+                        "app.api.workflows.response_cache.get",
+                        AsyncMock(return_value=(True, cached)),
+                    ),
+                    patch("app.api.workflows.upsert_workflow_analytics_snapshot", AsyncMock()),
+                    patch(
+                        "app.api.workflows.ExecutionHistory",
+                        side_effect=lambda **kw: SimpleNamespace(id=uuid.uuid4()),
+                    ),
+                ):
+                    response = await execute_workflow_endpoint(
+                        workflow_id=workflow.id,
+                        request=_make_request("GET"),
+                        current_user=None,
+                        db=db,
+                    )
+                self.assertTrue(response.headers["content-type"].startswith(expected_ct))
+                _assert_sandboxed(self, response)
 
 
 if __name__ == "__main__":

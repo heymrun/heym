@@ -9,7 +9,12 @@ from unittest.mock import AsyncMock, patch
 from fastapi import Request
 
 from app.api.workflows import execute_workflow_endpoint
-from app.services.html_response import build_html_response, find_sole_html_terminal
+from app.services.cluster.run_history import from_summary, summarize
+from app.services.html_response import (
+    PAGE_SECURITY_HEADERS,
+    build_html_response,
+    find_sole_html_terminal,
+)
 from app.services.workflow_executor import ExecutionResult
 
 
@@ -108,6 +113,82 @@ class BuildHtmlResponseTests(unittest.TestCase):
             }
         ]
         self.assertIsNone(build_html_response(node_results, "html1"))
+
+    def test_offloaded_fallback_uses_outputs_only_when_html_terminal_matches(self) -> None:
+        outputs = {
+            "page": {
+                "html": "<h1>offloaded</h1>",
+                "statusCode": 202,
+                "contentType": "text/html; charset=utf-8",
+            }
+        }
+        response = build_html_response(
+            [],
+            "html1",
+            outputs=outputs,
+            html_terminal={"node_id": "html1", "node_label": "page"},
+        )
+        self.assertIsNotNone(response)
+        assert response is not None
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.body, b"<h1>offloaded</h1>")
+        self.assertEqual(
+            response.headers["content-security-policy"],
+            PAGE_SECURITY_HEADERS["Content-Security-Policy"],
+        )
+
+    def test_offloaded_fallback_rejects_mismatched_node_id(self) -> None:
+        outputs = {"page": {"html": "<h1>wrong</h1>", "statusCode": 200}}
+        self.assertIsNone(
+            build_html_response(
+                [],
+                "html1",
+                outputs=outputs,
+                html_terminal={"node_id": "other_html", "node_label": "page"},
+            )
+        )
+
+    def test_errored_node_result_does_not_fall_back_to_outputs(self) -> None:
+        node_results = [
+            {
+                "node_id": "html1",
+                "node_type": "htmlOutputMapper",
+                "status": "error",
+                "output": {},
+            }
+        ]
+        outputs = {"page": {"html": "<h1>stale</h1>", "statusCode": 200}}
+        self.assertIsNone(
+            build_html_response(
+                node_results,
+                "html1",
+                outputs=outputs,
+                html_terminal={"node_id": "html1", "node_label": "page"},
+            )
+        )
+
+    def test_invalid_status_code_and_crlf_content_type_fall_back_safely(self) -> None:
+        for bad_status in (True, False, 99, 600, "200"):
+            with self.subTest(bad_status=bad_status):
+                response = build_html_response(
+                    [
+                        {
+                            "node_id": "html1",
+                            "node_type": "htmlOutputMapper",
+                            "status": "success",
+                            "output": {
+                                "html": "<p>ok</p>",
+                                "statusCode": bad_status,
+                                "contentType": "text/html\r\nX-Injected: 1",
+                            },
+                        }
+                    ],
+                    "html1",
+                )
+                assert response is not None
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["content-type"], "text/html; charset=utf-8")
+                self.assertNotIn("x-injected", response.headers)
 
 
 class _ScalarResult:
@@ -266,6 +347,102 @@ class ExecuteReturnsHtmlTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.body, b"<p>nope</p>")
+
+    async def test_offloaded_sole_html_terminal_returns_text_html(self) -> None:
+        workflow = self._workflow([INPUT_NODE, HTML_NODE], self.EDGES)
+        local_result = self._result(workflow.id, self.OUTPUT)
+        offloaded = from_summary(summarize(local_result, uuid.uuid4()))
+        self.assertEqual(offloaded.node_results, [])
+        db = AsyncMock()
+        db.execute = AsyncMock(return_value=_ScalarResult(workflow))
+
+        with (
+            patch("app.api.workflows.validate_workflow_auth", AsyncMock()),
+            patch("app.api.workflows.collect_referenced_workflows", AsyncMock(return_value={})),
+            patch("app.api.workflows.get_credentials_context", AsyncMock(return_value={})),
+            patch("app.api.workflows.get_global_variables_context", AsyncMock(return_value={})),
+            patch("app.api.workflows.register_execution", return_value=Event()),
+            patch("app.api.workflows.clear_active_execution"),
+            patch("app.api.workflows.upsert_workflow_analytics_snapshot", AsyncMock()),
+            patch("app.api.workflows.dispatch_workflow", AsyncMock(return_value=offloaded)),
+        ):
+            response = await execute_workflow_endpoint(
+                workflow_id=workflow.id,
+                request=make_request(body=b"{}"),
+                current_user=None,
+                db=db,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.headers["content-type"].startswith("text/html"))
+        self.assertEqual(response.body, b"<h1>Hello Ada</h1>")
+        self.assertEqual(
+            response.headers["content-security-policy"],
+            PAGE_SECURITY_HEADERS["Content-Security-Policy"],
+        )
+
+    async def test_offloaded_simple_response_false_still_returns_json_envelope(self) -> None:
+        workflow = self._workflow([INPUT_NODE, HTML_NODE], self.EDGES)
+        local_result = self._result(workflow.id, self.OUTPUT)
+        offloaded = from_summary(summarize(local_result, uuid.uuid4()))
+        db = AsyncMock()
+        db.execute = AsyncMock(return_value=_ScalarResult(workflow))
+
+        with (
+            patch("app.api.workflows.validate_workflow_auth", AsyncMock()),
+            patch("app.api.workflows.collect_referenced_workflows", AsyncMock(return_value={})),
+            patch("app.api.workflows.get_credentials_context", AsyncMock(return_value={})),
+            patch("app.api.workflows.get_global_variables_context", AsyncMock(return_value={})),
+            patch("app.api.workflows.register_execution", return_value=Event()),
+            patch("app.api.workflows.clear_active_execution"),
+            patch("app.api.workflows.upsert_workflow_analytics_snapshot", AsyncMock()),
+            patch("app.api.workflows.dispatch_workflow", AsyncMock(return_value=offloaded)),
+        ):
+            response = await execute_workflow_endpoint(
+                workflow_id=workflow.id,
+                request=make_request(body=b"{}", headers=[(b"x-simple-response", b"false")]),
+                current_user=None,
+                db=db,
+            )
+
+        self.assertTrue(hasattr(response, "node_results"))
+
+    async def test_cached_sole_html_terminal_returns_text_html(self) -> None:
+        workflow = self._workflow([INPUT_NODE, HTML_NODE], self.EDGES)
+        workflow.cache_ttl_seconds = 60
+        db = AsyncMock()
+        db.execute = AsyncMock(return_value=_ScalarResult(workflow))
+        cached = {
+            "outputs": {"page": self.OUTPUT},
+            "html_terminal": {"node_id": "html1", "node_label": "page"},
+        }
+
+        with (
+            patch("app.api.workflows.validate_workflow_auth", AsyncMock()),
+            patch(
+                "app.api.workflows.response_cache.get",
+                AsyncMock(return_value=(True, cached)),
+            ),
+            patch("app.api.workflows.upsert_workflow_analytics_snapshot", AsyncMock()),
+            patch(
+                "app.api.workflows.ExecutionHistory",
+                side_effect=lambda **kw: SimpleNamespace(id=uuid.uuid4()),
+            ),
+        ):
+            response = await execute_workflow_endpoint(
+                workflow_id=workflow.id,
+                request=make_request(body=b"{}"),
+                current_user=None,
+                db=db,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.headers["content-type"].startswith("text/html"))
+        self.assertEqual(response.body, b"<h1>Hello Ada</h1>")
+        self.assertEqual(
+            response.headers["content-security-policy"],
+            PAGE_SECURITY_HEADERS["Content-Security-Policy"],
+        )
 
 
 if __name__ == "__main__":
