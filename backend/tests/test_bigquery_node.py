@@ -425,3 +425,63 @@ class TestBigQueryExecutorBranch(unittest.TestCase):
             "my-project", "my-dataset", "users", [{"name": "Alice", "age": "30"}]
         )
         self.assertEqual(result.status, "success")
+
+    def test_insert_rows_api_error_fails_node(self) -> None:
+        import uuid as _uuid
+
+        from app.services.workflow_executor import WorkflowExecutor
+
+        nodes, edges, inputs = _make_bq_workflow(
+            {
+                "credentialId": "cred-1",
+                "bqOperation": "insertRows",
+                "bqProjectId": "my-project",
+                "bqDatasetId": "my-dataset",
+                "bqTableId": "users",
+                "bqRowsInputMode": "raw",
+                "bqRows": '[{"id": "bad"}]',
+            }
+        )
+        with patch("app.db.session.SessionLocal") as mock_session:
+            mock_db = MagicMock()
+            mock_db.__enter__ = MagicMock(return_value=mock_db)
+            mock_db.__exit__ = MagicMock(return_value=False)
+            mock_db.query.return_value.filter.return_value.first.return_value = MagicMock(
+                encrypted_config="{}"
+            )
+            mock_session.return_value = mock_db
+            with patch("app.services.encryption.decrypt_config", return_value=_make_config()):
+                with patch(
+                    "app.services.bigquery_service.BigQueryService.insert_rows",
+                    side_effect=ValueError("BigQuery insertAll errors: [{'index': 0}]"),
+                ):
+                    executor = WorkflowExecutor(
+                        nodes=nodes,
+                        edges=edges,
+                        actor_user_id=_uuid.uuid4(),
+                    )
+                    result = executor.execute(workflow_id=_uuid.uuid4(), initial_inputs=inputs)
+        self.assertEqual(result.status, "error")
+        bq_result = next((r for r in result.node_results if r["node_label"] == "bqNode"), None)
+        self.assertIsNotNone(bq_result)
+        self.assertEqual(bq_result["status"], "error")
+        self.assertIn("insertall errors", bq_result.get("error", "").lower())
+
+
+class TestBigQueryDslPromptContract(unittest.TestCase):
+    def test_prompt_documents_total_rows_and_insert_error_behavior(self) -> None:
+        from app.services.workflow_dsl_prompt import WORKFLOW_DSL_SYSTEM_PROMPT
+
+        bq_start = WORKFLOW_DSL_SYSTEM_PROMPT.find("### 25. bigquery")
+        bq_end = WORKFLOW_DSL_SYSTEM_PROMPT.find("### 24A. supabase", bq_start)
+        bq_section = WORKFLOW_DSL_SYSTEM_PROMPT[bq_start:bq_end]
+
+        # Should never document .total or .errors output fields
+        self.assertNotIn("$fetchUsers.total\n", bq_section)
+        self.assertNotIn("$fetchUsers.total ", bq_section)
+        self.assertNotIn(".errors", bq_section)
+
+        # Should document .totalRows, .rows.length(), and error handling
+        self.assertIn("$fetchUsers.totalRows", bq_section)
+        self.assertIn(".rows.length()", bq_section)
+        self.assertIn("insertErrors", bq_section)

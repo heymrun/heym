@@ -9,7 +9,7 @@ The **Google Sheets** node reads, writes, and manages data in Google Sheets spre
 | Inputs | 1 |
 | Outputs | 1 |
 | Credential | Google Sheets (OAuth2) |
-| Output | `$nodeLabel.values`, `$nodeLabel.updatedRange`, `$nodeLabel.sheets`, `$nodeLabel.success` |
+| Output | `$nodeLabel.rows`, `$nodeLabel.total`, `$nodeLabel.updatedRange`, `$nodeLabel.updatedRows`, `$nodeLabel.sheets`, `$nodeLabel.success` |
 
 ## Parameters
 
@@ -56,7 +56,7 @@ Tokens refresh automatically in the background — no manual token management re
 | `appendRows` | gsSpreadsheetId, gsSheetName, gsValues | Add rows at the bottom (`gsAppendPlacement` append) or under row 1 (`prepend`) |
 | `updateRange` | gsSpreadsheetId, gsSheetName, gsUpdateRow, gsValues | Overwrite row(s) starting at `gsUpdateRow` (A–Z); multi-row JSON writes consecutive rows |
 | `clearRange` | gsSpreadsheetId, gsSheetName | Clear all values in columns A–Z for the tab; optional `gsKeepHeader` keeps the first row |
-| `getSheetInfo` | gsSpreadsheetId | Get spreadsheet title and list of sheet tabs |
+| `getSheetInfo` | gsSpreadsheetId | Get list of sheet tabs |
 
 ## Output Reference
 
@@ -65,14 +65,14 @@ Tokens refresh automatically in the background — no manual token management re
 | `readRange` | `.rows` | array | Row objects: column keys (header names or A, B, …) plus **`rowIndex`** (1-based sheet row). With a header row, each title holds its column's cell (a repeated title the last such column, blank titles the key `""`), then, after `rowIndex`, the cells no title holds (every blank-titled column, which also keeps `""`; an earlier column with a repeated title; a column past the header row's end) keyed by the column letter, or `C_2` when that key is taken |
 | `readRange` | `.total` | number | Number of data rows returned |
 | `appendRows` | `.updatedRange` | string | Range written |
-| `appendRows` | `.updates` | number | Number of rows appended |
+| `appendRows` | `.updatedRows` | number | Number of rows appended |
+| `appendRows` | `.updatedCells` | number | Number of cells updated (when `gsAppendPlacement` is `prepend`) |
 | `updateRange` | `.updatedRange` | string | Range written |
 | `updateRange` | `.updatedCells` | number | Number of cells updated |
 | `clearRange` | `.clearedRange` | string | Range that was cleared |
-| `getSheetInfo` | `.title` | string | Spreadsheet title |
-| `getSheetInfo` | `.sheets` | array | List of `{sheetId, title}` objects |
+| `getSheetInfo` | `.sheets` | array | List of sheet tab objects: `{title, sheetId, index}` (access a tab's title via `.sheets[i].title`) |
 
-All operations include `success: true` and `operation: "<name>"` in the output.
+All operations include `success: true` in the output.
 
 ## Example – Read a Range
 
@@ -109,6 +109,8 @@ Access output: `$readReport.rows[0]` (first data row object), `$readReport.rows[
   }
 }
 ```
+
+Access output: `$logEntry.updatedRange` (range written), `$logEntry.updatedRows` (number of rows appended).
 
 ## Related
 

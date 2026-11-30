@@ -2910,7 +2910,7 @@ The backend **FRONTEND_URL** env var must be the public app URL (scheme + host);
 | `appendRows` | gsSpreadsheetId, gsSheetName, gsValues | Append rows after the last row with data |
 | `updateRange` | gsSpreadsheetId, gsSheetName, gsUpdateRow (or gsStartRow), gsValues | Overwrite row(s) from a 1-based row number (A–Z) |
 | `clearRange` | gsSpreadsheetId, gsSheetName | Clear all values in columns A–Z for the tab; optional `gsKeepHeader` keeps row 1 |
-| `getSheetInfo` | gsSpreadsheetId | Get spreadsheet title and list of sheet names |
+| `getSheetInfo` | gsSpreadsheetId | Get list of sheet tabs ({sheetId, title, index}) |
 
 **Output Formats**:
 
@@ -2932,17 +2932,16 @@ Each row object includes **`rowIndex`**: the 1-based sheet row number (useful fo
 ```json
 {
   "success": true,
-  "operation": "appendRows",
   "updatedRange": "Sheet1!A5:B5",
-  "updates": 1
+  "updatedRows": 1
 }
 ```
+*(When `gsAppendPlacement` is `"prepend"`, the output also includes `"updatedCells"`).*
 
 **updateRange**:
 ```json
 {
   "success": true,
-  "operation": "updateRange",
   "updatedRange": "Sheet1!A1:B2",
   "updatedCells": 4
 }
@@ -2952,7 +2951,6 @@ Each row object includes **`rowIndex`**: the 1-based sheet row number (useful fo
 ```json
 {
   "success": true,
-  "operation": "clearRange",
   "clearedRange": "Sheet1!A:Z"
 }
 ```
@@ -2961,9 +2959,10 @@ Each row object includes **`rowIndex`**: the 1-based sheet row number (useful fo
 ```json
 {
   "success": true,
-  "operation": "getSheetInfo",
-  "title": "My Spreadsheet",
-  "sheets": [{"sheetId": 0, "title": "Sheet1"}, {"sheetId": 123456, "title": "Data"}]
+  "sheets": [
+    {"sheetId": 0, "title": "Sheet1", "index": 0},
+    {"sheetId": 123456, "title": "Data", "index": 1}
+  ]
 }
 ```
 
@@ -2994,7 +2993,7 @@ Each row object includes **`rowIndex`**: the 1-based sheet row number (useful fo
     "gsOperation": "appendRows",
     "gsSpreadsheetId": "$input.spreadsheetId",
     "gsSheetName": "Log",
-    "gsValues": "[[\"$input.name\", \"$input.email\", \"$input.timestamp\"]]"
+    "gsValues": "[[\\\"$input.name\\\", \\\"$input.email\\\", \\\"$input.timestamp\\\"]]"
   }
 }
 ```
@@ -3005,10 +3004,9 @@ Each row object includes **`rowIndex`**: the 1-based sheet row number (useful fo
 - `$readUsers.rows[0].A` — first row, column A (no-header mode)
 - `$readUsers.rows[0].rowIndex` — sheet row number for that row
 - `$logEntry.updatedRange` — Range that was written (for appendRows/updateRange)
-- `$logEntry.updates` — Number of rows appended
+- `$logEntry.updatedRows` — Number of rows appended (for appendRows; prepend also includes `.updatedCells`)
 - `$clearSheet.clearedRange` — Range that was cleared
-- `$sheetInfo.title` — Spreadsheet title
-- `$sheetInfo.sheets` — Array of {sheetId, title} objects
+- `$sheetInfo.sheets` — Array of {sheetId, title, index} objects (e.g. `$sheetInfo.sheets[0].title` for the first tab's title)
 
 ### 25. bigquery (Google BigQuery Operations)
 - **Purpose**: Run SQL queries against Google BigQuery data warehouses and stream-insert rows into tables via OAuth2
@@ -3084,10 +3082,11 @@ Each row object includes **`rowIndex`**: the 1-based sheet row number (useful fo
 **Accessing BigQuery Output**:
 - `$fetchUsers.rows` — array of row objects; keys are column names from the schema
 - `$fetchUsers.rows[0].name` — first row, column `name`
-- `$fetchUsers.totalRows` — total row count returned
+- `$fetchUsers.totalRows` — row count of the whole query result (can be larger than `$fetchUsers.rows` when `bqMaxResults` caps returned rows; use `$fetchUsers.rows.length()` for the returned count)
 - `$fetchUsers.schema` — array of `{name, type}` objects describing the columns
 - `$logEvent.insertedCount` — number of rows inserted
 - `$logEvent.success` — boolean success indicator
+- **Row insertion errors**: When BigQuery reports row insertion errors (`insertErrors`) or the API call fails, the node fails (raises an exception). Downstream nodes connected via an error handle receive the failure message in `$logEvent.error`.
 
 ### 24A. supabase (Supabase Table Operations)
 - **Purpose**: Query and mutate Supabase tables through the PostgREST API

@@ -299,12 +299,14 @@ const {
       <div class="text-xs font-mono space-y-0.5">
         <template v-if="selectedNode.data.bqOperation === 'query'">
           <div>${{ selectedNode.data.label }}.rows - Array of row objects</div>
-          <div>${{ selectedNode.data.label }}.total - Number of rows returned</div>
+          <div>${{ selectedNode.data.label }}.totalRows - Total query rows (can be larger than .rows when bqMaxResults caps it; use .rows.length() for returned count)</div>
           <div>${{ selectedNode.data.label }}.schema - Table schema fields</div>
         </template>
         <template v-else-if="selectedNode.data.bqOperation === 'insertRows'">
           <div>${{ selectedNode.data.label }}.insertedCount - Number of rows inserted</div>
-          <div>${{ selectedNode.data.label }}.errors - Array of insertion errors (empty on success)</div>
+          <div class="text-muted-foreground font-sans">
+            On insert error the node fails; error handle gives the message in ${{ selectedNode.data.label }}.error
+          </div>
         </template>
         <template v-else>
           <div>Select an operation to see output fields</div>

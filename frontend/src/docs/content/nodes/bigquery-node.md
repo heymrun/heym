@@ -9,7 +9,7 @@ The **BigQuery** node runs SQL queries and inserts rows into Google BigQuery dat
 | Inputs | 1 |
 | Outputs | 1 |
 | Credential | BigQuery (OAuth2) |
-| Output | `$nodeLabel.rows`, `$nodeLabel.total`, `$nodeLabel.schema`, `$nodeLabel.insertedCount`, `$nodeLabel.errors` |
+| Output | `$nodeLabel.rows`, `$nodeLabel.totalRows`, `$nodeLabel.schema`, `$nodeLabel.insertedCount`, `$nodeLabel.success` |
 
 ## Parameters
 
@@ -53,10 +53,15 @@ Tokens refresh automatically in the background — no manual token management re
 | Operation | Output field | Type | Description |
 |-----------|-------------|------|-------------|
 | `query` | `.rows` | array | Array of row objects (column name → value) |
-| `query` | `.total` | number | Number of rows returned |
-| `query` | `.schema` | array | Table schema fields |
+| `query` | `.totalRows` | number | Row count of the whole query result. This can be larger than `.rows` when `bqMaxResults` caps returned rows. Use `.rows.length()` for the returned row count. |
+| `query` | `.schema` | array | Table schema fields (`name`, `type`) |
 | `insertRows` | `.insertedCount` | number | Number of rows successfully inserted |
-| `insertRows` | `.errors` | array | Insertion errors per row (empty on full success) |
+
+All operations return `success: true` on success.
+
+### Error Handling
+
+BigQuery insertion errors (such as `insertErrors` returned by the streaming API) cause the node execution to fail rather than returning an error array in the output. When a node fails, downstream nodes connected via the node's error handle receive the failure message in `$nodeLabel.error`.
 
 ## Example – Run a Query
 
@@ -74,7 +79,7 @@ Tokens refresh automatically in the background — no manual token management re
 }
 ```
 
-Access output: `$getUsers.rows` (array of row objects), `$getUsers.rows[0].email`, `$getUsers.total`.
+Access output: `$getUsers.rows` (array of row objects), `$getUsers.rows[0].email`, `$getUsers.totalRows` (total query row count), `$getUsers.rows.length()` (returned count).
 
 ## Example – Insert a Row
 
@@ -97,6 +102,8 @@ Access output: `$getUsers.rows` (array of row objects), `$getUsers.rows[0].email
   }
 }
 ```
+
+Access output: `$logEvent.insertedCount` (number of rows inserted), `$logEvent.success`.
 
 ## Related
 
