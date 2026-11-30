@@ -13,6 +13,7 @@ export interface WholeNumberOptions<T = number | null> {
   max?: number;
   allowEmpty?: boolean;
   emptyValue?: T;
+  zeroAsEmpty?: boolean;
   fieldName?: string;
   errorMessage?: string;
 }
@@ -115,13 +116,14 @@ export interface UseWholeNumberSettingResult {
   error: Ref<string | null>;
   handleInput: (raw: string) => void;
   handleBlur: () => void;
+  handleFocus: () => void;
 }
 
 /**
  * Shared composable for whole-number node properties.
- * Preserves in-progress drafts without clobbering with defaults or parsed integer prefixes,
- * displays inline errors for invalid entries, writes only validated values, and restores
- * the last valid value on blur.
+ * Writes validated values to node data while typing so changes enable Save and run shortcuts,
+ * reverts node data to the focused baseline value when drafts become invalid, displays inline
+ * errors for invalid entries, and restores the baseline value on blur.
  */
 export function useWholeNumberSetting<T = number | null>(
   options: UseWholeNumberSettingOptions<T>,
@@ -156,6 +158,9 @@ export function useWholeNumberSetting<T = number | null>(
   };
 
   const formatSavedValue = (saved: unknown): string => {
+    if (options.zeroAsEmpty && (saved === 0 || saved === "0")) {
+      return "";
+    }
     if (saved !== undefined && saved !== null) {
       return String(saved);
     }
@@ -170,11 +175,23 @@ export function useWholeNumberSetting<T = number | null>(
 
   const draft = ref<string>("");
   const error = ref<string | null>(null);
+  let baselineValue: unknown = getter();
+  let isInternalUpdate = false;
+
+  const applyNodeValue = (val: T): void => {
+    isInternalUpdate = true;
+    try {
+      setter(val);
+    } finally {
+      isInternalUpdate = false;
+    }
+  };
 
   watch(
     [getNodeId, getter],
     ([newId, newSaved], [oldId, oldSaved]) => {
       if (newId !== oldId) {
+        baselineValue = newSaved;
         const initialStr = formatSavedValue(newSaved);
         draft.value = initialStr;
         const validation = validateWholeNumber(initialStr, options);
@@ -182,37 +199,53 @@ export function useWholeNumberSetting<T = number | null>(
         return;
       }
 
-      if (newSaved !== oldSaved && !error.value) {
+      if (isInternalUpdate) {
+        return;
+      }
+
+      if (newSaved !== oldSaved) {
+        baselineValue = newSaved;
         const formatted = formatSavedValue(newSaved);
         if (draft.value !== formatted) {
           draft.value = formatted;
         }
+        const validation = validateWholeNumber(formatted, options);
+        error.value = validation.isValid ? null : validation.error;
       }
     },
     { immediate: true, flush: "sync" },
   );
+
+  function handleFocus(): void {
+    baselineValue = getter();
+  }
 
   function handleInput(raw: string): void {
     draft.value = raw;
     const validation = validateWholeNumber(raw, options);
     if (!validation.isValid) {
       error.value = validation.error;
+      if (getter() !== baselineValue) {
+        applyNodeValue(baselineValue as T);
+      }
       return;
     }
     error.value = null;
+    applyNodeValue(validation.value);
   }
 
   function handleBlur(): void {
     const currentValidation = validateWholeNumber(draft.value, options);
     if (currentValidation.isValid) {
-      setter(currentValidation.value);
+      applyNodeValue(currentValidation.value);
+      baselineValue = currentValidation.value;
       error.value = null;
     } else {
-      const currentSaved = getter();
-      const lastValidStr = formatSavedValue(currentSaved);
-      draft.value = lastValidStr;
-      const lastValidVal = validateWholeNumber(lastValidStr, options);
-      error.value = lastValidVal.isValid ? null : lastValidVal.error;
+      draft.value = formatSavedValue(baselineValue);
+      if (getter() !== baselineValue) {
+        applyNodeValue(baselineValue as T);
+      }
+      error.value = null;
     }
   }
 
@@ -221,6 +254,7 @@ export function useWholeNumberSetting<T = number | null>(
     error,
     handleInput,
     handleBlur,
+    handleFocus,
   };
 }
 
@@ -242,6 +276,7 @@ export interface UseIndexedWholeNumberSettingResult {
   getError: (index: number) => string | null;
   handleInput: (index: number, raw: string) => void;
   handleBlur: (index: number) => void;
+  handleFocus: (index: number) => void;
 }
 
 /**
@@ -252,11 +287,19 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
 ): UseIndexedWholeNumberSettingResult {
   const drafts = ref<Record<number, string>>({});
   const errors = ref<Record<number, string | null>>({});
+  const baselines: Record<number, unknown> = {};
 
-  const formatItem = (index: number): string => {
+  const getItemRawValue = (index: number): unknown => {
     const items = options.getItems();
     const item = items?.[index];
-    const val = item !== undefined ? options.getItemValue(item, index) : undefined;
+    return item !== undefined ? options.getItemValue(item, index) : undefined;
+  };
+
+  const formatItem = (index: number, valOverride?: unknown): string => {
+    const val = valOverride !== undefined ? valOverride : getItemRawValue(index);
+    if (options.zeroAsEmpty && (val === 0 || val === "0")) {
+      return "";
+    }
     if (val !== undefined && val !== null) {
       return String(val);
     }
@@ -274,6 +317,9 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
     () => {
       drafts.value = {};
       errors.value = {};
+      for (const k of Object.keys(baselines)) {
+        delete baselines[Number(k)];
+      }
     },
   );
 
@@ -293,14 +339,26 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
     return validation.isValid ? null : validation.error;
   }
 
+  function handleFocus(index: number): void {
+    baselines[index] = getItemRawValue(index);
+  }
+
   function handleInput(index: number, raw: string): void {
+    if (baselines[index] === undefined) {
+      baselines[index] = getItemRawValue(index);
+    }
     drafts.value = { ...drafts.value, [index]: raw };
     const validation = validateWholeNumber(raw, options);
     if (!validation.isValid) {
       errors.value = { ...errors.value, [index]: validation.error };
+      const current = getItemRawValue(index);
+      if (current !== baselines[index]) {
+        options.updateItemValue(index, baselines[index] as T);
+      }
       return;
     }
     errors.value = { ...errors.value, [index]: null };
+    options.updateItemValue(index, validation.value);
   }
 
   function handleBlur(index: number): void {
@@ -308,12 +366,17 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
     const currentValidation = validateWholeNumber(currentDraft, options);
     if (currentValidation.isValid) {
       options.updateItemValue(index, currentValidation.value);
+      baselines[index] = currentValidation.value;
       errors.value = { ...errors.value, [index]: null };
     } else {
-      const restored = formatItem(index);
+      const baseline = baselines[index];
+      const restored = formatItem(index, baseline);
       drafts.value = { ...drafts.value, [index]: restored };
-      const restoredVal = validateWholeNumber(restored, options);
-      errors.value = { ...errors.value, [index]: restoredVal.isValid ? null : restoredVal.error };
+      const current = getItemRawValue(index);
+      if (current !== baseline) {
+        options.updateItemValue(index, baseline as T);
+      }
+      errors.value = { ...errors.value, [index]: null };
     }
   }
 
@@ -322,5 +385,6 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
     getError,
     handleInput,
     handleBlur,
+    handleFocus,
   };
 }

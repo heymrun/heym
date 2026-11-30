@@ -160,6 +160,48 @@ describe("validateWholeNumber", () => {
       error: null,
     });
   });
+
+  it("validates ranges with min and max (e.g. Codex and OpenCode Go timeouts 60 to 21600)", () => {
+    expect(
+      validateWholeNumber("59", { min: 60, max: 21600, fieldName: "Timeout" }),
+    ).toEqual({
+      isValid: false,
+      value: null,
+      error: "Timeout must be a whole number from 60 to 21600",
+    });
+
+    expect(
+      validateWholeNumber("60", { min: 60, max: 21600, fieldName: "Timeout" }),
+    ).toEqual({
+      isValid: true,
+      value: 60,
+      error: null,
+    });
+
+    expect(
+      validateWholeNumber("3600", { min: 60, max: 21600, fieldName: "Timeout" }),
+    ).toEqual({
+      isValid: true,
+      value: 3600,
+      error: null,
+    });
+
+    expect(
+      validateWholeNumber("21600", { min: 60, max: 21600, fieldName: "Timeout" }),
+    ).toEqual({
+      isValid: true,
+      value: 21600,
+      error: null,
+    });
+
+    expect(
+      validateWholeNumber("21601", { min: 60, max: 21600, fieldName: "Timeout" }),
+    ).toEqual({
+      isValid: false,
+      value: null,
+      error: "Timeout must be a whole number from 60 to 21600",
+    });
+  });
 });
 
 describe("useWholeNumberSetting composable", () => {
@@ -229,7 +271,7 @@ describe("useWholeNumberSetting composable", () => {
     expect(updateMock).not.toHaveBeenCalled();
   });
 
-  it("keeps draft and sets error on fractional input without updating node data", () => {
+  it("keeps draft and sets error on fractional input without updating node data when starting from baseline", () => {
     const updateMock = vi.fn();
     const node = ref<WorkflowNode>({
       id: "node-1",
@@ -253,18 +295,18 @@ describe("useWholeNumberSetting composable", () => {
     expect(updateMock).not.toHaveBeenCalled();
   });
 
-  it("updates node data on blur only when input is valid whole number", () => {
-    const updateMock = vi.fn((key: string, val: unknown) => {
-      (node.value.data as Record<string, unknown>)[key] = val;
-    });
+  it("writes valid values to node data while typing and updates baseline on blur", () => {
     const node = ref<WorkflowNode>({
       id: "node-1",
       type: "agent",
       position: { x: 0, y: 0 },
       data: { label: "Agent", maxToolIterations: 30 },
     });
+    const updateMock = vi.fn((key: string, val: unknown) => {
+      (node.value.data as Record<string, unknown>)[key] = val;
+    });
 
-    const { draft, error, handleInput, handleBlur } = useWholeNumberSetting({
+    const { draft, error, handleInput, handleBlur, handleFocus } = useWholeNumberSetting({
       selectedNode: node,
       updateNodeData: updateMock,
       fieldKey: "maxToolIterations",
@@ -273,26 +315,29 @@ describe("useWholeNumberSetting composable", () => {
       fieldName: "Max tool iterations",
     });
 
+    handleFocus();
     handleInput("5");
     expect(draft.value).toBe("5");
     expect(error.value).toBeNull();
-    expect(updateMock).not.toHaveBeenCalled();
+    expect(updateMock).toHaveBeenCalledWith("maxToolIterations", 5);
+    expect(node.value.data.maxToolIterations).toBe(5);
 
     handleBlur();
-    expect(updateMock).toHaveBeenCalledWith("maxToolIterations", 5);
     expect(node.value.data.maxToolIterations).toBe(5);
   });
 
-  it("restores the last valid value on blur when current draft is invalid", () => {
-    const updateMock = vi.fn();
+  it("reverts intermediate prefix to focused baseline value when input becomes invalid", () => {
     const node = ref<WorkflowNode>({
       id: "node-1",
       type: "agent",
       position: { x: 0, y: 0 },
       data: { label: "Agent", maxToolIterations: 30 },
     });
+    const updateMock = vi.fn((key: string, val: unknown) => {
+      (node.value.data as Record<string, unknown>)[key] = val;
+    });
 
-    const { draft, error, handleInput, handleBlur } = useWholeNumberSetting({
+    const { draft, error, handleInput, handleBlur, handleFocus } = useWholeNumberSetting({
       selectedNode: node,
       updateNodeData: updateMock,
       fieldKey: "maxToolIterations",
@@ -301,28 +346,108 @@ describe("useWholeNumberSetting composable", () => {
       fieldName: "Max tool iterations",
     });
 
+    handleFocus();
+
+    // User types '2' -> valid whole number, immediately written to node data
+    handleInput("2");
+    expect(draft.value).toBe("2");
+    expect(error.value).toBeNull();
+    expect(updateMock).toHaveBeenCalledWith("maxToolIterations", 2);
+    expect(node.value.data.maxToolIterations).toBe(2);
+
+    // User types '.' -> invalid '2.', immediately reverts node data to baseline 30
+    handleInput("2.");
+    expect(draft.value).toBe("2.");
+    expect(error.value).toBe("Max tool iterations must be a whole number of 1 or more");
+    expect(updateMock).toHaveBeenCalledWith("maxToolIterations", 30);
+    expect(node.value.data.maxToolIterations).toBe(30);
+
+    // User types '9' -> invalid '2.9', node data remains baseline 30
     handleInput("2.9");
     expect(draft.value).toBe("2.9");
-    expect(error.value).not.toBeNull();
+    expect(error.value).toBe("Max tool iterations must be a whole number of 1 or more");
+    expect(node.value.data.maxToolIterations).toBe(30);
 
+    // User blurs -> draft restores to baseline 30, error cleared, prefix 2 was never left behind
     handleBlur();
     expect(draft.value).toBe("30");
     expect(error.value).toBeNull();
+    expect(node.value.data.maxToolIterations).toBe(30);
+  });
+
+  it("supports zeroAsEmpty so a saved limit of 0 opens as empty string without error", () => {
+    const updateMock = vi.fn((key: string, val: unknown) => {
+      (nodeZero.value.data as Record<string, unknown>)[key] = val;
+    });
+
+    const nodeZero = ref<WorkflowNode>({
+      id: "node-grist-zero",
+      type: "grist",
+      position: { x: 0, y: 0 },
+      data: { label: "Grist", gristLimit: 0 },
+    });
+
+    const settingZero = useWholeNumberSetting({
+      selectedNode: nodeZero,
+      updateNodeData: updateMock,
+      fieldKey: "gristLimit",
+      min: 1,
+      allowEmpty: true,
+      emptyValue: "",
+      zeroAsEmpty: true,
+      fieldName: "Limit",
+    });
+
+    expect(settingZero.draft.value).toBe("");
+    expect(settingZero.error.value).toBeNull();
     expect(updateMock).not.toHaveBeenCalled();
+
+    // String "0" also opens as empty
+    const nodeStrZero = ref<WorkflowNode>({
+      id: "node-grist-str-zero",
+      type: "grist",
+      position: { x: 0, y: 0 },
+      data: { label: "Grist", gristLimit: "0" as unknown as number },
+    });
+
+    const settingStrZero = useWholeNumberSetting({
+      selectedNode: nodeStrZero,
+      updateNodeData: updateMock,
+      fieldKey: "gristLimit",
+      min: 1,
+      allowEmpty: true,
+      emptyValue: "",
+      zeroAsEmpty: true,
+      fieldName: "Limit",
+    });
+
+    expect(settingStrZero.draft.value).toBe("");
+    expect(settingStrZero.error.value).toBeNull();
+
+    // Typing 0 is rejected because min is 1
+    settingZero.handleInput("0");
+    expect(settingZero.draft.value).toBe("0");
+    expect(settingZero.error.value).toBe("Limit must be empty or a whole number of 1 or more");
+
+    // Clearing to empty string is valid and saves emptyValue
+    settingZero.handleInput("");
+    expect(settingZero.draft.value).toBe("");
+    expect(settingZero.error.value).toBeNull();
+    expect(updateMock).toHaveBeenCalledWith("gristLimit", "");
   });
 
   it("handles allowEmpty with emptyValue (DataTable limit)", () => {
-    const updateMock = vi.fn((key: string, val: unknown) => {
-      (node.value.data as Record<string, unknown>)[key] = val;
-    });
     const node = ref<WorkflowNode>({
       id: "node-dt",
       type: "dataTable",
       position: { x: 0, y: 0 },
       data: { label: "DataTable", dataTableLimit: null },
     });
+    const updateMock = vi.fn((key: string, val: unknown) => {
+      (node.value.data as Record<string, unknown>)[key] = val;
+    });
 
-    const { draft, error, handleInput, handleBlur } = useWholeNumberSetting({
+    const { draft, error, handleInput, handleBlur, handleFocus } = useWholeNumberSetting({
       selectedNode: node,
       updateNodeData: updateMock,
       fieldKey: "dataTableLimit",
@@ -332,6 +457,7 @@ describe("useWholeNumberSetting composable", () => {
       fieldName: "Limit",
     });
 
+    handleFocus();
     expect(draft.value).toBe("");
     expect(error.value).toBeNull();
 
@@ -346,19 +472,19 @@ describe("useWholeNumberSetting composable", () => {
     expect(draft.value).toBe("");
     expect(error.value).toBeNull();
 
-    // Enter 0
+    // Enter 0 while typing writes 0 immediately
     handleInput("0");
     expect(draft.value).toBe("0");
     expect(error.value).toBeNull();
-    expect(updateMock).not.toHaveBeenCalled();
-    handleBlur();
     expect(updateMock).toHaveBeenCalledWith("dataTableLimit", 0);
 
-    // Enter empty again
+    handleBlur();
+    expect(node.value.data.dataTableLimit).toBe(0);
+
+    // Enter empty again writes null immediately
     handleInput("");
     expect(draft.value).toBe("");
     expect(error.value).toBeNull();
-    handleBlur();
     expect(updateMock).toHaveBeenCalledWith("dataTableLimit", null);
   });
 });
@@ -373,7 +499,7 @@ describe("useIndexedWholeNumberSetting composable", () => {
       mcpConnections.value[index].timeoutSeconds = val as number;
     });
 
-    const { getDraft, getError, handleInput, handleBlur } = useIndexedWholeNumberSetting({
+    const { getDraft, getError, handleInput, handleBlur, handleFocus } = useIndexedWholeNumberSetting({
       getItems: () => mcpConnections.value,
       getItemValue: (conn: { timeoutSeconds?: number }) => conn?.timeoutSeconds,
       updateItemValue: updateMock,
@@ -387,7 +513,8 @@ describe("useIndexedWholeNumberSetting composable", () => {
     expect(getDraft(1)).toBe("60");
     expect(getError(1)).toBeNull();
 
-    // Enter invalid 2.9 on connection 0
+    // Focus and enter invalid 2.9 on connection 0
+    handleFocus(0);
     handleInput(0, "2.9");
     expect(getDraft(0)).toBe("2.9");
     expect(getError(0)).toBe("Timeout must be a whole number of 1 or more");
@@ -398,12 +525,21 @@ describe("useIndexedWholeNumberSetting composable", () => {
     expect(getDraft(0)).toBe("30");
     expect(getError(0)).toBeNull();
 
-    // Enter valid 45 on connection 1
+    // Focus and enter valid 45 on connection 1
+    handleFocus(1);
     handleInput(1, "45");
     expect(getDraft(1)).toBe("45");
     expect(getError(1)).toBeNull();
-    expect(updateMock).not.toHaveBeenCalled();
-    handleBlur(1);
     expect(updateMock).toHaveBeenCalledWith(1, 45);
+
+    // Enter invalid 45.5 -> reverts to baseline 60
+    handleInput(1, "45.5");
+    expect(getDraft(1)).toBe("45.5");
+    expect(getError(1)).toBe("Timeout must be a whole number of 1 or more");
+    expect(updateMock).toHaveBeenCalledWith(1, 60);
+
+    handleBlur(1);
+    expect(getDraft(1)).toBe("60");
+    expect(getError(1)).toBeNull();
   });
 });

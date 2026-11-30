@@ -111,6 +111,7 @@ const {
   error: requestTimeoutError,
   handleInput: handleRequestTimeoutInput,
   handleBlur: handleRequestTimeoutBlur,
+  handleFocus: handleRequestTimeoutFocus,
 } = useWholeNumberSetting({
   selectedNode,
   updateNodeData,
@@ -125,6 +126,7 @@ const {
   error: toolTimeoutError,
   handleInput: handleToolTimeoutInput,
   handleBlur: handleToolTimeoutBlur,
+  handleFocus: handleToolTimeoutFocus,
 } = useWholeNumberSetting({
   selectedNode,
   updateNodeData,
@@ -139,6 +141,7 @@ const {
   error: maxToolIterationsError,
   handleInput: handleMaxToolIterationsInput,
   handleBlur: handleMaxToolIterationsBlur,
+  handleFocus: handleMaxToolIterationsFocus,
 } = useWholeNumberSetting({
   selectedNode,
   updateNodeData,
@@ -153,6 +156,7 @@ const {
   getError: getAgentMcpTimeoutError,
   handleInput: handleAgentMcpTimeoutInput,
   handleBlur: handleAgentMcpTimeoutBlur,
+  handleFocus: handleAgentMcpTimeoutFocus,
 } = useIndexedWholeNumberSetting({
   nodeId: () => selectedNode.value?.id,
   getItems: () => selectedNode.value?.data?.mcpConnections,
@@ -412,10 +416,12 @@ const {
         type="number"
         :model-value="requestTimeoutDraft"
         min="1"
+        max="3600"
         placeholder="60"
         :error="Boolean(requestTimeoutError)"
         @update:model-value="handleRequestTimeoutInput"
         @blur="handleRequestTimeoutBlur"
+        @focus="handleRequestTimeoutFocus"
       />
       <p
         v-if="requestTimeoutError"
@@ -544,10 +550,12 @@ const {
         type="number"
         :model-value="toolTimeoutDraft"
         min="1"
+        max="3600"
         placeholder="30"
         :error="Boolean(toolTimeoutError)"
         @update:model-value="handleToolTimeoutInput"
         @blur="handleToolTimeoutBlur"
+        @focus="handleToolTimeoutFocus"
       />
       <p
         v-if="toolTimeoutError"
@@ -570,6 +578,7 @@ const {
         :error="Boolean(maxToolIterationsError)"
         @update:model-value="handleMaxToolIterationsInput"
         @blur="handleMaxToolIterationsBlur"
+        @focus="handleMaxToolIterationsFocus"
       />
       <p
         v-if="maxToolIterationsError"
@@ -701,10 +710,12 @@ const {
                 type="number"
                 :model-value="getAgentMcpTimeoutDraft(idx)"
                 min="1"
+                max="3600"
                 placeholder="30"
                 :error="Boolean(getAgentMcpTimeoutError(idx))"
                 @update:model-value="handleAgentMcpTimeoutInput(idx, $event)"
                 @blur="handleAgentMcpTimeoutBlur(idx)"
+                @focus="handleAgentMcpTimeoutFocus(idx)"
               />
               <p
                 v-if="getAgentMcpTimeoutError(idx)"

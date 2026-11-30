@@ -35,6 +35,7 @@ const {
   error: gristLimitError,
   handleInput: handleGristLimitInput,
   handleBlur: handleGristLimitBlur,
+  handleFocus: handleGristLimitFocus,
 } = useWholeNumberSetting({
   selectedNode,
   updateNodeData,
@@ -42,6 +43,7 @@ const {
   min: 1,
   allowEmpty: true,
   emptyValue: "",
+  zeroAsEmpty: true,
   fieldName: "Limit",
 });
 </script>
@@ -375,6 +377,7 @@ const {
           :error="Boolean(gristLimitError)"
           @update:model-value="handleGristLimitInput"
           @blur="handleGristLimitBlur"
+          @focus="handleGristLimitFocus"
         />
         <p
           v-if="gristLimitError"

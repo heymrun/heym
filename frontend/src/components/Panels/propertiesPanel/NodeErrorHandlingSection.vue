@@ -16,8 +16,10 @@ const {
   waitError,
   handleAttemptsInput,
   handleAttemptsBlur,
+  handleAttemptsFocus,
   handleWaitInput,
   handleWaitBlur,
+  handleWaitFocus,
 } = useNodeRetrySettings(selectedNode, updateNodeData);
 </script>
 
@@ -60,6 +62,7 @@ const {
                   :error="Boolean(attemptsError)"
                   @update:model-value="handleAttemptsInput"
                   @blur="handleAttemptsBlur"
+                  @focus="handleAttemptsFocus"
                 />
               </div>
               <p
@@ -82,6 +85,7 @@ const {
                   :error="Boolean(waitError)"
                   @update:model-value="handleWaitInput"
                   @blur="handleWaitBlur"
+                  @focus="handleWaitFocus"
                 />
               </div>
               <p

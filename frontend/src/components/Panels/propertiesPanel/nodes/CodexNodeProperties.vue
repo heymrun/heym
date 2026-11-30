@@ -35,11 +35,13 @@ const {
   error: timeoutError,
   handleInput: handleTimeoutInput,
   handleBlur: handleTimeoutBlur,
+  handleFocus: handleTimeoutFocus,
 } = useWholeNumberSetting({
   selectedNode,
   updateNodeData,
   fieldKey: "timeoutSeconds",
-  min: 1,
+  min: 60,
+  max: 21600,
   defaultValue: 3600,
   fieldName: "Timeout",
 });
@@ -123,11 +125,14 @@ const {
         <Input
           type="number"
           :model-value="timeoutDraft"
-          min="1"
+          min="60"
+          max="21600"
+          step="60"
           placeholder="3600"
           :error="Boolean(timeoutError)"
           @update:model-value="handleTimeoutInput"
           @blur="handleTimeoutBlur"
+          @focus="handleTimeoutFocus"
         />
         <p
           v-if="timeoutError"

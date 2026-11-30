@@ -34,6 +34,7 @@ const {
   error: timeoutError,
   handleInput: handleTimeoutInput,
   handleBlur: handleTimeoutBlur,
+  handleFocus: handleTimeoutFocus,
 } = useWholeNumberSetting({
   getter: () => selectedNode.value?.data?.connection?.timeoutSeconds,
   setter: (val) => updateMCPCallConnectionField("timeoutSeconds", val),
@@ -73,10 +74,12 @@ const {
                 type="number"
                 :model-value="timeoutDraft"
                 min="1"
+                max="3600"
                 placeholder="30"
                 :error="Boolean(timeoutError)"
                 @update:model-value="handleTimeoutInput"
                 @blur="handleTimeoutBlur"
+                @focus="handleTimeoutFocus"
               />
               <p
                 v-if="timeoutError"

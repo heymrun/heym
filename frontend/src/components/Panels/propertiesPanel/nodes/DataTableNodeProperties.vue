@@ -36,6 +36,7 @@ const {
   error: dataTableLimitError,
   handleInput: handleDataTableLimitInput,
   handleBlur: handleDataTableLimitBlur,
+  handleFocus: handleDataTableLimitFocus,
 } = useWholeNumberSetting({
   selectedNode,
   updateNodeData,
@@ -329,6 +330,7 @@ const {
         :error="Boolean(dataTableLimitError)"
         @update:model-value="handleDataTableLimitInput"
         @blur="handleDataTableLimitBlur"
+        @focus="handleDataTableLimitFocus"
       />
       <p
         v-if="dataTableLimitError"

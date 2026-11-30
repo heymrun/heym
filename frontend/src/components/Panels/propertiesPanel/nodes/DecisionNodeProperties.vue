@@ -86,6 +86,7 @@ const {
   error: requestTimeoutError,
   handleInput: handleRequestTimeoutInput,
   handleBlur: handleRequestTimeoutBlur,
+  handleFocus: handleRequestTimeoutFocus,
 } = useWholeNumberSetting({
   selectedNode,
   updateNodeData,
@@ -229,10 +230,12 @@ const {
         type="number"
         :model-value="requestTimeoutDraft"
         min="1"
+        max="3600"
         placeholder="60"
         :error="Boolean(requestTimeoutError)"
         @update:model-value="handleRequestTimeoutInput"
         @blur="handleRequestTimeoutBlur"
+        @focus="handleRequestTimeoutFocus"
       />
       <p
         v-if="requestTimeoutError"
