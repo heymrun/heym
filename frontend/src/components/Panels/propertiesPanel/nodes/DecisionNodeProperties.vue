@@ -11,6 +11,7 @@ import DecisionImagesEditor from "./DecisionImagesEditor.vue";
 import DecisionQuestionsEditor from "./DecisionQuestionsEditor.vue";
 import { buildDecisionSeedBody } from "./decisionSeedBody";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import { useWholeNumberSetting } from "../wholeNumberSetting";
 
 const {
   workflowStore,
@@ -80,6 +81,20 @@ function toggleCustomBody(enabled: boolean): void {
   }
 }
 
+const {
+  draft: requestTimeoutDraft,
+  error: requestTimeoutError,
+  handleInput: handleRequestTimeoutInput,
+  handleBlur: handleRequestTimeoutBlur,
+  handleFocus: handleRequestTimeoutFocus,
+} = useWholeNumberSetting({
+  selectedNode,
+  updateNodeData,
+  fieldKey: "requestTimeoutSeconds",
+  min: 1,
+  defaultValue: 60,
+  fieldName: "Request timeout",
+});
 </script>
 
 <template>
@@ -213,12 +228,21 @@ function toggleCustomBody(enabled: boolean): void {
       <Label>Request Timeout (seconds)</Label>
       <Input
         type="number"
-        :model-value="String(selectedNode.data.requestTimeoutSeconds ?? 60)"
+        :model-value="requestTimeoutDraft"
         min="1"
         max="3600"
         placeholder="60"
-        @update:model-value="updateNodeData('requestTimeoutSeconds', parseInt(String($event), 10) || 60)"
+        :error="Boolean(requestTimeoutError)"
+        @update:model-value="handleRequestTimeoutInput"
+        @blur="handleRequestTimeoutBlur"
+        @focus="handleRequestTimeoutFocus"
       />
+      <p
+        v-if="requestTimeoutError"
+        class="text-xs text-destructive"
+      >
+        {{ requestTimeoutError }}
+      </p>
       <p class="text-xs text-muted-foreground">
         Max seconds to wait for the decision before timing out
       </p>

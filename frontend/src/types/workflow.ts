@@ -999,7 +999,7 @@ export interface NodeData {
   dataTableFilter?: string;
   dataTableData?: string;
   dataTableRowId?: string;
-  dataTableLimit?: number;
+  dataTableLimit?: number | null;
   dataTableSort?: string;
   dataTableInputMode?: "raw" | "selective";
   driveOperation?:

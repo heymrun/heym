@@ -7,6 +7,7 @@ import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import { useWholeNumberSetting } from "../wholeNumberSetting";
 
 const {
   workflowStore,
@@ -28,6 +29,23 @@ const {
   gristOperationOptions,
   updateNodeData,
 } = usePropertiesPanelContext();
+
+const {
+  draft: gristLimitDraft,
+  error: gristLimitError,
+  handleInput: handleGristLimitInput,
+  handleBlur: handleGristLimitBlur,
+  handleFocus: handleGristLimitFocus,
+} = useWholeNumberSetting({
+  selectedNode,
+  updateNodeData,
+  fieldKey: "gristLimit",
+  min: 1,
+  allowEmpty: true,
+  emptyValue: "",
+  zeroAsEmpty: true,
+  fieldName: "Limit",
+});
 </script>
 
 <template>
@@ -351,12 +369,23 @@ const {
       <div class="space-y-2">
         <Label>Limit (optional)</Label>
         <Input
+          id="grist-limit"
           type="number"
-          :model-value="selectedNode.data.gristLimit || ''"
+          :model-value="gristLimitDraft"
           placeholder="Leave empty for all records"
           min="1"
-          @update:model-value="updateNodeData('gristLimit', $event ? parseInt($event as string) : '')"
+          :error="Boolean(gristLimitError)"
+          @update:model-value="handleGristLimitInput"
+          @blur="handleGristLimitBlur"
+          @focus="handleGristLimitFocus"
         />
+        <p
+          v-if="gristLimitError"
+          class="text-xs text-destructive"
+          data-testid="grist-limit-error"
+        >
+          {{ gristLimitError }}
+        </p>
         <p class="text-xs text-muted-foreground">
           Maximum number of records to return (leave empty for all)
         </p>

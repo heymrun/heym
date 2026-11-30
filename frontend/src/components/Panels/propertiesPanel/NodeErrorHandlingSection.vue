@@ -16,8 +16,10 @@ const {
   waitError,
   handleAttemptsInput,
   handleAttemptsBlur,
+  handleAttemptsFocus,
   handleWaitInput,
   handleWaitBlur,
+  handleWaitFocus,
 } = useNodeRetrySettings(selectedNode, updateNodeData);
 </script>
 
@@ -52,6 +54,8 @@ const {
               <div class="flex items-center gap-3">
                 <Label class="text-sm font-normal min-w-[100px]">Max attempts</Label>
                 <Input
+                  id="retry-max-attempts"
+                  data-testid="retry-attempts-input"
                   type="number"
                   :model-value="attemptsDraft"
                   min="1"
@@ -60,6 +64,7 @@ const {
                   :error="Boolean(attemptsError)"
                   @update:model-value="handleAttemptsInput"
                   @blur="handleAttemptsBlur"
+                  @focus="handleAttemptsFocus"
                 />
               </div>
               <p
@@ -74,6 +79,8 @@ const {
               <div class="flex items-center gap-3">
                 <Label class="text-sm font-normal min-w-[100px]">Wait (seconds)</Label>
                 <Input
+                  id="retry-wait-seconds"
+                  data-testid="retry-wait-input"
                   type="number"
                   :model-value="waitDraft"
                   min="1"
@@ -82,6 +89,7 @@ const {
                   :error="Boolean(waitError)"
                   @update:model-value="handleWaitInput"
                   @blur="handleWaitBlur"
+                  @focus="handleWaitFocus"
                 />
               </div>
               <p

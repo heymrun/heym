@@ -6,6 +6,7 @@ import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import { useWholeNumberSetting } from "../wholeNumberSetting";
 
 const {
   workflowStore,
@@ -29,6 +30,22 @@ const {
   openDataTableInNewTab,
   updateNodeData,
 } = usePropertiesPanelContext();
+
+const {
+  draft: dataTableLimitDraft,
+  error: dataTableLimitError,
+  handleInput: handleDataTableLimitInput,
+  handleBlur: handleDataTableLimitBlur,
+  handleFocus: handleDataTableLimitFocus,
+} = useWholeNumberSetting({
+  selectedNode,
+  updateNodeData,
+  fieldKey: "dataTableLimit",
+  min: 0,
+  allowEmpty: true,
+  emptyValue: null,
+  fieldName: "Limit",
+});
 </script>
 
 <template>
@@ -305,12 +322,23 @@ const {
     >
       <Label>Limit</Label>
       <Input
+        id="datatable-limit"
         type="number"
-        :model-value="selectedNode.data.dataTableLimit ?? ''"
+        :model-value="dataTableLimitDraft"
         placeholder="No limit"
         min="0"
-        @update:model-value="updateNodeData('dataTableLimit', $event ? parseInt(String($event)) : null)"
+        :error="Boolean(dataTableLimitError)"
+        @update:model-value="handleDataTableLimitInput"
+        @blur="handleDataTableLimitBlur"
+        @focus="handleDataTableLimitFocus"
       />
+      <p
+        v-if="dataTableLimitError"
+        class="text-xs text-destructive"
+        data-testid="datatable-limit-error"
+      >
+        {{ dataTableLimitError }}
+      </p>
       <p class="text-xs text-muted-foreground">
         Leave empty for no limit
       </p>

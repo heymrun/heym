@@ -1,6 +1,7 @@
 import { ref, watch, type Ref } from "vue";
 
 import type { WorkflowNode } from "@/types/workflow";
+import { validateWholeNumber } from "./wholeNumberSetting";
 
 export interface RetrySettingValidation {
   isValid: boolean;
@@ -27,37 +28,7 @@ export function validateRetrySetting(
   max: number,
   fieldName: string,
 ): RetrySettingValidation {
-  const trimmed = raw.trim();
-  if (trimmed === "") {
-    return {
-      isValid: false,
-      value: null,
-      error: `${fieldName} must be a whole number from ${min} to ${max}`,
-    };
-  }
-
-  if (!/^\+?\d+$/.test(trimmed)) {
-    return {
-      isValid: false,
-      value: null,
-      error: `${fieldName} must be a whole number from ${min} to ${max}`,
-    };
-  }
-
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < min || parsed > max) {
-    return {
-      isValid: false,
-      value: null,
-      error: `${fieldName} must be a whole number from ${min} to ${max}`,
-    };
-  }
-
-  return {
-    isValid: true,
-    value: parsed,
-    error: null,
-  };
+  return validateWholeNumber(raw, { min, max, fieldName });
 }
 
 export interface UseNodeRetrySettingsResult {
@@ -67,14 +38,16 @@ export interface UseNodeRetrySettingsResult {
   waitError: Ref<string | null>;
   handleAttemptsInput: (raw: string) => void;
   handleAttemptsBlur: () => void;
+  handleAttemptsFocus: () => void;
   handleWaitInput: (raw: string) => void;
   handleWaitBlur: () => void;
+  handleWaitFocus: () => void;
 }
 
 /**
  * Composable for node error handling retry settings (attempts and wait duration).
- * Preserves in-progress drafts, rejects invalid input without corrupting stored values,
- * displays inline errors, and restores the last valid value on blur.
+ * Writes validated values to node data while typing, reverts node data to focused baseline
+ * values when invalid input is entered, displays inline errors, and restores the baseline on blur.
  */
 export function useNodeRetrySettings(
   selectedNode: Ref<WorkflowNode | null | undefined>,
@@ -85,6 +58,12 @@ export function useNodeRetrySettings(
   const waitDraft = ref<string>(String(RETRY_WAIT_DEFAULT));
   const waitError = ref<string | null>(null);
 
+  let attemptsBaseline: number =
+    selectedNode.value?.data?.retryMaxAttempts ?? RETRY_ATTEMPTS_DEFAULT;
+  let waitBaseline: number =
+    selectedNode.value?.data?.retryWaitSeconds ?? RETRY_WAIT_DEFAULT;
+  let isInternalUpdate = false;
+
   watch(
     [
       () => selectedNode.value?.id,
@@ -93,7 +72,8 @@ export function useNodeRetrySettings(
     ],
     ([newId, newAttempts, newWait], [oldId, oldAttempts, oldWait]) => {
       if (newId !== oldId) {
-        attemptsDraft.value = String(newAttempts ?? RETRY_ATTEMPTS_DEFAULT);
+        attemptsBaseline = newAttempts ?? RETRY_ATTEMPTS_DEFAULT;
+        attemptsDraft.value = String(attemptsBaseline);
         const attemptsVal = validateRetrySetting(
           attemptsDraft.value,
           RETRY_ATTEMPTS_MIN,
@@ -102,7 +82,8 @@ export function useNodeRetrySettings(
         );
         attemptsError.value = attemptsVal.isValid ? null : attemptsVal.error;
 
-        waitDraft.value = String(newWait ?? RETRY_WAIT_DEFAULT);
+        waitBaseline = newWait ?? RETRY_WAIT_DEFAULT;
+        waitDraft.value = String(waitBaseline);
         const waitVal = validateRetrySetting(
           waitDraft.value,
           RETRY_WAIT_MIN,
@@ -113,24 +94,44 @@ export function useNodeRetrySettings(
         return;
       }
 
-      if (
-        newAttempts !== oldAttempts &&
-        !attemptsError.value &&
-        attemptsDraft.value !== String(newAttempts ?? RETRY_ATTEMPTS_DEFAULT)
-      ) {
-        attemptsDraft.value = String(newAttempts ?? RETRY_ATTEMPTS_DEFAULT);
+      if (isInternalUpdate) {
+        return;
       }
 
-      if (
-        newWait !== oldWait &&
-        !waitError.value &&
-        waitDraft.value !== String(newWait ?? RETRY_WAIT_DEFAULT)
-      ) {
-        waitDraft.value = String(newWait ?? RETRY_WAIT_DEFAULT);
+      if (newAttempts !== oldAttempts) {
+        attemptsBaseline = newAttempts ?? RETRY_ATTEMPTS_DEFAULT;
+        if (attemptsDraft.value !== String(attemptsBaseline)) {
+          attemptsDraft.value = String(attemptsBaseline);
+          const attemptsVal = validateRetrySetting(
+            attemptsDraft.value,
+            RETRY_ATTEMPTS_MIN,
+            RETRY_ATTEMPTS_MAX,
+            "Max attempts",
+          );
+          attemptsError.value = attemptsVal.isValid ? null : attemptsVal.error;
+        }
+      }
+
+      if (newWait !== oldWait) {
+        waitBaseline = newWait ?? RETRY_WAIT_DEFAULT;
+        if (waitDraft.value !== String(waitBaseline)) {
+          waitDraft.value = String(waitBaseline);
+          const waitVal = validateRetrySetting(
+            waitDraft.value,
+            RETRY_WAIT_MIN,
+            RETRY_WAIT_MAX,
+            "Wait",
+          );
+          waitError.value = waitVal.isValid ? null : waitVal.error;
+        }
       }
     },
     { immediate: true, flush: "sync" },
   );
+
+  function handleAttemptsFocus(): void {
+    attemptsBaseline = selectedNode.value?.data?.retryMaxAttempts ?? RETRY_ATTEMPTS_DEFAULT;
+  }
 
   function handleAttemptsInput(raw: string): void {
     attemptsDraft.value = raw;
@@ -142,31 +143,65 @@ export function useNodeRetrySettings(
     );
     if (!validation.isValid || validation.value === null) {
       attemptsError.value = validation.error;
+      const current = selectedNode.value?.data?.retryMaxAttempts ?? RETRY_ATTEMPTS_DEFAULT;
+      if (current !== attemptsBaseline) {
+        isInternalUpdate = true;
+        try {
+          updateNodeData("retryMaxAttempts", attemptsBaseline);
+        } finally {
+          isInternalUpdate = false;
+        }
+      }
       return;
     }
     attemptsError.value = null;
-    updateNodeData("retryMaxAttempts", validation.value);
+    isInternalUpdate = true;
+    try {
+      updateNodeData("retryMaxAttempts", validation.value);
+    } finally {
+      isInternalUpdate = false;
+    }
   }
 
   function handleAttemptsBlur(): void {
-    const lastValid = selectedNode.value?.data?.retryMaxAttempts ?? RETRY_ATTEMPTS_DEFAULT;
-    const lastValidStr = String(lastValid);
-    const lastValidVal = validateRetrySetting(
-      lastValidStr,
-      RETRY_ATTEMPTS_MIN,
-      RETRY_ATTEMPTS_MAX,
-      "Max attempts",
-    );
     const currentValidation = validateRetrySetting(
       attemptsDraft.value,
       RETRY_ATTEMPTS_MIN,
       RETRY_ATTEMPTS_MAX,
       "Max attempts",
     );
-    if (!currentValidation.isValid) {
-      attemptsDraft.value = lastValidStr;
-      attemptsError.value = lastValidVal.isValid ? null : lastValidVal.error;
+    if (currentValidation.isValid && currentValidation.value !== null) {
+      attemptsBaseline = currentValidation.value;
+      attemptsError.value = null;
+    } else {
+      const nodeVal = selectedNode.value?.data?.retryMaxAttempts;
+      const validNodeVal =
+        nodeVal !== undefined &&
+        validateRetrySetting(
+          String(nodeVal),
+          RETRY_ATTEMPTS_MIN,
+          RETRY_ATTEMPTS_MAX,
+          "Max attempts",
+        ).isValid
+          ? Number(nodeVal)
+          : attemptsBaseline;
+      attemptsDraft.value = String(validNodeVal);
+      const current = selectedNode.value?.data?.retryMaxAttempts ?? RETRY_ATTEMPTS_DEFAULT;
+      if (current !== validNodeVal) {
+        isInternalUpdate = true;
+        try {
+          updateNodeData("retryMaxAttempts", validNodeVal);
+        } finally {
+          isInternalUpdate = false;
+        }
+      }
+      attemptsBaseline = validNodeVal;
+      attemptsError.value = null;
     }
+  }
+
+  function handleWaitFocus(): void {
+    waitBaseline = selectedNode.value?.data?.retryWaitSeconds ?? RETRY_WAIT_DEFAULT;
   }
 
   function handleWaitInput(raw: string): void {
@@ -179,30 +214,60 @@ export function useNodeRetrySettings(
     );
     if (!validation.isValid || validation.value === null) {
       waitError.value = validation.error;
+      const current = selectedNode.value?.data?.retryWaitSeconds ?? RETRY_WAIT_DEFAULT;
+      if (current !== waitBaseline) {
+        isInternalUpdate = true;
+        try {
+          updateNodeData("retryWaitSeconds", waitBaseline);
+        } finally {
+          isInternalUpdate = false;
+        }
+      }
       return;
     }
     waitError.value = null;
-    updateNodeData("retryWaitSeconds", validation.value);
+    isInternalUpdate = true;
+    try {
+      updateNodeData("retryWaitSeconds", validation.value);
+    } finally {
+      isInternalUpdate = false;
+    }
   }
 
   function handleWaitBlur(): void {
-    const lastValid = selectedNode.value?.data?.retryWaitSeconds ?? RETRY_WAIT_DEFAULT;
-    const lastValidStr = String(lastValid);
-    const lastValidVal = validateRetrySetting(
-      lastValidStr,
-      RETRY_WAIT_MIN,
-      RETRY_WAIT_MAX,
-      "Wait",
-    );
     const currentValidation = validateRetrySetting(
       waitDraft.value,
       RETRY_WAIT_MIN,
       RETRY_WAIT_MAX,
       "Wait",
     );
-    if (!currentValidation.isValid) {
-      waitDraft.value = lastValidStr;
-      waitError.value = lastValidVal.isValid ? null : lastValidVal.error;
+    if (currentValidation.isValid && currentValidation.value !== null) {
+      waitBaseline = currentValidation.value;
+      waitError.value = null;
+    } else {
+      const nodeVal = selectedNode.value?.data?.retryWaitSeconds;
+      const validNodeVal =
+        nodeVal !== undefined &&
+        validateRetrySetting(
+          String(nodeVal),
+          RETRY_WAIT_MIN,
+          RETRY_WAIT_MAX,
+          "Wait",
+        ).isValid
+          ? Number(nodeVal)
+          : waitBaseline;
+      waitDraft.value = String(validNodeVal);
+      const current = selectedNode.value?.data?.retryWaitSeconds ?? RETRY_WAIT_DEFAULT;
+      if (current !== validNodeVal) {
+        isInternalUpdate = true;
+        try {
+          updateNodeData("retryWaitSeconds", validNodeVal);
+        } finally {
+          isInternalUpdate = false;
+        }
+      }
+      waitBaseline = validNodeVal;
+      waitError.value = null;
     }
   }
 
@@ -213,7 +278,9 @@ export function useNodeRetrySettings(
     waitError,
     handleAttemptsInput,
     handleAttemptsBlur,
+    handleAttemptsFocus,
     handleWaitInput,
     handleWaitBlur,
+    handleWaitFocus,
   };
 }

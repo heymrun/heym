@@ -11,6 +11,7 @@ import Textarea from "@/components/ui/Textarea.vue";
 import type { GuardrailCategory, ReasoningEffort } from "@/types/workflow";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
 import { useResponsesApiCapability } from "../useResponsesApiCapability";
+import { useWholeNumberSetting } from "../wholeNumberSetting";
 import { handleTemperatureInput } from "./nodeTemperature";
 
 const {
@@ -79,6 +80,21 @@ const fallbackBlocksResponses = computed((): boolean => {
 function handleResponsesApiChange(enabled: boolean): void {
   updateNodeData("responsesApiEnabled", enabled);
 }
+
+const {
+  draft: requestTimeoutDraft,
+  error: requestTimeoutError,
+  handleInput: handleRequestTimeoutInput,
+  handleBlur: handleRequestTimeoutBlur,
+  handleFocus: handleRequestTimeoutFocus,
+} = useWholeNumberSetting({
+  selectedNode,
+  updateNodeData,
+  fieldKey: "requestTimeoutSeconds",
+  min: 1,
+  defaultValue: 60,
+  fieldName: "Request timeout",
+});
 </script>
 
 <template>
@@ -448,12 +464,21 @@ function handleResponsesApiChange(enabled: boolean): void {
         <Label>Request Timeout (seconds)</Label>
         <Input
           type="number"
-          :model-value="String(selectedNode.data.requestTimeoutSeconds ?? 60)"
+          :model-value="requestTimeoutDraft"
           min="1"
           max="3600"
           placeholder="60"
-          @update:model-value="updateNodeData('requestTimeoutSeconds', parseInt($event, 10) || 60)"
+          :error="Boolean(requestTimeoutError)"
+          @update:model-value="handleRequestTimeoutInput"
+          @blur="handleRequestTimeoutBlur"
+          @focus="handleRequestTimeoutFocus"
         />
+        <p
+          v-if="requestTimeoutError"
+          class="text-xs text-destructive"
+        >
+          {{ requestTimeoutError }}
+        </p>
         <p class="text-xs text-muted-foreground">
           Max seconds to wait for the model response before timing out
         </p>

@@ -338,4 +338,92 @@ describe("useNodeRetrySettings composable", () => {
     expect(waitDraft.value).toBe("20");
     expect(waitError.value).toBeNull();
   });
+
+  it("reverts intermediate prefix to focused baseline value when input becomes invalid", () => {
+    const node = ref<WorkflowNode | null>(createTestNode("node-1", 3, 5));
+    const updateMock = vi.fn((key: string, val: unknown) => {
+      (node.value!.data as Record<string, unknown>)[key] = val;
+    });
+
+    const {
+      attemptsDraft,
+      attemptsError,
+      waitDraft,
+      waitError,
+      handleAttemptsInput,
+      handleAttemptsBlur,
+      handleAttemptsFocus,
+      handleWaitInput,
+      handleWaitBlur,
+      handleWaitFocus,
+    } = useNodeRetrySettings(node, updateMock);
+
+    handleAttemptsFocus();
+    handleWaitFocus();
+
+    // Type valid '7' -> immediately saved
+    handleAttemptsInput("7");
+    expect(attemptsDraft.value).toBe("7");
+    expect(attemptsError.value).toBeNull();
+    expect(updateMock).toHaveBeenCalledWith("retryMaxAttempts", 7);
+    expect(node.value?.data.retryMaxAttempts).toBe(7);
+
+    // Type invalid '7.' -> immediately reverts to baseline 3
+    handleAttemptsInput("7.");
+    expect(attemptsDraft.value).toBe("7.");
+    expect(attemptsError.value).toBe("Max attempts must be a whole number from 1 to 10");
+    expect(updateMock).toHaveBeenCalledWith("retryMaxAttempts", 3);
+    expect(node.value?.data.retryMaxAttempts).toBe(3);
+
+    handleAttemptsBlur();
+    expect(attemptsDraft.value).toBe("3");
+    expect(attemptsError.value).toBeNull();
+    expect(node.value?.data.retryMaxAttempts).toBe(3);
+
+    // Wait duration: type '12' -> saved, then '12.5' -> reverts to baseline 5
+    handleWaitInput("12");
+    expect(waitDraft.value).toBe("12");
+    expect(waitError.value).toBeNull();
+    expect(updateMock).toHaveBeenCalledWith("retryWaitSeconds", 12);
+    expect(node.value?.data.retryWaitSeconds).toBe(12);
+
+    handleWaitInput("12.5");
+    expect(waitDraft.value).toBe("12.5");
+    expect(waitError.value).toBe("Wait must be a whole number from 1 to 60");
+    expect(updateMock).toHaveBeenCalledWith("retryWaitSeconds", 5);
+    expect(node.value?.data.retryWaitSeconds).toBe(5);
+
+    handleWaitBlur();
+    expect(waitDraft.value).toBe("5");
+    expect(waitError.value).toBeNull();
+    expect(node.value?.data.retryWaitSeconds).toBe(5);
+  });
+
+  it("does not write to node data on blur when draft was not changed (focus and blur without typing)", () => {
+    // Node with unset retry settings (both undefined)
+    const node = ref<WorkflowNode | null>(createTestNode("node-1", undefined, undefined));
+    const updateMock = vi.fn();
+
+    const {
+      attemptsDraft,
+      waitDraft,
+      handleAttemptsBlur,
+      handleAttemptsFocus,
+      handleWaitBlur,
+      handleWaitFocus,
+    } = useNodeRetrySettings(node, updateMock);
+
+    expect(attemptsDraft.value).toBe("3");
+    expect(waitDraft.value).toBe("5");
+
+    handleAttemptsFocus();
+    handleAttemptsBlur();
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(node.value?.data.retryMaxAttempts).toBeUndefined();
+
+    handleWaitFocus();
+    handleWaitBlur();
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(node.value?.data.retryWaitSeconds).toBeUndefined();
+  });
 });

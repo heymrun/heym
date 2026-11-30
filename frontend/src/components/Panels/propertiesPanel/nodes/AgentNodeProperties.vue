@@ -9,9 +9,10 @@ import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
 import Textarea from "@/components/ui/Textarea.vue";
-import type { GuardrailCategory, ReasoningEffort } from "@/types/workflow";
+import type { AgentMCPConnection, GuardrailCategory, ReasoningEffort } from "@/types/workflow";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
 import { useResponsesApiCapability } from "../useResponsesApiCapability";
+import { useIndexedWholeNumberSetting, useWholeNumberSetting } from "../wholeNumberSetting";
 import { handleTemperatureInput } from "./nodeTemperature";
 
 const {
@@ -103,6 +104,67 @@ const responsesCapability = useResponsesApiCapability({
 const fallbackBlocksResponses = computed((): boolean => {
   if (!selectedNode.value?.data.responsesApiEnabled) return false;
   return responsesFallbackCredentialType.value === "google";
+});
+
+const {
+  draft: requestTimeoutDraft,
+  error: requestTimeoutError,
+  handleInput: handleRequestTimeoutInput,
+  handleBlur: handleRequestTimeoutBlur,
+  handleFocus: handleRequestTimeoutFocus,
+} = useWholeNumberSetting({
+  selectedNode,
+  updateNodeData,
+  fieldKey: "requestTimeoutSeconds",
+  min: 1,
+  defaultValue: 60,
+  fieldName: "Request timeout",
+});
+
+const {
+  draft: toolTimeoutDraft,
+  error: toolTimeoutError,
+  handleInput: handleToolTimeoutInput,
+  handleBlur: handleToolTimeoutBlur,
+  handleFocus: handleToolTimeoutFocus,
+} = useWholeNumberSetting({
+  selectedNode,
+  updateNodeData,
+  fieldKey: "toolTimeoutSeconds",
+  min: 1,
+  defaultValue: 30,
+  fieldName: "Tool timeout",
+});
+
+const {
+  draft: maxToolIterationsDraft,
+  error: maxToolIterationsError,
+  handleInput: handleMaxToolIterationsInput,
+  handleBlur: handleMaxToolIterationsBlur,
+  handleFocus: handleMaxToolIterationsFocus,
+} = useWholeNumberSetting({
+  selectedNode,
+  updateNodeData,
+  fieldKey: "maxToolIterations",
+  min: 1,
+  defaultValue: 30,
+  fieldName: "Max tool iterations",
+});
+
+const {
+  getDraft: getAgentMcpTimeoutDraft,
+  getError: getAgentMcpTimeoutError,
+  handleInput: handleAgentMcpTimeoutInput,
+  handleBlur: handleAgentMcpTimeoutBlur,
+  handleFocus: handleAgentMcpTimeoutFocus,
+} = useIndexedWholeNumberSetting({
+  nodeId: () => selectedNode.value?.id,
+  getItems: () => selectedNode.value?.data?.mcpConnections,
+  getItemValue: (conn: AgentMCPConnection) => conn?.timeoutSeconds,
+  updateItemValue: (idx, val) => updateAgentMCPConnection(idx, "timeoutSeconds", val as number),
+  min: 1,
+  defaultValue: 30,
+  fieldName: "Timeout",
 });
 </script>
 
@@ -352,12 +414,21 @@ const fallbackBlocksResponses = computed((): boolean => {
       <Label>Request Timeout (seconds)</Label>
       <Input
         type="number"
-        :model-value="String(selectedNode.data.requestTimeoutSeconds ?? 60)"
+        :model-value="requestTimeoutDraft"
         min="1"
         max="3600"
         placeholder="60"
-        @update:model-value="updateNodeData('requestTimeoutSeconds', parseInt($event, 10) || 60)"
+        :error="Boolean(requestTimeoutError)"
+        @update:model-value="handleRequestTimeoutInput"
+        @blur="handleRequestTimeoutBlur"
+        @focus="handleRequestTimeoutFocus"
       />
+      <p
+        v-if="requestTimeoutError"
+        class="text-xs text-destructive"
+      >
+        {{ requestTimeoutError }}
+      </p>
       <p class="text-xs text-muted-foreground">
         Max seconds to wait for the model response before timing out
       </p>
@@ -477,12 +548,21 @@ const fallbackBlocksResponses = computed((): boolean => {
       <Label>Tool Timeout (seconds)</Label>
       <Input
         type="number"
-        :model-value="String(selectedNode.data.toolTimeoutSeconds ?? 30)"
+        :model-value="toolTimeoutDraft"
         min="1"
         max="3600"
         placeholder="30"
-        @update:model-value="updateNodeData('toolTimeoutSeconds', parseInt($event, 10) || 30)"
+        :error="Boolean(toolTimeoutError)"
+        @update:model-value="handleToolTimeoutInput"
+        @blur="handleToolTimeoutBlur"
+        @focus="handleToolTimeoutFocus"
       />
+      <p
+        v-if="toolTimeoutError"
+        class="text-xs text-destructive"
+      >
+        {{ toolTimeoutError }}
+      </p>
       <p class="text-xs text-muted-foreground">
         Max seconds per tool execution
       </p>
@@ -490,12 +570,23 @@ const fallbackBlocksResponses = computed((): boolean => {
     <div class="space-y-2 pt-2 border-t">
       <Label>Max Tool Iterations</Label>
       <Input
+        id="agent-max-tool-iterations"
         type="number"
-        :model-value="String(selectedNode.data.maxToolIterations ?? 30)"
+        :model-value="maxToolIterationsDraft"
         min="1"
         placeholder="30"
-        @update:model-value="updateNodeData('maxToolIterations', parseInt($event, 10) || 30)"
+        :error="Boolean(maxToolIterationsError)"
+        @update:model-value="handleMaxToolIterationsInput"
+        @blur="handleMaxToolIterationsBlur"
+        @focus="handleMaxToolIterationsFocus"
       />
+      <p
+        v-if="maxToolIterationsError"
+        class="text-xs text-destructive"
+        data-testid="agent-max-tool-iterations-error"
+      >
+        {{ maxToolIterationsError }}
+      </p>
       <p class="text-xs text-muted-foreground">
         How many tool-call rounds the agent may take before it must answer
       </p>
@@ -617,12 +708,21 @@ const fallbackBlocksResponses = computed((): boolean => {
               <Label class="text-xs">Timeout (s)</Label>
               <Input
                 type="number"
-                :model-value="String(conn.timeoutSeconds ?? 30)"
+                :model-value="getAgentMcpTimeoutDraft(idx)"
                 min="1"
                 max="3600"
                 placeholder="30"
-                @update:model-value="updateAgentMCPConnection(idx, 'timeoutSeconds', parseInt($event, 10) || 30)"
+                :error="Boolean(getAgentMcpTimeoutError(idx))"
+                @update:model-value="handleAgentMcpTimeoutInput(idx, $event)"
+                @blur="handleAgentMcpTimeoutBlur(idx)"
+                @focus="handleAgentMcpTimeoutFocus(idx)"
               />
+              <p
+                v-if="getAgentMcpTimeoutError(idx)"
+                class="text-xs text-destructive"
+              >
+                {{ getAgentMcpTimeoutError(idx) }}
+              </p>
             </div>
           </div>
           <div>
