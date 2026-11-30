@@ -71,6 +71,8 @@ const {
             <div class="w-24">
               <Label class="text-xs">Timeout (s)</Label>
               <Input
+                id="mcp-call-timeout"
+                data-testid="mcp-call-timeout"
                 type="number"
                 :model-value="timeoutDraft"
                 min="1"

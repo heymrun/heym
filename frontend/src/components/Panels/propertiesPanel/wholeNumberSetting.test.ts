@@ -487,6 +487,84 @@ describe("useWholeNumberSetting composable", () => {
     expect(error.value).toBeNull();
     expect(updateMock).toHaveBeenCalledWith("dataTableLimit", null);
   });
+
+  it("does not write to node data on blur when draft was not changed (focus and blur without typing)", () => {
+    // 1. Missing key with default value (e.g. maxToolIterations on Agent node)
+    const agentNode = ref<WorkflowNode>({
+      id: "agent-1",
+      type: "agent",
+      position: { x: 0, y: 0 },
+      data: { label: "Agent" },
+    });
+    const agentUpdate = vi.fn();
+    const agentSetting = useWholeNumberSetting({
+      selectedNode: agentNode,
+      updateNodeData: agentUpdate,
+      fieldKey: "maxToolIterations",
+      defaultValue: 30,
+      min: 1,
+    });
+
+    expect(agentSetting.draft.value).toBe("30");
+    agentSetting.handleFocus();
+    agentSetting.handleBlur();
+    expect(agentUpdate).not.toHaveBeenCalled();
+    expect(agentNode.value.data.maxToolIterations).toBeUndefined();
+
+    // 2. Grist limit saved as 0 opens as empty string, blur must not write "" or null
+    const gristNode = ref<WorkflowNode>({
+      id: "grist-1",
+      type: "grist",
+      position: { x: 0, y: 0 },
+      data: { label: "Grist", gristLimit: 0 },
+    });
+    const gristUpdate = vi.fn();
+    const gristSetting = useWholeNumberSetting({
+      selectedNode: gristNode,
+      updateNodeData: gristUpdate,
+      fieldKey: "gristLimit",
+      min: 1,
+      allowEmpty: true,
+      emptyValue: null,
+      zeroAsEmpty: true,
+    });
+
+    expect(gristSetting.draft.value).toBe("");
+    gristSetting.handleFocus();
+    gristSetting.handleBlur();
+    expect(gristUpdate).not.toHaveBeenCalled();
+    expect(gristNode.value.data.gristLimit).toBe(0);
+
+    // 3. MCP Call timeout where setter builds connection object
+    const mcpNode = ref<WorkflowNode>({
+      id: "mcp-1",
+      type: "mcpCall",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "MCP",
+        connection: { id: "conn-1", transport: "stdio" } as unknown as WorkflowNode["data"]["connection"],
+      },
+    });
+    const mcpUpdate = vi.fn();
+    const mcpSetting = useWholeNumberSetting({
+      getter: () => (mcpNode.value.data.connection as Record<string, unknown> | undefined)?.timeoutSeconds,
+      setter: (val) => {
+        mcpUpdate("connection", {
+          ...(mcpNode.value.data.connection as Record<string, unknown> | undefined),
+          timeoutSeconds: val,
+        });
+      },
+      nodeId: () => mcpNode.value.id,
+      min: 1,
+      defaultValue: 30,
+      fieldName: "Timeout",
+    });
+
+    expect(mcpSetting.draft.value).toBe("30");
+    mcpSetting.handleFocus();
+    mcpSetting.handleBlur();
+    expect(mcpUpdate).not.toHaveBeenCalled();
+  });
 });
 
 describe("useIndexedWholeNumberSetting composable", () => {

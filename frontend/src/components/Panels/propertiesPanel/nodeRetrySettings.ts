@@ -172,15 +172,6 @@ export function useNodeRetrySettings(
     );
     if (currentValidation.isValid && currentValidation.value !== null) {
       attemptsBaseline = currentValidation.value;
-      const current = selectedNode.value?.data?.retryMaxAttempts;
-      if (current !== currentValidation.value) {
-        isInternalUpdate = true;
-        try {
-          updateNodeData("retryMaxAttempts", currentValidation.value);
-        } finally {
-          isInternalUpdate = false;
-        }
-      }
       attemptsError.value = null;
     } else {
       const nodeVal = selectedNode.value?.data?.retryMaxAttempts;
@@ -252,15 +243,6 @@ export function useNodeRetrySettings(
     );
     if (currentValidation.isValid && currentValidation.value !== null) {
       waitBaseline = currentValidation.value;
-      const current = selectedNode.value?.data?.retryWaitSeconds;
-      if (current !== currentValidation.value) {
-        isInternalUpdate = true;
-        try {
-          updateNodeData("retryWaitSeconds", currentValidation.value);
-        } finally {
-          isInternalUpdate = false;
-        }
-      }
       waitError.value = null;
     } else {
       const nodeVal = selectedNode.value?.data?.retryWaitSeconds;

@@ -297,3 +297,110 @@ test("Pressing Ctrl+Enter while Max Tool Iterations is focused saves and execute
     await deleteWorkflow(page, workflow.id);
   }
 });
+
+test("Focusing whole-number inputs and pressing Tab without typing leaves Save disabled", async ({
+  page,
+}) => {
+  const workflow = await createWorkflow(
+    page,
+    `Tab Blur No Change Test ${Date.now()}`,
+    [
+      {
+        id: "agent-node",
+        type: "agent",
+        position: { x: 100, y: 150 },
+        data: {
+          label: "Agent Node",
+          model: "gpt-4o",
+          retryEnabled: true,
+        },
+      },
+      {
+        id: "grist-node",
+        type: "grist",
+        position: { x: 300, y: 150 },
+        data: {
+          label: "Grist Node",
+          gristOperation: "getRecords",
+          gristLimit: 0,
+        },
+      },
+      {
+        id: "datatable-node",
+        type: "dataTable",
+        position: { x: 500, y: 150 },
+        data: {
+          label: "DataTable Node",
+          dataTableOperation: "getAll",
+        },
+      },
+      {
+        id: "mcp-node",
+        type: "mcpCall",
+        position: { x: 700, y: 150 },
+        data: {
+          label: "MCP Call Node",
+          connection: {
+            transport: "stdio",
+          },
+        },
+      },
+    ],
+  );
+
+  try {
+    await page.goto(`/workflows/${workflow.id}`);
+    await expect(page.locator(".vue-flow__node")).toHaveCount(4);
+
+    const saveButton = page.getByTestId("save-workflow-button");
+    await expect(saveButton).toBeDisabled();
+
+    await page.getByRole("button", { name: "Properties", exact: true }).click();
+
+    // 1. Agent node: Max Tool Iterations (key unset) and retry settings (retryMaxAttempts & retryWaitSeconds unset)
+    await page.locator('.vue-flow__node[data-id="agent-node"]').click();
+    const agentIterations = page.locator("#agent-max-tool-iterations");
+    await expect(agentIterations).toBeVisible();
+    await agentIterations.focus();
+    await page.keyboard.press("Tab");
+    await expect(saveButton).toBeDisabled();
+
+    const retryAttempts = page.locator("#retry-max-attempts");
+    await expect(retryAttempts).toBeVisible();
+    await retryAttempts.focus();
+    await page.keyboard.press("Tab");
+    await expect(saveButton).toBeDisabled();
+
+    const retryWait = page.locator("#retry-wait-seconds");
+    await expect(retryWait).toBeVisible();
+    await retryWait.focus();
+    await page.keyboard.press("Tab");
+    await expect(saveButton).toBeDisabled();
+
+    // 2. Grist node: Grist Limit (saved as 0, opens empty)
+    await page.locator('.vue-flow__node[data-id="grist-node"]').click();
+    const gristLimit = page.locator("#grist-limit");
+    await expect(gristLimit).toBeVisible();
+    await gristLimit.focus();
+    await page.keyboard.press("Tab");
+    await expect(saveButton).toBeDisabled();
+
+    // 3. DataTable node: Limit (key unset)
+    await page.locator('.vue-flow__node[data-id="datatable-node"]').click();
+    const dtLimit = page.locator("#datatable-limit");
+    await expect(dtLimit).toBeVisible();
+    await dtLimit.focus();
+    await page.keyboard.press("Tab");
+    await expect(saveButton).toBeDisabled();
+
+    // 4. MCP Call node: Connection timeout (connection.timeoutSeconds unset)
+    await page.locator('.vue-flow__node[data-id="mcp-node"]').click();
+    const mcpTimeout = page.locator("#mcp-call-timeout");
+    await expect(mcpTimeout).toBeVisible();
+    await mcpTimeout.focus();
+    await page.keyboard.press("Tab");
+    await expect(saveButton).toBeDisabled();
+  } finally {
+    await deleteWorkflow(page, workflow.id);
+  }
+});

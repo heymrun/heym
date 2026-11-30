@@ -398,4 +398,32 @@ describe("useNodeRetrySettings composable", () => {
     expect(waitError.value).toBeNull();
     expect(node.value?.data.retryWaitSeconds).toBe(5);
   });
+
+  it("does not write to node data on blur when draft was not changed (focus and blur without typing)", () => {
+    // Node with unset retry settings (both undefined)
+    const node = ref<WorkflowNode | null>(createTestNode("node-1", undefined, undefined));
+    const updateMock = vi.fn();
+
+    const {
+      attemptsDraft,
+      waitDraft,
+      handleAttemptsBlur,
+      handleAttemptsFocus,
+      handleWaitBlur,
+      handleWaitFocus,
+    } = useNodeRetrySettings(node, updateMock);
+
+    expect(attemptsDraft.value).toBe("3");
+    expect(waitDraft.value).toBe("5");
+
+    handleAttemptsFocus();
+    handleAttemptsBlur();
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(node.value?.data.retryMaxAttempts).toBeUndefined();
+
+    handleWaitFocus();
+    handleWaitBlur();
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(node.value?.data.retryWaitSeconds).toBeUndefined();
+  });
 });

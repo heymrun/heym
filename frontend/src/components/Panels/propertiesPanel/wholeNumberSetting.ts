@@ -237,8 +237,7 @@ export function useWholeNumberSetting<T = number | null>(
   function handleBlur(): void {
     const currentValidation = validateWholeNumber(draft.value, options);
     if (currentValidation.isValid) {
-      applyNodeValue(currentValidation.value);
-      baselineValue = currentValidation.value;
+      baselineValue = getter();
       error.value = null;
     } else {
       draft.value = formatSavedValue(baselineValue);
@@ -365,8 +364,7 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
     const currentDraft = drafts.value[index] ?? formatItem(index);
     const currentValidation = validateWholeNumber(currentDraft, options);
     if (currentValidation.isValid) {
-      options.updateItemValue(index, currentValidation.value);
-      baselines[index] = currentValidation.value;
+      baselines[index] = getItemRawValue(index);
       errors.value = { ...errors.value, [index]: null };
     } else {
       const baseline = baselines[index];

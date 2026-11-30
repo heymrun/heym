@@ -54,6 +54,8 @@ const {
               <div class="flex items-center gap-3">
                 <Label class="text-sm font-normal min-w-[100px]">Max attempts</Label>
                 <Input
+                  id="retry-max-attempts"
+                  data-testid="retry-attempts-input"
                   type="number"
                   :model-value="attemptsDraft"
                   min="1"
@@ -77,6 +79,8 @@ const {
               <div class="flex items-center gap-3">
                 <Label class="text-sm font-normal min-w-[100px]">Wait (seconds)</Label>
                 <Input
+                  id="retry-wait-seconds"
+                  data-testid="retry-wait-input"
                   type="number"
                   :model-value="waitDraft"
                   min="1"
