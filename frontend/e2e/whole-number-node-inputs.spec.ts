@@ -163,7 +163,7 @@ test("Integer node inputs reject decimal values and preserve valid integers in A
     expect(agent?.data.maxToolIterations).toBe(5);
 
     const grist = body.nodes.find((n) => n.id === "grist-node");
-    expect(grist?.data.gristLimit === "" || grist?.data.gristLimit === undefined).toBeTruthy();
+    expect(grist?.data.gristLimit).toBe(0);
 
     const dt = body.nodes.find((n) => n.id === "datatable-node");
     expect(dt?.data.dataTableLimit).toBe(0);
