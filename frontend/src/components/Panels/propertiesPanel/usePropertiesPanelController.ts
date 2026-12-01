@@ -35,6 +35,7 @@ import {
   type DecisionExpressionField,
 } from "@/lib/decisionExpressionFields";
 import { getGitHubExpressionFields, type GitHubExpressionFieldKey } from "@/lib/githubExpressionFields";
+import { getGristExpressionFieldCount } from "@/lib/gristExpressionFields";
 import {
   getHeymBoardOperation,
   heymChatExpressionFields,
@@ -3561,38 +3562,12 @@ export function usePropertiesPanelController() {
     if (!n || n.type !== "grist") {
       return 1;
     }
-    const op = (n.data.gristOperation as string | undefined) || "";
-    const recordRaw = (n.data.gristRecordDataInputMode || "raw") === "raw";
-    const filterRaw = (n.data.gristFilterInputMode || "raw") === "raw";
-    const ncol = gristColumns.value.length;
-    const selectiveRecordSlots = 1 + ncol;
-    const selectiveFilterSlots = 1 + ncol;
-
-    if (!op || op === "listTables") {
-      return 1;
-    }
-    if (op === "listColumns") {
-      return 2;
-    }
-    if (op === "getRecord") {
-      return 3;
-    }
-    if (op === "updateRecord") {
-      return recordRaw ? 4 : 3 + selectiveRecordSlots;
-    }
-    if (op === "createRecord") {
-      return recordRaw ? 3 : 2 + selectiveRecordSlots;
-    }
-    if (op === "createRecords" || op === "updateRecords") {
-      return 3;
-    }
-    if (op === "deleteRecord") {
-      return 4;
-    }
-    if (op === "getRecords") {
-      return filterRaw ? 4 : 2 + selectiveFilterSlots + 1;
-    }
-    return 1;
+    return getGristExpressionFieldCount({
+      operation: (n.data.gristOperation as string | undefined) || "",
+      recordDataInputMode: n.data.gristRecordDataInputMode || "raw",
+      filterInputMode: n.data.gristFilterInputMode || "raw",
+      columnCount: gristColumns.value.length,
+    });
   });
 
   function openGristExpressionFieldAtIndex(index: number): void {
