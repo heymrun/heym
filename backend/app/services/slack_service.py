@@ -7,6 +7,7 @@ credential's signing secret, and the key finds the paused run it answers.
 
 from __future__ import annotations
 
+import json
 import re
 import secrets
 from dataclasses import dataclass
@@ -226,13 +227,45 @@ def resolve_target(token: str, value: str) -> str:
     return _channel_id_by_name(token, name) or name
 
 
+_BRACKET_LIST = re.compile(r"(?<![^\s,])\[[^\[\]]*\](?![^\s,])")
+
+
+def _user_list_parts(value: object) -> list[str]:
+    if isinstance(value, (list, tuple)):
+        parts: list[str] = []
+        for item in value:
+            if isinstance(item, (list, tuple)):
+                parts.extend(_user_list_parts(item))
+            else:
+                parts.append(str(item))
+        return parts
+    text = str(value or "")
+    parts = []
+    pos = 0
+    for match in _BRACKET_LIST.finditer(text):
+        before = text[pos : match.start()]
+        if before:
+            parts.extend(re.split(r"[,\n]", before))
+        raw_chunk = match.group(0)
+        try:
+            parsed = json.loads(raw_chunk)
+        except ValueError:
+            parts.extend(re.split(r"[,\n]", raw_chunk))
+        else:
+            if isinstance(parsed, list):
+                parts.extend(_user_list_parts(parsed))
+            else:
+                parts.extend(re.split(r"[,\n]", raw_chunk))
+        pos = match.end()
+    tail = text[pos:]
+    if tail:
+        parts.extend(re.split(r"[,\n]", tail))
+    return parts
+
+
 def resolve_user_list(token: str, value: object) -> list[str]:
-    """Slack user ids from a comma or newline separated list of ids, mentions or emails."""
-    if isinstance(value, list):
-        parts = [str(item) for item in value]
-    else:
-        parts = re.split(r"[,\n]", str(value or ""))
-    return [resolve_user_id(token, part) for part in parts if part.strip()]
+    """Slack user ids from a list or comma/newline separated ids, mentions or emails."""
+    return [resolve_user_id(token, part) for part in _user_list_parts(value) if part.strip()]
 
 
 def _plain(text: str, limit: int = _PLAIN_LABEL_LIMIT) -> dict:

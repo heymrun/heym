@@ -42,7 +42,7 @@ The **Slack** node posts to Slack and can wait for a person's answer there. With
 | `slackMessageTs` | expression | The message to update, react to or delete, such as `$announce.ts` |
 | `slackButtons` | list | Up to five `{label, value, style}` buttons |
 | `slackFormTitle`, `slackSubmitLabel`, `slackFormFields` | text, list | The form's title, submit button and fields (`text`, `multiline`, `number`, `email`, `date`, `select`) |
-| `slackAllowedUsers` | expression | Who may answer an approval, buttons or a form: user ids or emails, comma separated. Empty lets anyone in the channel answer. |
+| `slackAllowedUsers` | expression | Who may answer an approval, buttons or a form: user ids or emails (comma separated, an expression, or a list). Empty lets anyone in the channel answer; an expression resolving to no one fails the step. |
 | `slackOutcomeStatus`, `slackOutcomeTitle` | text | The outcome card's color and headline. The status can follow an approval: `$approval.approval`. |
 | `slackFile` | expression | **Download files:** a Slack message such as `$slackEvent.event` (all its files and its text), a message or file link, a file id (`F…`), or a list of files |
 | `slackUploadFile` | expression | **Send files:** the run's Heym Drive files, such as `$files.file_ids` or `$drive.id` |

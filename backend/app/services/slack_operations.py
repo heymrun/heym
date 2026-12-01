@@ -115,11 +115,25 @@ def _pause(
     )
 
 
+def _allowed_users(ctx: NodeExecutionContext, token: str) -> list[str]:
+    """Slack user ids allowed to answer; empty only when the field itself is empty."""
+    raw = ctx.node_data.get("slackAllowedUsers")
+    if raw is None or raw == [] or (isinstance(raw, str) and not raw.strip()):
+        return []
+    allowed = slack.resolve_user_list(token, slack_files.resolved_value(ctx, "slackAllowedUsers"))
+    if not allowed:
+        raise ValueError(
+            "Who can answer resolved to no one; clear the field to allow anyone in the channel, "
+            "or provide a Slack user id or email."
+        )
+    return allowed
+
+
 def _waiting(ctx: NodeExecutionContext, token: str, credential_id: str, operation: str) -> object:
     channel = slack.resolve_target(token, _required(ctx, "slackChannel", "channel or person"))
     message = _required(ctx, "message", "message")
     thread_ts = _text(ctx, "slackThreadTs").strip()
-    allowed = slack.resolve_user_list(token, ctx.node_data.get("slackAllowedUsers") or "")
+    allowed = _allowed_users(ctx, token)
     key = slack.new_action_key()
     internals: dict[str, Any] = {
         "key": key,
