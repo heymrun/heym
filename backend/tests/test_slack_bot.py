@@ -22,16 +22,24 @@ from app.services.slack_operations import run_bot_operation
 class _Executor:
     """Resolves `$name` to fixed values, the way a template would after an earlier step."""
 
-    def __init__(self, values: dict[str, str] | None = None) -> None:
+    def __init__(self, values: dict[str, object] | None = None) -> None:
         self.values = values or {}
+
+    def resolve_expression(
+        self, expr: str, _inputs: dict, _node_id: str, preserve_type: bool = False
+    ) -> object:
+        return self.values.get(expr)
 
     def evaluate_message_template(self, template: str, _inputs: dict, _node_id: str) -> str:
         for key, value in self.values.items():
-            template = template.replace(key, value)
+            if value is None:
+                continue
+            rendered = json.dumps(value) if isinstance(value, (list, dict)) else str(value)
+            template = template.replace(key, rendered)
         return template
 
 
-def _ctx(data: dict, values: dict[str, str] | None = None) -> NodeExecutionContext:
+def _ctx(data: dict, values: dict[str, object] | None = None) -> NodeExecutionContext:
     return NodeExecutionContext(
         executor=_Executor(values),
         node_id="n1",
@@ -324,6 +332,153 @@ class TestWaitingOperations(unittest.TestCase):
             )
         allowed = result.metadata["hitl"]["original_agent_output"]["_slack"]["allowedUsers"]
         self.assertEqual(allowed, ["U0LEAD123", "U0OWNER12"])
+
+
+class TestAllowedUsers(unittest.TestCase):
+    """Who can answer resolves expressions, preserves lists, and fails closed when configured."""
+
+    @staticmethod
+    def _real_ctx(data: dict, upstream: dict | None = None) -> NodeExecutionContext:
+        from app.services.workflow_executor import WorkflowExecutor
+
+        nodes = [
+            {"id": "n0", "type": "input", "data": {"label": "input"}},
+            {"id": "n1", "type": "slack", "data": data},
+        ]
+        edges = [{"source": "n0", "target": "n1"}]
+        executor = WorkflowExecutor(nodes=nodes, edges=edges)
+        return NodeExecutionContext(
+            executor=executor,
+            node_id="n1",
+            inputs={"n0": upstream or {}},
+            allow_branch_skip=False,
+            start_time=time.time(),
+            node=nodes[1],
+            node_type="slack",
+            node_data=data,
+            node_label="slack",
+        )
+
+    @staticmethod
+    def _fake_slack(
+        _token: str, method: str, payload: dict | None = None, *, read: bool = False
+    ) -> dict:
+        if method == "users.lookupByEmail":
+            email = (payload or {}).get("email")
+            return {
+                "ok": True,
+                "user": {"id": "U0EMAIL99" if email == "lead@example.com" else "U0ALT9999"},
+            }
+        return _posted()
+
+    def _run(self, allowed_expr: object, upstream: dict | None = None, op: str = "requestApproval"):
+        data: dict = {
+            "slackOperation": op,
+            "slackChannel": "C0123456",
+            "message": "Ship?",
+        }
+        if allowed_expr is not None:
+            data["slackAllowedUsers"] = allowed_expr
+        if op == "sendButtons":
+            data["slackButtons"] = [{"label": "Go", "value": "go"}]
+        if op == "sendForm":
+            data["slackFormFields"] = [{"label": "Note"}]
+        return run_bot_operation(self._real_ctx(data, upstream), "c", CONFIG)
+
+    def test_empty_field_allows_anyone_in_channel(self) -> None:
+        for empty in (None, "", "   ", []):
+            with (
+                self.subTest(empty=empty),
+                patch.object(slack, "call_slack", side_effect=self._fake_slack),
+            ):
+                result = self._run(empty)
+                self.assertEqual(
+                    result.metadata["hitl"]["original_agent_output"]["_slack"]["allowedUsers"], []
+                )
+
+    def test_expression_single_id_comma_list_list_value_email_and_mixed(self) -> None:
+        cases = [
+            ("single_id", "$input.approver", {"approver": "U0LEAD123"}, ["U0LEAD123"]),
+            (
+                "comma_list",
+                "$input.approvers",
+                {"approvers": "U0LEAD123, <@U0OWNER12>"},
+                ["U0LEAD123", "U0OWNER12"],
+            ),
+            (
+                "comma_no_space",
+                "$input.a,$input.b",
+                {"a": "U0LEAD123", "b": "U0OWNER12"},
+                ["U0LEAD123", "U0OWNER12"],
+            ),
+            (
+                "list_value",
+                "$input.approvers",
+                {"approvers": ["U0LEAD123", "U0OWNER12"]},
+                ["U0LEAD123", "U0OWNER12"],
+            ),
+            ("email", "$input.approver", {"approver": "lead@example.com"}, ["U0EMAIL99"]),
+            (
+                "mixed_with_string",
+                "U0OWNER12, $input.approvers",
+                {"approvers": "U0LEAD123"},
+                ["U0OWNER12", "U0LEAD123"],
+            ),
+            (
+                "mixed_with_list",
+                "U0OWNER12, $input.approvers",
+                {"approvers": ["U0LEAD123", "lead@example.com"]},
+                ["U0OWNER12", "U0LEAD123", "U0EMAIL99"],
+            ),
+        ]
+        for name, expr, upstream, expected in cases:
+            with (
+                self.subTest(case=name),
+                patch.object(slack, "call_slack", side_effect=self._fake_slack),
+            ):
+                result = self._run(expr, upstream)
+                self.assertEqual(
+                    result.metadata["hitl"]["original_agent_output"]["_slack"]["allowedUsers"],
+                    expected,
+                )
+
+    def test_waiting_operations_all_resolve_allowed_users(self) -> None:
+        for op in ("requestApproval", "sendButtons", "sendForm"):
+            with (
+                self.subTest(op=op),
+                patch.object(slack, "call_slack", side_effect=self._fake_slack),
+            ):
+                result = self._run("$input.approvers", {"approvers": ["U0LEAD123"]}, op=op)
+                self.assertEqual(
+                    result.metadata["hitl"]["original_agent_output"]["_slack"]["allowedUsers"],
+                    ["U0LEAD123"],
+                )
+
+    def test_configured_field_resolving_to_no_one_fails_closed(self) -> None:
+        cases = [
+            ("missing_key", "$input.missing", {"approvers": "U0LEAD123"}),
+            ("null_value", "$input.approvers", {"approvers": None}),
+            ("empty_string", "$input.approvers", {"approvers": ""}),
+            ("blank_string", "$input.approvers", {"approvers": "   "}),
+            ("empty_list", "$input.approvers", {"approvers": []}),
+            ("blank_list", "$input.approvers", {"approvers": ["", "  "]}),
+            ("expression_typo", "$input.aprovers", {"approvers": "U0LEAD123"}),
+            ("resolved_typo", "$input.approvers", {"approvers": "not-a-user"}),
+            ("literal_typo", "not-a-user", {}),
+            ("mixed_with_missing", "U0OWNER12, $input.missing", {}),
+            ("mixed_with_null", "U0OWNER12, $input.approvers", {"approvers": None}),
+            ("list_with_null", "$input.approvers", {"approvers": ["U0LEAD123", None]}),
+            ("commas_only", ", ", {}),
+        ]
+        for name, expr, upstream in cases:
+            with (
+                self.subTest(case=name),
+                patch.object(slack, "call_slack", side_effect=self._fake_slack) as call,
+            ):
+                with self.assertRaises(ValueError):
+                    self._run(expr, upstream)
+                posted = [c for c in call.call_args_list if c.args[1] == "chat.postMessage"]
+                self.assertEqual(posted, [])
 
 
 class TestMrkdwn(unittest.TestCase):

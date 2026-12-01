@@ -1925,7 +1925,7 @@ Notes:
   - `slackBroadcast` (bool, `replyInThread`): also show the reply in the channel
   - `slackButtons` (`sendButtons`): up to 5 `{"label": "Retry", "value": "retry", "style": "primary"|"danger"|""}`
   - `slackFormTitle`, `slackSubmitLabel`, `slackFormFields` (`sendForm`): up to 10 `{"label": "Amount", "name": "amount", "type": "text"|"multiline"|"number"|"email"|"date"|"select", "required": true, "options": ["a", "b"]}`
-  - `slackAllowedUsers` (`requestApproval`, `sendButtons`, `sendForm`): optional comma-separated user ids or emails; empty lets anyone in the channel answer
+  - `slackAllowedUsers` (`requestApproval`, `sendButtons`, `sendForm`): optional user ids or emails (comma-separated, an expression, or a list); empty lets anyone in the channel answer, and an expression resolving to no one fails the step
   - `slackOutcomeStatus` (`postOutcome`): `success` | `failure` | `warning` | `info`, or an expression such as `$approval.approval` (approved → success, rejected → failure, changes_requested → warning); `slackOutcomeTitle`: headline of the outcome card
   - `slackEmoji` (`addReaction`): emoji name such as `white_check_mark`
   - `slackLimit` (`getMessages`): number of messages, default 20
