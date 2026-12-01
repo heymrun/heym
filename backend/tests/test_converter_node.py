@@ -3,10 +3,11 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from app.services import ocr_service, speech_to_text_service
+from app.services import file_conversion_service, ocr_service, speech_to_text_service
 from app.services.node_execution.base import NodeExecutionContext
 from app.services.node_execution.nodes import converter_node
 from app.services.workflow_dsl_prompt import WORKFLOW_DSL_SYSTEM_PROMPT
+from app.services.workflow_executor import WorkflowExecutor
 
 _FILE_UUID = uuid.UUID("11111111-2222-3333-4444-555555555555")
 _NEW_FILE_UUID = uuid.UUID("22222222-3333-4444-5555-666666666666")
@@ -915,6 +916,219 @@ class FileConvertTests(unittest.TestCase):
         with self.assertRaises(ValueError) as raised:
             converter_node.execute(ctx)
         self.assertIn("owner context", str(raised.exception))
+
+
+class ConverterRealExecutorFileResolutionTests(unittest.TestCase):
+    """End-to-end expression resolution through WorkflowExecutor for Converter inputs."""
+
+    def _upload_trigger_node(self, node_id: str = "upload_1") -> dict:
+        return {
+            "id": node_id,
+            "type": "fileUploadTrigger",
+            "data": {
+                "label": "Upload",
+                "_initial_inputs": {
+                    "file": {
+                        "id": str(_FILE_UUID),
+                        "name": "scan.png",
+                        "mime": "image/png",
+                        "size": 6,
+                        "download_url": f"https://heym.example.com/api/files/{_FILE_UUID}",
+                    },
+                    "uploaded_at": "2026-12-01T00:00:00+00:00",
+                },
+            },
+        }
+
+    def _default_converter_data(self, **overrides: object) -> dict:
+        return {
+            "label": "converter",
+            "conversion": "csvToJson",
+            "source": "$input.text",
+            "converterFileId": "",
+            "converterTargetFormat": "",
+            **overrides,
+        }
+
+    def _run_workflow(
+        self,
+        nodes: list[dict],
+        edges: list[dict],
+        *,
+        file_bytes: bytes = b"\x89PNG\r\n",
+        filename: str = "scan.png",
+        mime_type: str = "image/png",
+    ) -> tuple[object, dict]:
+        calls: dict = {}
+        src_row = SimpleNamespace(
+            id=_FILE_UUID,
+            filename=filename,
+            mime_type=mime_type,
+            size_bytes=len(file_bytes),
+        )
+        new_row = SimpleNamespace(id=_NEW_FILE_UUID)
+
+        def fake_loader(_db, *, file_id, owner_id, context):
+            calls["file_id"] = file_id
+            calls["owner_id"] = owner_id
+            return src_row, file_bytes
+
+        def fake_image(_data, **_kwargs):
+            return ocr_service.OcrResult(
+                text="Hello",
+                language="eng",
+                encoding="utf-8",
+                pages=[ocr_service.OcrPage(page=1, text="Hello")],
+            )
+
+        def fake_pdf(_data, **_kwargs):
+            return ocr_service.OcrResult(
+                text="PDF text",
+                language="eng",
+                encoding="utf-8",
+                pages=[ocr_service.OcrPage(page=1, text="PDF text")],
+            )
+
+        def fake_audio(_data, **_kwargs):
+            return speech_to_text_service.SttResult(
+                text="Transcript",
+                language="en",
+                duration_seconds=1.0,
+                segments=[speech_to_text_service.SttSegment(0.0, 1.0, "Transcript")],
+            )
+
+        def fake_convert(**_kwargs):
+            return file_conversion_service.ConvertedFile(
+                content=b"<h1>hello</h1>",
+                filename="doc.html",
+                mime_type="text/html",
+            )
+
+        def fake_store(_db, **_kwargs):
+            return new_row, "tok_abc"
+
+        executor = WorkflowExecutor(nodes=nodes, edges=edges, trace_user_id=_OWNER_UUID)
+        with (
+            patch("app.db.session.SessionLocal", return_value=_FakeSession()),
+            patch("app.services.file_storage.load_readable_file_sync", side_effect=fake_loader),
+            patch("app.services.file_storage.store_file_sync", side_effect=fake_store),
+            patch.object(ocr_service, "image_to_text", side_effect=fake_image),
+            patch.object(ocr_service, "pdf_to_text", side_effect=fake_pdf),
+            patch.object(speech_to_text_service, "audio_to_text", side_effect=fake_audio),
+            patch.object(file_conversion_service, "convert_file", side_effect=fake_convert),
+        ):
+            result = executor.execute(_WORKFLOW_UUID, {})
+
+        return result, calls
+
+    def test_upload_trigger_to_default_file_converter_uses_first_input_fallback(self) -> None:
+        cases = [
+            ("imageToText", b"\x89PNG\r\n", "scan.png", "image/png", {}),
+            ("pdfToText", b"%PDF-1.7\n", "doc.pdf", "application/pdf", {}),
+            ("audioToText", b"OggS-data", "note.ogg", "audio/ogg", {}),
+            (
+                "fileConvert",
+                b"# hello",
+                "doc.md",
+                "text/markdown",
+                {"converterTargetFormat": "html"},
+            ),
+        ]
+        for conversion, file_bytes, filename, mime_type, extra in cases:
+            with self.subTest(conversion=conversion):
+                nodes = [
+                    self._upload_trigger_node(),
+                    {
+                        "id": "conv_1",
+                        "type": "converter",
+                        "data": self._default_converter_data(conversion=conversion, **extra),
+                    },
+                ]
+                edges = [{"id": "e1", "source": "upload_1", "target": "conv_1"}]
+                result, calls = self._run_workflow(
+                    nodes,
+                    edges,
+                    file_bytes=file_bytes,
+                    filename=filename,
+                    mime_type=mime_type,
+                )
+
+                self.assertEqual(result.status, "success")
+                self.assertEqual(calls["file_id"], _FILE_UUID)
+                conv_result = next(r for r in result.node_results if r["node_id"] == "conv_1")
+                self.assertEqual(conv_result["status"], "success")
+
+    def test_empty_file_field_tries_default_source_drive_link_before_first_input(self) -> None:
+        link = f"https://heym.example.com/api/files/{_FILE_UUID}/download"
+        nodes = [
+            {
+                "id": "set_1",
+                "type": "set",
+                "data": {
+                    "label": "SourceNode",
+                    "mappings": [
+                        {"key": "text", "value": link},
+                        {"key": "file_id", "value": str(_NEW_FILE_UUID)},
+                    ],
+                },
+            },
+            {
+                "id": "conv_1",
+                "type": "converter",
+                "data": self._default_converter_data(conversion="imageToText"),
+            },
+        ]
+        edges = [{"id": "e1", "source": "set_1", "target": "conv_1"}]
+        result, calls = self._run_workflow(nodes, edges)
+
+        self.assertEqual(result.status, "success")
+        self.assertEqual(calls["file_id"], _FILE_UUID)
+
+    def test_explicit_file_expression_that_resolves_to_nothing_fails(self) -> None:
+        for file_expr in ("$Upload.missing", "not-a-file"):
+            with self.subTest(converterFileId=file_expr):
+                nodes = [
+                    self._upload_trigger_node(),
+                    {
+                        "id": "conv_1",
+                        "type": "converter",
+                        "data": self._default_converter_data(
+                            conversion="imageToText",
+                            converterFileId=file_expr,
+                        ),
+                    },
+                ]
+                edges = [{"id": "e1", "source": "upload_1", "target": "conv_1"}]
+                result, calls = self._run_workflow(nodes, edges)
+
+                self.assertEqual(result.status, "error")
+                self.assertNotIn("file_id", calls)
+                conv_result = next(r for r in result.node_results if r["node_id"] == "conv_1")
+                self.assertEqual(conv_result["status"], "error")
+                self.assertIn("a Heym file is required", conv_result["error"])
+
+    def test_csv_to_json_with_default_source_reads_text_input(self) -> None:
+        nodes = [
+            {
+                "id": "set_1",
+                "type": "set",
+                "data": {
+                    "label": "SourceNode",
+                    "mappings": [{"key": "text", "value": "name,age\nAda,36"}],
+                },
+            },
+            {
+                "id": "conv_1",
+                "type": "converter",
+                "data": self._default_converter_data(conversion="csvToJson"),
+            },
+        ]
+        edges = [{"id": "e1", "source": "set_1", "target": "conv_1"}]
+        result, _ = self._run_workflow(nodes, edges)
+
+        self.assertEqual(result.status, "success")
+        conv_result = next(r for r in result.node_results if r["node_id"] == "conv_1")
+        self.assertEqual(conv_result["output"]["result"], [{"name": "Ada", "age": "36"}])
 
 
 if __name__ == "__main__":

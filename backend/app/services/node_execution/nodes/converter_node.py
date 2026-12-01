@@ -269,14 +269,20 @@ def _resolve_source_file_id(ctx: NodeExecutionContext, source_value: object) -> 
     self = ctx.executor
     node_data = ctx.node_data
 
-    file_reference: object = source_value
     file_template = node_data.get("converterFileId", "")
     if isinstance(file_template, str) and file_template.strip():
         file_reference = self.resolve_expression(
             file_template.strip(), ctx.inputs, ctx.node_id, preserve_type=True
         )
+        file_id = _extract_file_id(file_reference)
+    else:
+        # New Converter nodes default `source` to "$input.text", which stays hidden in
+        # file modes. Try that resolved source first (for upstream text carrying a Drive
+        # link), then fall back to the first upstream input when `File` is empty.
+        file_id = _extract_file_id(source_value)
+        if file_id is None:
+            file_id = _extract_file_id(self._first_visible_input(ctx.inputs))
 
-    file_id = _extract_file_id(file_reference)
     if file_id is None:
         raise ValueError(
             "Converter node: a Heym file is required. Point File at a Drive file id, "
