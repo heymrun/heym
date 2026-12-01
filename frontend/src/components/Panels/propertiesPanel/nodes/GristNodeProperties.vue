@@ -198,6 +198,7 @@ const {
         :model-value="selectedNode.data.gristRecordData || '{}'"
         :columns="gristColumns"
         :input-mode="selectedNode.data.gristRecordDataInputMode || 'raw'"
+        :show-id-field="false"
         :nodes="workflowStore.nodes"
         :node-results="workflowStore.nodeResults"
         :edges="workflowStore.edges"

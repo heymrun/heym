@@ -27,8 +27,9 @@ interface Props {
   navigationEnabled?: boolean;
   navigationIndex?: number;
   navigationTotal?: number;
-  /** Global evaluate-dialog field index of the first selective sub-field (id row). */
+  /** Global evaluate-dialog field index of the first selective sub-field (id row when shown, otherwise first column). */
   selectiveNavigationBaseIndex?: number;
+  showIdField?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -48,6 +49,7 @@ const props = withDefaults(defineProps<Props>(), {
   navigationIndex: 0,
   navigationTotal: 0,
   selectiveNavigationBaseIndex: 0,
+  showIdField: true,
 });
 
 const emit = defineEmits<{
@@ -91,7 +93,7 @@ function initializeSelectiveValues(): void {
   for (const col of props.columns) {
     selectiveValues.value[col.name] = parsed[col.name] != null ? String(parsed[col.name]) : "";
   }
-  if (parsed["id"] != null) {
+  if (props.showIdField && parsed["id"] != null) {
     selectiveValues.value["id"] = String(parsed["id"]);
   }
 }
@@ -115,7 +117,7 @@ function syncSelectiveToJSON(): void {
       }
     }
   }
-  if (selectiveValues.value["id"]) {
+  if (props.showIdField && selectiveValues.value["id"]) {
     const idValue = selectiveValues.value["id"];
     const numericId = parseInt(idValue, 10);
     if (!isNaN(numericId) && idValue === String(numericId)) {
@@ -137,6 +139,9 @@ function handleFormat(): void {
 }
 
 function handleSelectiveValueChange(colName: string, value: string): void {
+  if (colName === "id" && !props.showIdField) {
+    return;
+  }
   selectiveValues.value[colName] = value;
   syncSelectiveToJSON();
 }
@@ -177,11 +182,12 @@ function getPlaceholder(colType: string): string {
 }
 
 function selectiveFieldKeys(): string[] {
-  return ["id", ...props.columns.map((c) => c.name)];
+  const columnKeys = props.columns.map((c) => c.name);
+  return props.showIdField ? ["id", ...columnKeys] : columnKeys;
 }
 
 watch(
-  () => props.columns,
+  () => [props.columns, props.showIdField] as const,
   () => {
     if (props.inputMode === "selective") {
       initializeSelectiveValues();
@@ -208,6 +214,12 @@ watch(
         const strValue = parsed[col.name] != null ? String(parsed[col.name]) : "";
         if (selectiveValues.value[col.name] !== strValue) {
           selectiveValues.value[col.name] = strValue;
+        }
+      }
+      if (props.showIdField) {
+        const idValue = parsed["id"] != null ? String(parsed["id"]) : "";
+        if ((selectiveValues.value["id"] ?? "") !== idValue) {
+          selectiveValues.value["id"] = idValue;
         }
       }
     }
@@ -304,7 +316,10 @@ defineExpose({
 
     <template v-else>
       <div class="space-y-2">
-        <div class="space-y-1">
+        <div
+          v-if="showIdField"
+          class="space-y-1"
+        >
           <label class="flex items-center gap-1 text-xs text-muted-foreground">
             id
             <span class="text-[10px] text-muted-foreground/60">(ID)</span>
@@ -349,7 +364,7 @@ defineExpose({
             :dialog-node-label="dialogNodeLabel"
             :dialog-key-label="col.name"
             :navigation-enabled="selectiveExpressionNavigationEnabled"
-            :navigation-index="selectiveGlobalIndex(1 + colIdx)"
+            :navigation-index="selectiveGlobalIndex((showIdField ? 1 : 0) + colIdx)"
             :navigation-total="navigationTotal"
             @update:model-value="handleSelectiveValueChange(col.name, $event)"
             @navigate="emit('navigate', $event)"
