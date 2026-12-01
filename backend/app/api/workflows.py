@@ -105,6 +105,7 @@ from app.services.codex_followup_service import (
 )
 from app.services.collab.protocol import parse_collab_hash_header, parse_collab_session_header
 from app.services.collab.saves import queue_collab_saved
+from app.services.credential_access import get_accessible_credential
 from app.services.credential_context import CredentialsContext, credential_context_value
 from app.services.dashboard_widget_policy import dashboard_widget_blocked_nodes_error
 from app.services.encryption import decrypt_config
@@ -143,6 +144,7 @@ from app.services.hitl_service import (
 )
 from app.services.hitl_widget_service import ensure_saved_filter_allowed
 from app.services.html_response import build_html_response, find_sole_html_terminal
+from app.services.http_paths import encode_path_segment
 from app.services.instance_admin import is_instance_admin
 from app.services.json_text_search import json_text_ilike
 from app.services.k8s_credentials.store import CredentialUnavailableError
@@ -3579,20 +3581,15 @@ async def collect_referenced_workflows(
 async def get_grist_columns(
     doc_id: str,
     table_id: str,
+    credential_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> JSONResponse:
+    """Fetch Grist table columns using an accessible Grist credential."""
     from app.services.grist_pool import get_grist_client
 
-    result = await db.execute(
-        select(Credential)
-        .where(Credential.type == CredentialType.grist)
-        .where(Credential.owner_id == current_user.id)
-        .limit(1)
-    )
-    credential = result.scalar_one_or_none()
-
-    if not credential:
+    credential = await get_accessible_credential(db, credential_id, current_user.id)
+    if not credential or credential.type != CredentialType.grist:
         raise HTTPException(status_code=404, detail="Grist credential not found")
 
     try:
@@ -3604,7 +3601,9 @@ async def get_grist_columns(
             raise HTTPException(status_code=400, detail="Invalid Grist configuration")
 
         client = get_grist_client(server_url, api_key)
-        response = client.get(f"/api/docs/{doc_id}/tables/{table_id}/columns")
+        doc_path = encode_path_segment(doc_id)
+        table_path = encode_path_segment(table_id)
+        response = client.get(f"/api/docs/{doc_path}/tables/{table_path}/columns")
         response.raise_for_status()
 
         data = response.json()
@@ -3620,8 +3619,10 @@ async def get_grist_columns(
         ]
 
         return JSONResponse({"columns": formatted_columns})
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @dataclass(frozen=True)

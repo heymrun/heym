@@ -63,7 +63,13 @@ interface ExposedApi {
   closeExpandDialog: () => void;
 }
 
-const SAMPLE_COLUMNS = [
+interface ColumnDef {
+  id: string;
+  name: string;
+  type: string;
+}
+
+const SAMPLE_COLUMNS: ColumnDef[] = [
   { id: "Name", name: "Name", type: "Text" },
   { id: "Email", name: "Email", type: "Text" },
 ];
@@ -114,17 +120,17 @@ async function renderComponent(modelValue: string): Promise<{
     throw new Error("Failed to initialize JsonInputPanel setup");
   }
 
-  const setup = holder.componentSetup as SetupResult;
-
   return {
     html,
-    handleFormat: setup.handleFormat,
+    handleFormat: holder.componentSetup.handleFormat,
     emittedUpdates,
   };
 }
 
 async function renderSelectivePanel(options: {
   modelValue: string;
+  columns?: ColumnDef[];
+  label?: string;
   showIdField?: boolean;
   selectiveNavigationBaseIndex?: number;
   navigationTotal?: number;
@@ -135,16 +141,18 @@ async function renderSelectivePanel(options: {
 }> {
   capturedInputs.length = 0;
   const emittedUpdates: string[] = [];
+  const columns = options.columns ?? SAMPLE_COLUMNS;
 
   const app = createSSRApp({
     render: () =>
       h(JsonInputPanel, {
         modelValue: options.modelValue,
         inputMode: "selective",
-        columns: SAMPLE_COLUMNS,
+        columns,
+        label: options.label ?? "",
         navigationEnabled: true,
         selectiveNavigationBaseIndex: options.selectiveNavigationBaseIndex ?? 2,
-        navigationTotal: options.navigationTotal ?? 5,
+        navigationTotal: options.navigationTotal ?? 3 + columns.length,
         ...(options.showIdField !== undefined ? { showIdField: options.showIdField } : {}),
         "onUpdate:modelValue": (value: string) => {
           emittedUpdates.push(value);
@@ -161,7 +169,10 @@ async function renderSelectivePanel(options: {
   };
 }
 
-async function initSelectiveSetup(showIdField: boolean): Promise<{
+async function initSelectiveSetup(options: {
+  showIdField?: boolean;
+  columns?: ColumnDef[];
+} = {}): Promise<{
   setup: SetupResult;
   exposed: ExposedApi;
 }> {
@@ -172,6 +183,8 @@ async function initSelectiveSetup(showIdField: boolean): Promise<{
     componentSetup: null,
     exposedApi: null,
   };
+  const columns = options.columns ?? SAMPLE_COLUMNS;
+  const showIdField = options.showIdField ?? true;
 
   const app = createSSRApp({
     setup() {
@@ -183,7 +196,7 @@ async function initSelectiveSetup(showIdField: boolean): Promise<{
         {
           modelValue: "{}",
           inputMode: "selective",
-          columns: SAMPLE_COLUMNS,
+          columns,
           showIdField,
         },
         {
@@ -199,7 +212,7 @@ async function initSelectiveSetup(showIdField: boolean): Promise<{
         h(JsonInputPanel, {
           modelValue: "{}",
           inputMode: "selective",
-          columns: SAMPLE_COLUMNS,
+          columns,
           showIdField,
         });
     },
@@ -299,7 +312,7 @@ describe("JsonInputPanel selective id field visibility", () => {
 
   it("resolves openExpandDialog localIndex from columns only when showIdField is false", async () => {
     const openedHidden: string[] = [];
-    const hidden = await initSelectiveSetup(false);
+    const hidden = await initSelectiveSetup({ showIdField: false });
     hidden.setup.setSelectiveExpressionRef("id", {
       openExpandDialog: () => openedHidden.push("id"),
       closeExpandDialog: () => {},
@@ -318,7 +331,7 @@ describe("JsonInputPanel selective id field visibility", () => {
     expect(openedHidden).toEqual(["Name", "Email"]);
 
     const openedShown: string[] = [];
-    const shown = await initSelectiveSetup(true);
+    const shown = await initSelectiveSetup({ showIdField: true });
     shown.setup.setSelectiveExpressionRef("id", {
       openExpandDialog: () => openedShown.push("id"),
       closeExpandDialog: () => {},
@@ -335,5 +348,168 @@ describe("JsonInputPanel selective id field visibility", () => {
     shown.exposed.openExpandDialog(0);
     shown.exposed.openExpandDialog(1);
     expect(openedShown).toEqual(["id", "Name"]);
+  });
+});
+
+describe("JsonInputPanel selective column IDs", () => {
+  it("writes column IDs instead of labels while showing labels in the UI", async () => {
+    const columns: ColumnDef[] = [
+      { id: "First_Name", name: "First Name", type: "Text" },
+      { id: "Email", name: "Email", type: "Text" },
+    ];
+    const { html, inputs, emittedUpdates } = await renderSelectivePanel({
+      modelValue: "{}",
+      columns,
+      showIdField: false,
+      label: "Record Data (JSON)",
+    });
+
+    expect(html).toContain("First Name");
+    expect(inputs.map((i) => i.dialogKeyLabel)).toEqual(["First Name", "Email"]);
+
+    inputs[0]?.emitUpdate("Ann");
+
+    expect(emittedUpdates).toHaveLength(1);
+    expect(JSON.parse(emittedUpdates[0] ?? "{}")).toEqual({
+      First_Name: "Ann",
+    });
+  });
+
+  it("falls back to column ID as the field label when name is empty", async () => {
+    const columns: ColumnDef[] = [
+      { id: "Col_Without_Label", name: "", type: "Text" },
+    ];
+    const { html, inputs } = await renderSelectivePanel({
+      modelValue: "{}",
+      columns,
+      showIdField: false,
+    });
+
+    expect(html).toContain("Col_Without_Label");
+    expect(inputs.map((i) => i.dialogKeyLabel)).toEqual(["Col_Without_Label"]);
+  });
+
+  it("reads a saved label-keyed value and migrates it to the column ID on next edit", async () => {
+    const columns: ColumnDef[] = [
+      { id: "First_Name", name: "First Name", type: "Text" },
+      { id: "Last_Name", name: "Last Name", type: "Text" },
+    ];
+    const { inputs, emittedUpdates } = await renderSelectivePanel({
+      modelValue: '{"First Name": "Ann"}',
+      columns,
+      showIdField: false,
+    });
+
+    // Displayed in the First Name field without dropping the pre-fix value.
+    expect(inputs[0]?.modelValue).toBe("Ann");
+    expect(inputs[1]?.modelValue).toBe("");
+
+    // Editing another field saves both under their column IDs.
+    inputs[1]?.emitUpdate("Lee");
+
+    expect(emittedUpdates).toHaveLength(1);
+    expect(JSON.parse(emittedUpdates[0] ?? "{}")).toEqual({
+      First_Name: "Ann",
+      Last_Name: "Lee",
+    });
+  });
+
+  it("prefers the column ID key when both ID and label keys are present", async () => {
+    const columns: ColumnDef[] = [
+      { id: "First_Name", name: "First Name", type: "Text" },
+    ];
+    const { inputs } = await renderSelectivePanel({
+      modelValue: '{"First_Name": "New", "First Name": "Old"}',
+      columns,
+      showIdField: false,
+    });
+
+    expect(inputs[0]?.modelValue).toBe("New");
+  });
+
+  it("keeps columns whose label equals their ID unchanged", async () => {
+    const columns: ColumnDef[] = [
+      { id: "Email", name: "Email", type: "Text" },
+    ];
+    const { inputs, emittedUpdates } = await renderSelectivePanel({
+      modelValue: '{"Email": "ann@example.com"}',
+      columns,
+      showIdField: false,
+    });
+
+    expect(inputs[0]?.modelValue).toBe("ann@example.com");
+    inputs[0]?.emitUpdate("bob@example.com");
+
+    expect(emittedUpdates).toHaveLength(1);
+    expect(JSON.parse(emittedUpdates[0] ?? "{}")).toEqual({
+      Email: "bob@example.com",
+    });
+  });
+
+  it("applies the same column ID behavior to the Filter editor", async () => {
+    const columns: ColumnDef[] = [
+      { id: "User_Status", name: "User Status", type: "Choice" },
+      { id: "Team_Name", name: "Team Name", type: "Text" },
+    ];
+    const { inputs, emittedUpdates } = await renderSelectivePanel({
+      modelValue: '{"id": 4, "User Status": "Active"}',
+      columns,
+      label: "Filter (JSON)",
+    });
+
+    expect(inputs[0]?.modelValue).toBe("4");
+    expect(inputs[1]?.modelValue).toBe("Active");
+
+    inputs[2]?.emitUpdate("Core");
+
+    expect(emittedUpdates).toHaveLength(1);
+    expect(JSON.parse(emittedUpdates[0] ?? "{}")).toEqual({
+      id: 4,
+      User_Status: "Active",
+      Team_Name: "Core",
+    });
+  });
+
+  it("opens the expression expand dialog by column ID when label differs from ID", async () => {
+    const columns: ColumnDef[] = [
+      { id: "First_Name", name: "First Name", type: "Text" },
+      { id: "Email", name: "Email", type: "Text" },
+    ];
+    const openedWithId: string[] = [];
+    const withId = await initSelectiveSetup({ columns, showIdField: true });
+
+    withId.setup.setSelectiveExpressionRef("id", {
+      openExpandDialog: () => openedWithId.push("id"),
+      closeExpandDialog: () => {},
+    });
+    withId.setup.setSelectiveExpressionRef("First_Name", {
+      openExpandDialog: () => openedWithId.push("First_Name"),
+      closeExpandDialog: () => {},
+    });
+    withId.setup.setSelectiveExpressionRef("Email", {
+      openExpandDialog: () => openedWithId.push("Email"),
+      closeExpandDialog: () => {},
+    });
+
+    withId.exposed.openExpandDialog(0);
+    withId.exposed.openExpandDialog(1);
+    withId.exposed.openExpandDialog(2);
+    expect(openedWithId).toEqual(["id", "First_Name", "Email"]);
+
+    const openedWithoutId: string[] = [];
+    const withoutId = await initSelectiveSetup({ columns, showIdField: false });
+
+    withoutId.setup.setSelectiveExpressionRef("First_Name", {
+      openExpandDialog: () => openedWithoutId.push("First_Name"),
+      closeExpandDialog: () => {},
+    });
+    withoutId.setup.setSelectiveExpressionRef("Email", {
+      openExpandDialog: () => openedWithoutId.push("Email"),
+      closeExpandDialog: () => {},
+    });
+
+    withoutId.exposed.openExpandDialog(0);
+    withoutId.exposed.openExpandDialog(1);
+    expect(openedWithoutId).toEqual(["First_Name", "Email"]);
   });
 });
