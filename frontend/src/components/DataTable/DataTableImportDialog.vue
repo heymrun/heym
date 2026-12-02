@@ -6,6 +6,7 @@ import type { DataTableColumn, DataTableImportResult } from "@/types/dataTable";
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import { dataTablesApi } from "@/services/api";
+import { splitCsvLines } from "@/lib/csvLines";
 
 const props = defineProps<{
   tableId: string;
@@ -29,7 +30,7 @@ function processFile(f: File) {
   const reader = new FileReader();
   reader.onload = (e) => {
     const text = e.target?.result as string;
-    const lines = text.split("\n").filter((l) => l.trim());
+    const lines = splitCsvLines(text);
     if (lines.length === 0) return;
 
     headers.value = lines[0].split(",").map((h) => h.trim().replace(/^"|"$/g, ""));

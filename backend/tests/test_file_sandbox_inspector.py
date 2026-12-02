@@ -351,6 +351,19 @@ class CsvTests(InspectorTestCase):
         self.assertEqual([c["name"] for c in result["columns"]], ["Ad", "Şehir", "Tutar"])
         self.assertEqual(result["sample_rows"][0][1], "İstanbul")
 
+    def test_bare_carriage_return_csv_counts_rows(self) -> None:
+        path = self.dir / "cr.csv"
+        path.write_bytes(b"score,name\r10,Ada\r20,Bob\r")
+        self.assertEqual(inspect(str(path))["rows"], 2)
+
+    def test_count_lines_handles_all_terminators_across_chunks(self) -> None:
+        path = self.dir / "chunks.txt"
+        path.write_bytes(b"a\rb\r\nc\nd\r")
+        self.assertEqual(inspector._count_lines(path), 4)
+        # A CRLF straddling the 1 MiB read boundary is still one terminator.
+        path.write_bytes(b"x" * (1024 * 1024 - 1) + b"\r\nb")
+        self.assertEqual(inspector._count_lines(path), 2)
+
     def test_full_scan_counts_rows_and_nulls_exactly(self) -> None:
         path = self.dir / "data.csv"
         path.write_text("a,b\n1,\n2,3\n", encoding="utf-8")

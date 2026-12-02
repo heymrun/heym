@@ -606,13 +606,16 @@ def _detect_encoding(raw: bytes) -> str:
 
 
 def _count_lines(path: Path) -> int:
+    """Count line terminators (LF, CRLF and bare CR), each terminator once."""
     count = 0
     last = b""
     with open(path, "rb") as handle:
         while chunk := handle.read(1024 * 1024):
-            count += chunk.count(b"\n")
+            count += chunk.count(b"\n") + chunk.count(b"\r") - chunk.count(b"\r\n")
+            if last.endswith(b"\r") and chunk.startswith(b"\n"):
+                count -= 1
             last = chunk
-    if last and not last.endswith(b"\n"):
+    if last and not last.endswith((b"\n", b"\r")):
         count += 1
     return count
 
