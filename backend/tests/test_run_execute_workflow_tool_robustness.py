@@ -4205,7 +4205,7 @@ class PostgresAllowDownstreamSeparateSessionsTests(unittest.IsolatedAsyncioTestC
         """Issue 2: Stream cancellation must emit a valid terminal execution_complete event.
         - Client reading the SSE stream must receive execution_started and then execution_complete.
         - The event must have status='cancelled', workflow_id, outputs, node_results, and execution_time_ms."""
-        from app.api.workflows import execute_workflow_stream
+        from app.api.workflows import ParsedExecuteRequest, execute_workflow_stream
         from app.services.workflow_executor import WorkflowCancelledError
 
         wid = uuid.uuid4()
@@ -4237,8 +4237,12 @@ class PostgresAllowDownstreamSeparateSessionsTests(unittest.IsolatedAsyncioTestC
         async with async_session_maker() as s:
             with (
                 patch(
-                    "app.api.workflows.parse_execute_body",
-                    AsyncMock(return_value=({}, False, "API", False)),
+                    "app.api.workflows.parse_execute_request",
+                    AsyncMock(
+                        return_value=ParsedExecuteRequest(
+                            raw_body={}, test_run=False, trigger_source="API", simple_response=False
+                        )
+                    ),
                 ),
                 patch(
                     "app.api.workflows.validate_workflow_auth",

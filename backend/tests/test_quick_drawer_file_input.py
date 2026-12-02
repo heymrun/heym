@@ -98,8 +98,15 @@ class StreamMintTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(
                 workflows_api,
-                "parse_execute_body",
-                AsyncMock(return_value=({}, False, "Quick Drawer", True)),
+                "parse_execute_request",
+                AsyncMock(
+                    return_value=workflows_api.ParsedExecuteRequest(
+                        raw_body={},
+                        test_run=False,
+                        trigger_source="Quick Drawer",
+                        simple_response=True,
+                    )
+                ),
             ),
             patch.object(workflows_api, "validate_workflow_auth", AsyncMock(return_value=user)),
             patch.object(workflows_api, "enforce_workflow_http_method"),

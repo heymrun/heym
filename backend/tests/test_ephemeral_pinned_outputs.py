@@ -234,6 +234,69 @@ class WorkflowExecutorEphemeralPinTests(unittest.TestCase):
         self.assertIn("yesOut", complete["outputs"])
         self.assertNotIn("noOut", complete["outputs"])
 
+    def test_ephemeral_pin_on_switch_skips_the_cases_it_did_not_take(self) -> None:
+        nodes = [
+            {
+                "id": "sw",
+                "type": "switch",
+                "data": {"label": "route", "expression": "unused", "cases": ["a", "b"]},
+            },
+            {"id": "out_a", "type": "output", "data": {"label": "outA", "message": "took-a"}},
+            {"id": "out_b", "type": "output", "data": {"label": "outB", "message": "took-b"}},
+            {"id": "out_d", "type": "output", "data": {"label": "outD", "message": "took-default"}},
+        ]
+        edges = [
+            {"id": "e1", "source": "sw", "sourceHandle": "case-0", "target": "out_a"},
+            {"id": "e2", "source": "sw", "sourceHandle": "case-1", "target": "out_b"},
+            {"id": "e3", "source": "sw", "sourceHandle": "default", "target": "out_d"},
+        ]
+
+        events = list(
+            execute_workflow_streaming(
+                workflow_id=uuid.uuid4(),
+                nodes=nodes,
+                edges=edges,
+                inputs={},
+                test_run=True,
+                ephemeral_pinned_outputs={"sw": {"branch": "case-1"}},
+            )
+        )
+        complete = next(e for e in events if e.get("type") == "execution_complete")
+        self.assertEqual(complete["status"], "success")
+        self.assertIn("outB", complete["outputs"])
+        self.assertNotIn("outA", complete["outputs"])
+        self.assertNotIn("outD", complete["outputs"])
+
+    def test_ephemeral_error_pin_with_error_branch_replays_as_error_branch(self) -> None:
+        nodes = [
+            {
+                "id": "fail1",
+                "type": "set",
+                "data": {
+                    "label": "wouldSucceedIfExecuted",
+                    "mappings": [{"key": "ok", "value": "should-not-run"}],
+                    "onErrorEnabled": True,
+                },
+            },
+        ]
+
+        executor = WorkflowExecutor(
+            nodes,
+            [],
+            test_mode=True,
+            ephemeral_pinned_outputs={
+                "fail1": {
+                    "__ephemeral_pin_error__": True,
+                    "error": "Random failure triggered",
+                    "output": {"httpStatusCode": 500},
+                },
+            },
+        )
+        result = executor.execute(uuid.uuid4(), {})
+        fail_row = next(r for r in result.node_results if r["node_id"] == "fail1")
+        self.assertEqual(fail_row["status"], "success")
+        self.assertEqual(fail_row["output"], {"httpStatusCode": 500, "_errorBranch": True})
+
     def test_ephemeral_error_pin_replays_error_without_running_handler(self) -> None:
         nodes = [
             {

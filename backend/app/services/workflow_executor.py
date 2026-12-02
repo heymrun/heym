@@ -76,6 +76,7 @@ from app.services.model_router import ModelRouterConfigError, build_router_for_c
 from app.services.node_execution import NodeExecutionContext, execute_node_handler
 from app.services.node_execution.extra_body import resolve_extra_body
 from app.services.node_execution.llm_batch_input import normalize_batch_user_messages
+from app.services.node_execution.pinned_output import replay_pinned_output
 from app.services.page_params import PAGE_CONTEXT_NAME, page_params_from_inputs
 from app.services.skill_python_executor import SkillWorkspaces, skill_tool_schema
 from app.services.timezone_utils import get_configured_timezone, normalize_datetime_to_timezone
@@ -2040,9 +2041,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         self.completed_node_results: list[dict] = []
         self.execution_start_time: float | None = None
         self.test_mode = test_mode
-        self.ephemeral_pinned_outputs: dict[str, Any] = (
-            dict(ephemeral_pinned_outputs) if ephemeral_pinned_outputs else {}
-        )
+        self.ephemeral_pinned_outputs: dict[str, Any] = dict(ephemeral_pinned_outputs or {})
         self.credentials_context = credentials_context or {}
         self.global_variables_context = global_variables_context or {}
         self.workflow_id = workflow_id
@@ -7315,137 +7314,21 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
     ) -> NodeResult:
         try:
             self.check_cancelled()
-            pinned_output = node_data.get("pinnedData")
-            is_ephemeral_pin = False
-            if (
-                pinned_output is None
-                and self.ephemeral_pinned_outputs
-                and node_id in self.ephemeral_pinned_outputs
-            ):
-                pinned_output = self.ephemeral_pinned_outputs[node_id]
-                is_ephemeral_pin = True
-            if self.test_mode and pinned_output is not None:
-                if (
-                    is_ephemeral_pin
-                    and isinstance(pinned_output, dict)
-                    and pinned_output.get("__ephemeral_pin_error__") is True
-                ):
-                    raw_recorded_output = pinned_output.get("output")
-                    recorded_output = (
-                        copy.deepcopy(raw_recorded_output)
-                        if isinstance(raw_recorded_output, dict)
-                        else {"error": str(pinned_output.get("error") or "Node failed")}
-                    )
-                    error_message = str(
-                        pinned_output.get("error") or recorded_output.get("error") or "Node failed"
-                    )
-                    execution_time_ms = (time.time() - start_time) * 1000
-                    if node_data.get("onErrorEnabled", False):
-                        recorded_output["_errorBranch"] = True
-                        return NodeResult(
-                            node_id=node_id,
-                            node_label=node_label,
-                            node_type=node_type,
-                            status="success",
-                            output=recorded_output,
-                            execution_time_ms=execution_time_ms,
-                        )
-                    return NodeResult(
-                        node_id=node_id,
-                        node_label=node_label,
-                        node_type=node_type,
-                        status="error",
-                        output=recorded_output,
-                        execution_time_ms=execution_time_ms,
-                        error=error_message,
-                    )
-                output = (
-                    copy.deepcopy(pinned_output)
-                    if isinstance(pinned_output, dict)
-                    else {"value": pinned_output}
-                )
-                if allow_branch_skip and node_type == "condition":
-                    branch = output.get("branch")
-                    true_targets = self.get_downstream_nodes(node_id, "true")
-                    false_targets = self.get_downstream_nodes(node_id, "false")
-                    if branch == "true":
-                        output["_skip_loop_source_handles"] = ["false"]
-                        loop_back_targets = self._loop_back_targets_for_source_handle(
-                            node_id, "true"
-                        )
-                        with self.lock:
-                            self.skip_branch_targets_preserving_shared_downstream(
-                                node_id,
-                                active_targets=true_targets,
-                                inactive_targets=false_targets,
-                                active_exclude_node_ids=loop_back_targets,
-                                inactive_stop_node_ids=loop_back_targets,
-                            )
-                    elif branch == "false":
-                        output["_skip_loop_source_handles"] = ["true"]
-                        loop_back_targets = self._loop_back_targets_for_source_handle(
-                            node_id, "false"
-                        )
-                        with self.lock:
-                            self.skip_branch_targets_preserving_shared_downstream(
-                                node_id,
-                                active_targets=false_targets,
-                                inactive_targets=true_targets,
-                                active_exclude_node_ids=loop_back_targets,
-                                inactive_stop_node_ids=loop_back_targets,
-                            )
-                if allow_branch_skip and node_type == "switch":
-                    branch = output.get("branch")
-                    cases = node_data.get("cases", [])
-                    if isinstance(cases, list):
-                        handles = [f"case-{index}" for index in range(len(cases))]
-                    else:
-                        handles = []
-                    handles.append("default")
-                    if branch:
-                        active_targets = self.get_downstream_nodes(node_id, branch)
-                        inactive_targets: list[str] = []
-                        skipped_handles: list[str] = []
-                        for handle_id in handles:
-                            if handle_id != branch:
-                                skipped_handles.append(handle_id)
-                                inactive_targets.extend(
-                                    self.get_downstream_nodes(node_id, handle_id)
-                                )
-                        output["_skip_loop_source_handles"] = skipped_handles
-                        loop_back_targets = self._loop_back_targets_for_source_handle(
-                            node_id, branch
-                        )
-                        with self.lock:
-                            self.skip_branch_targets_preserving_shared_downstream(
-                                node_id,
-                                active_targets=active_targets,
-                                inactive_targets=inactive_targets,
-                                active_exclude_node_ids=loop_back_targets,
-                                inactive_stop_node_ids=loop_back_targets,
-                            )
-                execution_time_ms = (time.time() - start_time) * 1000
-                return NodeResult(
-                    node_id=node_id,
-                    node_label=node_label,
-                    node_type=node_type,
-                    status="success",
-                    output=output,
-                    execution_time_ms=execution_time_ms,
-                )
-            handler_output = execute_node_handler(
-                NodeExecutionContext(
-                    executor=self,
-                    node_id=node_id,
-                    inputs=inputs,
-                    allow_branch_skip=allow_branch_skip,
-                    start_time=start_time,
-                    node=node,
-                    node_type=node_type,
-                    node_data=node_data,
-                    node_label=node_label,
-                )
+            node_ctx = NodeExecutionContext(
+                executor=self,
+                node_id=node_id,
+                inputs=inputs,
+                allow_branch_skip=allow_branch_skip,
+                start_time=start_time,
+                node=node,
+                node_type=node_type,
+                node_data=node_data,
+                node_label=node_label,
             )
+            pinned_result = replay_pinned_output(node_ctx)
+            if pinned_result is not None:
+                return pinned_result
+            handler_output = execute_node_handler(node_ctx)
             if isinstance(handler_output, NodeResult):
                 return handler_output
             output = handler_output

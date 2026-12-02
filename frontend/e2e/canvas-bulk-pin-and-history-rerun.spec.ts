@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { heymClientHeaders } from "../src/constants/httpIdentity";
 import { createWorkflow, deleteWorkflow, prepareAuthenticatedPage } from "./support";
 
 interface StreamCompleteEvent {
@@ -36,6 +37,33 @@ async function waitForStreamComplete(page: Page, workflowId: string): Promise<{
   const complete = events.find((item) => item.type === "execution_complete");
   expect(complete).toBeDefined();
   return { event: complete!, headers, postData };
+}
+
+/**
+ * Click a point of the canvas pane that no overlay covers (collab avatars, controls, the
+ * Execution Highlights panel, nodes). A fixed offset such as (20, 20) lands on the collab
+ * avatar, and Playwright then retries the click until the test timeout.
+ */
+async function clickEmptyCanvas(page: Page): Promise<void> {
+  const box = await page.locator(".vue-flow__pane").boundingBox();
+  expect(box).not.toBeNull();
+  const { x, y, width, height } = box!;
+  for (const fy of [0.92, 0.5, 0.08]) {
+    for (const fx of [0.5, 0.3, 0.7, 0.92, 0.08]) {
+      const px = x + width * fx;
+      const py = y + height * fy;
+      const isPane = await page.evaluate(
+        ([cx, cy]) =>
+          document.elementFromPoint(cx, cy)?.classList.contains("vue-flow__pane") === true,
+        [px, py],
+      );
+      if (isPane) {
+        await page.mouse.click(px, py);
+        return;
+      }
+    }
+  }
+  throw new Error("No point of the canvas pane is free of overlays");
 }
 
 test.beforeEach(async ({ page }) => {
@@ -75,7 +103,7 @@ test("pressing P on empty canvas pins all nodes with data and unpins them on sec
     expect(event.status).toBe("success");
 
     // Click empty canvas pane to ensure no node is selected.
-    await page.locator(".vue-flow__pane").click({ position: { x: 20, y: 20 } });
+    await clickEmptyCanvas(page);
     await expect(page.locator(".vue-flow__node.selected")).toHaveCount(0);
 
     await page.keyboard.press("p");
@@ -123,10 +151,11 @@ test("brought history shows bottom-center Re-run bar and failed-node dropdown fo
   );
 
   try {
-    // Seed a real failed execution in history.
+    // Seed a real failed execution in history. Without X-Heym-Client the session cookie does
+    // not count for /execute and a JWT workflow answers 401.
     const execResp = await page.request.post(`/api/workflows/${workflow.id}/execute`, {
       data: { inputs: { text: "hello" } },
-      headers: { "x-simple-response": "false" },
+      headers: { ...heymClientHeaders, "x-simple-response": "false" },
     });
     expect(execResp.ok()).toBe(true);
     const execJson = (await execResp.json()) as { execution_history_id?: string };

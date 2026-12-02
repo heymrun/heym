@@ -78,7 +78,7 @@ _STREAM_DEADLINE_SECONDS = 20.0
 
 class DoNotWaitStreamReleaseTests(unittest.IsolatedAsyncioTestCase):
     async def test_stream_ends_before_the_dispatched_sub_workflow_does(self) -> None:
-        from app.api.workflows import execute_workflow_stream
+        from app.api.workflows import ParsedExecuteRequest, execute_workflow_stream
         from app.services.node_execution import registry
 
         gate = threading.Event()
@@ -120,8 +120,15 @@ class DoNotWaitStreamReleaseTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                "app.api.workflows.parse_execute_body",
-                AsyncMock(return_value=({"text": "hello"}, False, "API", False)),
+                "app.api.workflows.parse_execute_request",
+                AsyncMock(
+                    return_value=ParsedExecuteRequest(
+                        raw_body={"text": "hello"},
+                        test_run=False,
+                        trigger_source="API",
+                        simple_response=False,
+                    )
+                ),
             ),
             patch("app.api.workflows.validate_workflow_auth", AsyncMock(return_value=None)),
             patch("app.api.workflows.enforce_workflow_http_method", MagicMock()),

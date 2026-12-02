@@ -62,6 +62,7 @@ class _FakeRetryStreamingExecutor:
         workflow_description: str = "",
         execution_id: str = "",
         llm_session_id: str | None = None,
+        ephemeral_pinned_outputs: dict[str, object] | None = None,
     ) -> None:
         del (
             workflow_cache,
@@ -79,6 +80,7 @@ class _FakeRetryStreamingExecutor:
             workflow_description,
             execution_id,
             llm_session_id,
+            ephemeral_pinned_outputs,
         )
         self.nodes = {node["id"]: node for node in nodes}
         self.edges = list(edges)
