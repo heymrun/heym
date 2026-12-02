@@ -1906,9 +1906,20 @@ export const observabilityApi = {
 };
 
 export const gristApi = {
-  getColumns: async (docId: string, tableId: string): Promise<{ id: string; name: string; type: string }[]> => {
+  getColumns: async (
+    docId: string,
+    tableId: string,
+    credentialId: string,
+  ): Promise<{ id: string; name: string; type: string }[]> => {
     const response = await api.get<{ columns: { id: string; name: string; type: string }[] }>(
-      `/workflows/grist/columns?doc_id=${docId}&table_id=${tableId}`,
+      "/workflows/grist/columns",
+      {
+        params: {
+          doc_id: docId,
+          table_id: tableId,
+          credential_id: credentialId,
+        },
+      },
     );
     return response.data.columns;
   },

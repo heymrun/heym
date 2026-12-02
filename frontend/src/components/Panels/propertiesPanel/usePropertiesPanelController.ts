@@ -50,7 +50,7 @@ import { getSentryExpressionFields, type SentryExpressionFieldKey } from "@/lib/
 import { nodeIcons } from "@/lib/nodeIcons";
 import { WAIT_MAX_DURATION_MS } from "@/lib/waitNode";
 import { parseWebhookJson, stringifyWebhookJson } from "@/lib/webhookBody";
-import { configApi, credentialsApi, dataTablesApi, filesApi, gristApi, mcpApi, workflowApi } from "@/services/api";
+import { configApi, credentialsApi, dataTablesApi, filesApi, mcpApi, workflowApi } from "@/services/api";
 import type { MCPFetchToolItem } from "@/services/api";
 import { onDismissOverlays } from "@/composables/useOverlayBackHandler";
 import { useToast } from "@/composables/useToast";
@@ -95,6 +95,7 @@ import {
   supabaseOperationOptions,
 } from "./operationOptions";
 import { useGoogleMeetExpressionFields } from "./nodes/googleMeetExpressionFields";
+import { useGristColumns } from "./nodes/useGristColumns";
 import { useOutlookCalendarExpressionFields } from "./nodes/outlookCalendarExpressionFields";
 import { useCodeExpressionFields } from "./nodes/codeExpressionFields";
 import { randomUUID } from "@/lib/uuid";
@@ -571,7 +572,6 @@ export function usePropertiesPanelController() {
   const dataTableSelectiveExpressionInputRefs = ref<
     Map<string, ExpandableFieldRef>
   >(new Map());
-  const gristColumns = ref<{ id: string; name: string; type: string }[]>([]);
   const vectorStores = ref<{ id: string; name: string; backend: string }[]>([]);
   type RagExpressionFieldKey =
     | "documentId"
@@ -1565,37 +1565,6 @@ export function usePropertiesPanelController() {
     }
   );
 
-  async function fetchGristColumns(): Promise<void> {
-    const node = workflowStore.selectedNode;
-    if (!node || node.type !== "grist") return;
-
-    const docId = node.data.gristDocId;
-    const tableId = node.data.gristTableId;
-
-    if (!docId || !tableId) {
-      gristColumns.value = [];
-      return;
-    }
-
-    try {
-      const columns = await gristApi.getColumns(docId, tableId);
-      gristColumns.value = columns;
-    } catch {
-      gristColumns.value = [];
-    }
-  }
-
-  watch(
-    () => [
-      workflowStore.selectedNode?.data.gristDocId,
-      workflowStore.selectedNode?.data.gristTableId,
-    ],
-    () => {
-      fetchGristColumns();
-    },
-    { immediate: true },
-  );
-
   const targetWorkflowInputFields = ref<{ key: string; defaultValue?: string }[]>([]);
   const loadingTargetInputs = ref(false);
 
@@ -1904,6 +1873,7 @@ export function usePropertiesPanelController() {
   }
 
   const selectedNode = computed(() => workflowStore.selectedNode);
+  const { gristColumns } = useGristColumns(selectedNode);
   const workflowName = computed(() => workflowStore.currentWorkflow?.name ?? "Workflow");
 
 

@@ -87,11 +87,52 @@ function setSelectiveExpressionRef(
   }
 }
 
+interface SelectiveLabelLookup {
+  columnIds: Set<string>;
+  labelCounts: Map<string, number>;
+}
+
+const selectiveLabelLookup = computed((): SelectiveLabelLookup => {
+  const columnIds = new Set<string>();
+  const labelCounts = new Map<string, number>();
+  for (const col of props.columns) {
+    columnIds.add(col.id);
+    if (col.name) {
+      labelCounts.set(col.name, (labelCounts.get(col.name) ?? 0) + 1);
+    }
+  }
+  return { columnIds, labelCounts };
+});
+
+function readSelectiveColumnValue(
+  parsed: Record<string, unknown>,
+  col: Column,
+  lookup: SelectiveLabelLookup,
+): string {
+  if (Object.prototype.hasOwnProperty.call(parsed, col.id) && parsed[col.id] != null) {
+    return String(parsed[col.id]);
+  }
+  const canReadLabelFallback =
+    Boolean(col.name) &&
+    !lookup.columnIds.has(col.name) &&
+    lookup.labelCounts.get(col.name) === 1 &&
+    !(props.showIdField && col.name === "id");
+  if (
+    canReadLabelFallback &&
+    Object.prototype.hasOwnProperty.call(parsed, col.name) &&
+    parsed[col.name] != null
+  ) {
+    return String(parsed[col.name]);
+  }
+  return "";
+}
+
 function initializeSelectiveValues(): void {
   const parsed = parseJSON(props.modelValue);
+  const lookup = selectiveLabelLookup.value;
   selectiveValues.value = {};
   for (const col of props.columns) {
-    selectiveValues.value[col.name] = parsed[col.name] != null ? String(parsed[col.name]) : "";
+    selectiveValues.value[col.id] = readSelectiveColumnValue(parsed, col, lookup);
   }
   if (props.showIdField && parsed["id"] != null) {
     selectiveValues.value["id"] = String(parsed["id"]);
@@ -100,7 +141,11 @@ function initializeSelectiveValues(): void {
 
 function parseJSON(value: string): Record<string, unknown> {
   try {
-    return JSON.parse(value || "{}");
+    const parsed: unknown = JSON.parse(value || "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return {};
   } catch {
     return {};
   }
@@ -109,11 +154,12 @@ function parseJSON(value: string): Record<string, unknown> {
 function syncSelectiveToJSON(): void {
   const obj: Record<string, unknown> = {};
   for (const col of props.columns) {
-    if (selectiveValues.value[col.name]) {
+    const fieldValue = selectiveValues.value[col.id];
+    if (fieldValue) {
       try {
-        obj[col.name] = JSON.parse(selectiveValues.value[col.name]);
+        obj[col.id] = JSON.parse(fieldValue);
       } catch {
-        obj[col.name] = selectiveValues.value[col.name];
+        obj[col.id] = fieldValue;
       }
     }
   }
@@ -138,11 +184,11 @@ function handleFormat(): void {
   }
 }
 
-function handleSelectiveValueChange(colName: string, value: string): void {
-  if (colName === "id" && !props.showIdField) {
+function handleSelectiveValueChange(colKey: string, value: string): void {
+  if (colKey === "id" && !props.showIdField) {
     return;
   }
-  selectiveValues.value[colName] = value;
+  selectiveValues.value[colKey] = value;
   syncSelectiveToJSON();
 }
 
@@ -182,7 +228,7 @@ function getPlaceholder(colType: string): string {
 }
 
 function selectiveFieldKeys(): string[] {
-  const columnKeys = props.columns.map((c) => c.name);
+  const columnKeys = props.columns.map((c) => c.id);
   return props.showIdField ? ["id", ...columnKeys] : columnKeys;
 }
 
@@ -210,10 +256,11 @@ watch(
   (newValue) => {
     if (props.inputMode === "selective") {
       const parsed = parseJSON(newValue);
+      const lookup = selectiveLabelLookup.value;
       for (const col of props.columns) {
-        const strValue = parsed[col.name] != null ? String(parsed[col.name]) : "";
-        if (selectiveValues.value[col.name] !== strValue) {
-          selectiveValues.value[col.name] = strValue;
+        const strValue = readSelectiveColumnValue(parsed, col, lookup);
+        if (selectiveValues.value[col.id] !== strValue) {
+          selectiveValues.value[col.id] = strValue;
         }
       }
       if (props.showIdField) {
@@ -349,12 +396,12 @@ defineExpose({
           class="space-y-1"
         >
           <label class="flex items-center gap-1 text-xs text-muted-foreground">
-            {{ col.name }}
+            {{ col.name || col.id }}
             <span class="text-[10px] text-muted-foreground/60">({{ getColumnType(col.type) }})</span>
           </label>
           <ExpressionInput
-            :ref="(el) => setSelectiveExpressionRef(col.name, el)"
-            :model-value="selectiveValues[col.name] || ''"
+            :ref="(el) => setSelectiveExpressionRef(col.id, el)"
+            :model-value="selectiveValues[col.id] || ''"
             :placeholder="getPlaceholder(col.type)"
             :rows="col.type === 'json' ? 2 : 1"
             :nodes="nodes"
@@ -362,11 +409,11 @@ defineExpose({
             :edges="edges"
             :current-node-id="currentNodeId"
             :dialog-node-label="dialogNodeLabel"
-            :dialog-key-label="col.name"
+            :dialog-key-label="col.name || col.id"
             :navigation-enabled="selectiveExpressionNavigationEnabled"
             :navigation-index="selectiveGlobalIndex((showIdField ? 1 : 0) + colIdx)"
             :navigation-total="navigationTotal"
-            @update:model-value="handleSelectiveValueChange(col.name, $event)"
+            @update:model-value="handleSelectiveValueChange(col.id, $event)"
             @navigate="emit('navigate', $event)"
             @register-field-index="emit('registerFieldIndex', $event)"
           />
