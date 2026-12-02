@@ -294,6 +294,13 @@ class TextEncodingTests(unittest.TestCase):
                 chunks = FileProcessor().process_csv(raw, "people.csv")
                 self.assertEqual([c.text for c in chunks], self.EXPECTED)
 
+    def test_csv_rows_separated_only_by_carriage_return(self) -> None:
+        raw = b"name,city\rJoao,Sao Paulo\rAda,London\r"
+        chunks = FileProcessor().process_csv(raw, "people.csv")
+        self.assertEqual(
+            [c.text for c in chunks], ["name: Joao | city: Sao Paulo", "name: Ada | city: London"]
+        )
+
     def test_utf8_with_one_stray_single_byte_character_stays_utf8(self) -> None:
         # A row pasted from a cp1252 tool into a UTF-8 file: only that byte is lost.
         raw = self.ROWS.encode("utf-8") + "Zoë,Köln\n".encode("utf-8").replace(

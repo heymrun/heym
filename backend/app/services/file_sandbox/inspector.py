@@ -606,15 +606,18 @@ def _detect_encoding(raw: bytes) -> str:
 
 
 def _count_lines(path: Path) -> int:
-    count = 0
+    """Count LF line terminators; bare CR counts only when the file has no LF at all."""
+    lf_count = 0
+    cr_count = 0
     last = b""
     with open(path, "rb") as handle:
         while chunk := handle.read(1024 * 1024):
-            count += chunk.count(b"\n")
+            lf_count += chunk.count(b"\n")
+            cr_count += chunk.count(b"\r")
             last = chunk
-    if last and not last.endswith(b"\n"):
-        count += 1
-    return count
+    if lf_count:
+        return lf_count + (1 if not last.endswith(b"\n") else 0)
+    return cr_count + (1 if last and not last.endswith(b"\r") else 0)
 
 
 def _inspect_csv(path: Path, options: dict[str, Any]) -> dict[str, Any]:

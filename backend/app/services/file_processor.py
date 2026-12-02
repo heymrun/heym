@@ -436,7 +436,7 @@ class FileProcessor:
     ) -> list[TextChunk]:
         actual_size = file_size if file_size is not None else len(file_content)
         text = _decode_text(file_content)
-        reader = csv.DictReader(io.StringIO(text))
+        reader = csv.DictReader(io.StringIO(text, newline=""))
         chunks = []
 
         for row_num, row in enumerate(reader, start=1):

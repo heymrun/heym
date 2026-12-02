@@ -1190,7 +1190,7 @@ async def import_csv(
     except UnicodeDecodeError:
         text = content.decode("latin-1")
 
-    reader = csv.DictReader(io.StringIO(text))
+    reader = csv.DictReader(io.StringIO(text, newline=""))
     imported = 0
     errors: list[dict] = []
     total = 0

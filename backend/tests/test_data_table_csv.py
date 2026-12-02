@@ -104,6 +104,12 @@ class DataTableCsvRoundTripTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(errors, [])
         self.assertEqual(stored, [{"name": "Ada"}])
 
+    async def test_rows_separated_only_by_carriage_return_are_imported(self) -> None:
+        # Old Mac and some Excel exports end each row with a bare "\r".
+        stored, errors = await self._import("name,score\rAda,42\rBob,7\r")
+        self.assertEqual(errors, [])
+        self.assertEqual([row["name"] for row in stored], ["Ada", "Bob"])
+
 
 class NumberCellTests(unittest.TestCase):
     COLUMNS = [{"name": "n", "type": "number"}]
