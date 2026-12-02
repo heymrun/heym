@@ -2015,6 +2015,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         http_cookies: httpx.Cookies | None = None,
         chat_turn_depth: int | None = None,
         widget_action: WidgetAction | None = None,
+        ephemeral_pinned_outputs: dict[str, Any] | None = None,
     ) -> None:
         action_graph = WidgetActionGraph(nodes, edges)
         self.widget_action_sources = action_graph.sources() if return_on_chart_output else set()
@@ -2039,6 +2040,9 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         self.completed_node_results: list[dict] = []
         self.execution_start_time: float | None = None
         self.test_mode = test_mode
+        self.ephemeral_pinned_outputs: dict[str, Any] = (
+            dict(ephemeral_pinned_outputs) if ephemeral_pinned_outputs else {}
+        )
         self.credentials_context = credentials_context or {}
         self.global_variables_context = global_variables_context or {}
         self.workflow_id = workflow_id
@@ -7311,8 +7315,50 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
     ) -> NodeResult:
         try:
             self.check_cancelled()
-            if self.test_mode and node_data.get("pinnedData") is not None:
-                pinned_output = node_data.get("pinnedData")
+            pinned_output = node_data.get("pinnedData")
+            is_ephemeral_pin = False
+            if (
+                pinned_output is None
+                and self.ephemeral_pinned_outputs
+                and node_id in self.ephemeral_pinned_outputs
+            ):
+                pinned_output = self.ephemeral_pinned_outputs[node_id]
+                is_ephemeral_pin = True
+            if self.test_mode and pinned_output is not None:
+                if (
+                    is_ephemeral_pin
+                    and isinstance(pinned_output, dict)
+                    and pinned_output.get("__ephemeral_pin_error__") is True
+                ):
+                    raw_recorded_output = pinned_output.get("output")
+                    recorded_output = (
+                        copy.deepcopy(raw_recorded_output)
+                        if isinstance(raw_recorded_output, dict)
+                        else {"error": str(pinned_output.get("error") or "Node failed")}
+                    )
+                    error_message = str(
+                        pinned_output.get("error") or recorded_output.get("error") or "Node failed"
+                    )
+                    execution_time_ms = (time.time() - start_time) * 1000
+                    if node_data.get("onErrorEnabled", False):
+                        recorded_output["_errorBranch"] = True
+                        return NodeResult(
+                            node_id=node_id,
+                            node_label=node_label,
+                            node_type=node_type,
+                            status="success",
+                            output=recorded_output,
+                            execution_time_ms=execution_time_ms,
+                        )
+                    return NodeResult(
+                        node_id=node_id,
+                        node_label=node_label,
+                        node_type=node_type,
+                        status="error",
+                        output=recorded_output,
+                        execution_time_ms=execution_time_ms,
+                        error=error_message,
+                    )
                 output = (
                     copy.deepcopy(pinned_output)
                     if isinstance(pinned_output, dict)
@@ -9527,6 +9573,7 @@ def _execute_workflow_streaming_impl(
     workflow_description: str = "",
     execution_id: str = "",
     llm_session_id: str | None = None,
+    ephemeral_pinned_outputs: dict[str, Any] | None = None,
 ):
     import queue
 
@@ -9553,6 +9600,7 @@ def _execute_workflow_streaming_impl(
         workflow_description=workflow_description,
         execution_id=execution_id,
         llm_session_id=llm_session_id,
+        ephemeral_pinned_outputs=ephemeral_pinned_outputs,
     )
     wf_executor._ensure_execution_id()
     wf_executor._arm_deadline()

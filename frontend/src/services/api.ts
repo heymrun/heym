@@ -1,6 +1,7 @@
 import axios, { type InternalAxiosRequestConfig } from "axios";
 
 import { heymClientHeaders } from "@/constants/httpIdentity";
+import { StreamHttpError } from "@/lib/streamErrors";
 import type {
   Alert,
   AlertDraftRequest,
@@ -319,16 +320,19 @@ export interface WorkflowExecuteOptions {
   simpleResponse?: boolean;
   /** Streaming only: the run is waiting for a concurrency slot (sent again when its place changes). */
   onQueued?: (data: QueuedRunEvent) => void;
+  /** Editor test run only: per-node outputs pinned ephemerally for this single execution. */
+  pinnedOutputs?: Record<string, unknown>;
 }
 
-function buildWorkflowExecuteRequest(
+export function buildWorkflowExecuteRequest(
   body: unknown,
   options?: WorkflowExecuteOptions & { runUntilNodeId?: string },
-): { payload: unknown; query: string } {
+): { payload: unknown; query: string; headers: Record<string, string> } {
   const bodyMode = options?.bodyMode || "legacy";
   const testRun = options?.testRun ?? false;
   const triggerSource = options?.triggerSource?.trim();
   const queryParams = new URLSearchParams();
+  const headers: Record<string, string> = {};
 
   if (testRun) {
     queryParams.set("test_run", "true");
@@ -341,10 +345,30 @@ function buildWorkflowExecuteRequest(
   }
   const query = queryParams.toString() ? `?${queryParams.toString()}` : "";
 
+  const pinnedOutputs = options?.pinnedOutputs;
+  const hasPinnedOutputs =
+    testRun &&
+    pinnedOutputs != null &&
+    Object.keys(pinnedOutputs).length > 0;
+
+  if (hasPinnedOutputs) {
+    headers["X-Heym-Execute-Envelope"] = "1";
+    return {
+      payload: {
+        inputs: body === undefined ? {} : body,
+        test_run: true,
+        pinned_outputs: pinnedOutputs,
+      },
+      query,
+      headers,
+    };
+  }
+
   if (bodyMode === "generic") {
     return {
       payload: body === undefined ? {} : body,
       query,
+      headers,
     };
   }
 
@@ -354,6 +378,7 @@ function buildWorkflowExecuteRequest(
       test_run: testRun,
     },
     query,
+    headers,
   };
 }
 
@@ -820,9 +845,9 @@ export const workflowApi = {
       .then(async (response) => {
         if (!response.ok) {
           const errorData = await response.json().catch(() => ({}));
-          throw new Error(
-            errorData.detail || `HTTP error! status: ${response.status}`,
-          );
+          const detail =
+            typeof errorData?.detail === "string" ? errorData.detail : undefined;
+          throw new StreamHttpError(response.status, detail);
         }
 
         const reader = response.body?.getReader();
@@ -921,7 +946,10 @@ export const workflowApi = {
           throw new EncryptedRunLockedError();
         }
         if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`);
+          const errorData = await response.json().catch(() => ({}));
+          const detail =
+            typeof errorData?.detail === "string" ? errorData.detail : undefined;
+          throw new StreamHttpError(response.status, detail);
         }
         const reader = response.body?.getReader();
         if (!reader) throw new Error("No response body");
@@ -1162,6 +1190,7 @@ export const workflowApi = {
       testRun: testRun ?? false,
       triggerSource: options?.triggerSource,
       runUntilNodeId: options?.runUntilNodeId,
+      pinnedOutputs: options?.pinnedOutputs,
     });
 
     fetch(`${API_URL}/api/workflows/${id}/execute/stream${request.query}`, {
@@ -1171,6 +1200,7 @@ export const workflowApi = {
         "Content-Type": "application/json",
         "x-simple-response": "false",
         ...heymClientHeaders,
+        ...request.headers,
       },
       body: JSON.stringify(request.payload),
       signal,

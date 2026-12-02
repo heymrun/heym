@@ -31,3 +31,11 @@ const BADGE_CLASSES: Readonly<Record<string, string>> = {
 export function getHistoryStatusBadgeClass(status: string): string | null {
   return BADGE_CLASSES[status] ?? null;
 }
+
+/** Returns the badge classes for a run trigger source label (e.g. Canvas, Webhook, RERUN). */
+export function getHistoryTriggerSourceBadgeClass(triggerSource: string): string {
+  if (triggerSource.trim().toUpperCase() === "RERUN") {
+    return "bg-orange-500/20 text-orange-500 dark:text-orange-400";
+  }
+  return "bg-violet-500/20 text-violet-400";
+}

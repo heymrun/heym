@@ -35,6 +35,7 @@ Data Pin lets you pin a node's output from the last run so you can test downstre
 | **Pin** | Pins the node's last execution output (available after a run) |
 | **Clear** | Removes pinned data |
 | **Edit** | Edit the pinned JSON directly; click Save to apply |
+| **Keyboard (`P`)** | With one node selected, toggles pin on that node. With multiple nodes selected, toggles pin across the selection. With no node selected (empty canvas), toggles pin across all nodes that have successful output or existing pinned data (unpinning all if any node is pinned; otherwise pinning every successful node in one undoable step). |
 
 ### Test Mode Behavior
 

@@ -17,6 +17,33 @@ import type { ReleaseEntry } from "@/features/release-tour/releaseTour.types";
  */
 export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
+    releaseId: "2026.40",
+    publishedAt: new Date("2026-12-02T12:00:00Z"),
+    headline: "Canvas bulk pin and history re-run bar",
+    releaseTour: {
+      label: "New in Heym",
+      introTitle: "New in this release",
+      introDescription: "Bulk pin all nodes with one keypress and re-run past executions with or without their recorded outputs.",
+      tourEnabled: true,
+      sectionOrder: ["history-rerun-bar"],
+    },
+    sections: [{
+      id: "history-rerun-bar",
+      title: "Canvas bulk pin and history re-run bar",
+      blocks: [
+        { type: "prose", markdown: "Press **P** on an empty canvas (with no node selected) to pin every node that has successful output — or press **P** again to unpin all pinned nodes in one undoable step. Multi-selection supports **P** the same way." },
+        { type: "prose", markdown: "After bringing a run onto the canvas from **Execution History**, a dismissible bar at the bottom-center offers an orange **Re-run** button to replay the run's inputs and a **Re-run with Data** button that ephemerally pins recorded outputs for that single run without modifying your saved workflow. When the history run contains failed nodes, **Re-run with Data** lets you choose whether to re-run failed nodes or keep their recorded output." },
+      ],
+      tour: {
+        description: "Bulk toggle pinned data with P on empty canvas, and re-run history runs with ephemeral pinned outputs.",
+        useCases: ["Fix one failed node from Execution History and re-run only from the failure point", "Pin or clear all node outputs on the canvas with a single P keypress", "Replay a production run's inputs directly from the canvas without leaving stale pins behind"],
+        tourVisual: "history-rerun-bar",
+        docTarget: { categoryId: "reference", slug: "execution-history", title: "Execution History" },
+      },
+    }],
+  },
+
+  {
     releaseId: "2026.39",
     publishedAt: new Date("2026-11-23T12:00:00Z"),
     headline: "Board reads and card links",
@@ -108,29 +135,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Let visitors book a Teams call in your free time", "Have an agent find a slot that suits you and a colleague", "Reschedule or cancel meetings and notify every guest"],
         tourVisual: "outlook-calendar",
         docTarget: { categoryId: "nodes", slug: "outlook-calendar-node", title: "Outlook Calendar" },
-      },
-    }],
-  },
-
-  {
-    releaseId: "2026.35",
-    publishedAt: new Date("2026-11-17T12:00:00Z"),
-    headline: "Outlook Trigger",
-    releaseTour: {
-      label: "New in Heym", introTitle: "New in this release",
-      introDescription: "Start workflows from Outlook and Microsoft 365 mail, including email you flag.",
-      tourEnabled: true,
-      sectionOrder: ["outlook-trigger"],
-    },
-    sections: [{
-      id: "outlook-trigger", title: "Outlook Trigger",
-      publishedAt: new Date("2026-11-17T12:00:00Z"),
-      blocks: [{ type: "prose", markdown: "The new **Outlook Trigger** starts a run for each new email in an Outlook.com or Microsoft 365 work or school mailbox, connected with an **Outlook Mail (OAuth2)** credential through Microsoft Graph instead of a password. Watch the inbox, the **Focused** or **Other** inbox, high-importance mail, Sent Items, all received mail, or one of your folders. Turn on **Flagged email only** and flagging an email starts its run at the next poll, older email included. List addresses under **Only email sent to** to react only to an alias or a plus address. Once the run starts, Heym can mark the email read, move it to Archive or move it to Deleted Items; the default leaves it alone. The output matches the IMAP and Gmail Triggers, with the Outlook message id, conversation id, folder, categories and a link to the email added, and **Download attachments to Drive** works the same way." }],
-      tour: {
-        description: "Start a run for each new Outlook or Microsoft 365 email, or for each email you flag, then mark it read, archive it or delete it.",
-        useCases: ["Turn every flagged email into a follow-up task", "Triage the Focused Inbox and mark each email read once it is handled", "Read invoice PDFs from a folder an Outlook rule fills and archive them"],
-        tourVisual: "outlook-trigger",
-        docTarget: { categoryId: "nodes", slug: "outlook-trigger-node", title: "Outlook Trigger" },
       },
     }],
   },

@@ -4,6 +4,7 @@ import axios from "axios";
 
 import { buildLegacyWebhookBody, getHistoryWebhookBody, parseWebhookJson, stringifyWebhookJson } from "@/lib/webhookBody";
 import { getLatestNodeResultForNode } from "@/lib/executionLog";
+import { hasFailedHistoryNodes } from "@/lib/historyRerunPins";
 import { googleTriggerProblems } from "@/lib/googleTriggerConfig";
 import { gmailTriggerProblems } from "@/lib/gmailTriggerConfig";
 import { outlookTriggerProblems } from "@/lib/outlookTriggerConfig";
@@ -20,6 +21,7 @@ import {
   normalizeWorkflowEdges,
 } from "@/lib/workflowEdges";
 import { EncryptedRunLockedError, lastWrittenWorkflowRevision, workflowApi } from "@/services/api";
+import { isTerminalStreamHttpStatus, StreamHttpError } from "@/lib/streamErrors";
 import { isRevisionAfter, pickPreferredRevision } from "@/lib/workflowRevision";
 import { useToast } from "@/composables/useToast";
 import type {
@@ -109,7 +111,12 @@ export const useWorkflowStore = defineStore("workflow", () => {
   const staleSaveServerUpdatedAt = ref<string | null>(null);
   // A run that hit a stale-save conflict and is waiting on the dialog. Wrapped in an object so a
   // legitimately undefined body is still distinguishable from "no run pending".
-  const pendingStaleSaveRun = ref<{ body: unknown; targetNodeId?: string } | null>(null);
+  const pendingStaleSaveRun = ref<{
+    body: unknown;
+    targetNodeId?: string;
+    pinnedOutputs?: Record<string, unknown>;
+    triggerSource?: string;
+  } | null>(null);
   const staleSaveBlockedARun = computed(() => pendingStaleSaveRun.value !== null);
   // "overwrite": this tab has edits that would replace the newer server version.
   // "reload": this tab has no edits, so it is simply showing an outdated workflow.
@@ -161,6 +168,22 @@ export const useWorkflowStore = defineStore("workflow", () => {
   const pendingHistoryInputs = ref<Record<string, unknown> | null>(null);
   const pendingHistoryNodeResults = ref<NodeResult[] | null>(null);
   const pendingHistoryExecutionResult = ref<ExecutionResult | null>(null);
+
+  // Tracks a past run brought onto the canvas from Execution History for quick re-run actions.
+  const broughtHistoryExecutionId = ref<string | null>(null);
+  const broughtHistoryNodeResults = ref<NodeResult[]>([]);
+  const dirtyNodeIdsSinceHistoryBring = ref<Set<string>>(new Set());
+
+  const broughtHistoryHasFailedNodes = computed<boolean>(() =>
+    broughtHistoryExecutionId.value !== null &&
+    hasFailedHistoryNodes(nodes.value, broughtHistoryNodeResults.value),
+  );
+
+  function dismissBroughtHistoryBar(): void {
+    broughtHistoryExecutionId.value = null;
+    broughtHistoryNodeResults.value = [];
+    dirtyNodeIdsSinceHistoryBring.value = new Set();
+  }
   const pendingConnectionSource = ref<{
     nodeId: string;
     handleId: string | null;
@@ -367,6 +390,21 @@ export const useWorkflowStore = defineStore("workflow", () => {
 
     if (historicalExecutionResult || (historicalNodeResults && historicalNodeResults.length > 0)) {
       clearSelection();
+    }
+
+    const broughtId = historicalExecutionResult?.execution_history_id ?? null;
+    const broughtStatus = historicalExecutionResult?.status;
+    if (broughtId && broughtStatus !== "pending") {
+      const snapshot =
+        historicalExecutionResult?.node_results &&
+        historicalExecutionResult.node_results.length > 0
+          ? [...historicalExecutionResult.node_results]
+          : historicalNodeResults
+            ? [...historicalNodeResults]
+            : [];
+      broughtHistoryExecutionId.value = broughtId;
+      broughtHistoryNodeResults.value = snapshot;
+      dirtyNodeIdsSinceHistoryBring.value = new Set();
     }
 
     pendingHistoryInputs.value = null;
@@ -747,6 +785,7 @@ export const useWorkflowStore = defineStore("workflow", () => {
     isHistoryLoadingMore.value = false;
     isHistoryDetailLoading.value = false;
     if (!preserveActiveExecution) {
+      dismissBroughtHistoryBar();
       clearRunInputs();
       executionResult.value = null;
       nodeResults.value = [];
@@ -863,7 +902,12 @@ export const useWorkflowStore = defineStore("workflow", () => {
     const pendingRun = pendingStaleSaveRun.value;
     pendingStaleSaveRun.value = null;
     const saved = await _executeSave();
-    if (saved && pendingRun) await executeWorkflow(pendingRun.body, pendingRun.targetNodeId);
+    if (saved && pendingRun) {
+      await executeWorkflow(pendingRun.body, pendingRun.targetNodeId, {
+        pinnedOutputs: pendingRun.pinnedOutputs,
+        triggerSource: pendingRun.triggerSource,
+      });
+    }
   }
 
   /** Dismiss the conflict, keeping the local edits — and abandon any run that was waiting. */
@@ -883,7 +927,12 @@ export const useWorkflowStore = defineStore("workflow", () => {
     if (!wf) return;
     collabHooks?.announceReload();
     await loadWorkflow(wf.id);
-    if (pendingRun) await executeWorkflow(pendingRun.body, pendingRun.targetNodeId);
+    if (pendingRun) {
+      await executeWorkflow(pendingRun.body, pendingRun.targetNodeId, {
+        pinnedOutputs: pendingRun.pinnedOutputs,
+        triggerSource: pendingRun.triggerSource,
+      });
+    }
   }
 
   /**
@@ -1038,6 +1087,15 @@ export const useWorkflowStore = defineStore("workflow", () => {
     return true;
   }
 
+  const NON_CONFIG_NODE_DATA_KEYS = new Set([
+    "pinnedData",
+    "status",
+    "retryAttempt",
+    "batchRuntimeStatus",
+    "batchRuntimeRawStatus",
+    "batchRuntimeRequestCounts",
+  ]);
+
   function updateNode(id: string, data: Partial<WorkflowNode["data"]>): void {
     const node = nodes.value.find((n) => n.id === id);
     if (node) {
@@ -1048,10 +1106,19 @@ export const useWorkflowStore = defineStore("workflow", () => {
       saveToHistory();
       node.data = { ...node.data, ...data };
       hasUnsavedChanges.value = true;
+      if (
+        broughtHistoryExecutionId.value !== null &&
+        Object.keys(data).some((key) => !NON_CONFIG_NODE_DATA_KEYS.has(key))
+      ) {
+        const nextDirty = new Set(dirtyNodeIdsSinceHistoryBring.value);
+        nextDirty.add(id);
+        dirtyNodeIdsSinceHistoryBring.value = nextDirty;
+      }
     }
   }
 
   function canTogglePin(nodeId: string): boolean {
+    if (isReadOnly.value) return false;
     const node = nodes.value.find((n) => n.id === nodeId);
     if (!node) return false;
     if (node.data.pinnedData) return true;
@@ -1060,6 +1127,7 @@ export const useWorkflowStore = defineStore("workflow", () => {
   }
 
   function togglePinnedData(nodeId: string): void {
+    if (isReadOnly.value) return;
     const node = nodes.value.find((n) => n.id === nodeId);
     if (!node) return;
 
@@ -1072,6 +1140,71 @@ export const useWorkflowStore = defineStore("workflow", () => {
     if (!result) return;
 
     updateNode(nodeId, { pinnedData: result.output });
+  }
+
+  function togglePinnedDataForNodes(
+    targetNodes: WorkflowNode[],
+  ): { changed: boolean; action: "pinned" | "unpinned" | "noop"; count: number } {
+    if (isReadOnly.value || targetNodes.length === 0) {
+      return { changed: false, action: "noop", count: 0 };
+    }
+
+    const currentlyPinned = targetNodes.filter((n) => n.data.pinnedData != null);
+    if (currentlyPinned.length > 0) {
+      saveToHistory();
+      for (const node of currentlyPinned) {
+        node.data = { ...node.data, pinnedData: null };
+      }
+      hasUnsavedChanges.value = true;
+      const count = currentlyPinned.length;
+      showToast(`Unpinned ${count} ${count === 1 ? "node" : "nodes"}`, "info", 2000);
+      return { changed: true, action: "unpinned", count };
+    }
+
+    const pinnable: Array<{ node: WorkflowNode; output: Record<string, unknown> }> = [];
+    for (const node of targetNodes) {
+      if (node.type === "sticky") continue;
+      const result = getLatestNodeResultForNode(nodeResults.value, node.id);
+      if (result && result.status === "success" && result.output !== undefined) {
+        pinnable.push({ node, output: result.output });
+      }
+    }
+
+    if (pinnable.length === 0) {
+      return { changed: false, action: "noop", count: 0 };
+    }
+
+    saveToHistory();
+    for (const { node, output } of pinnable) {
+      node.data = {
+        ...node.data,
+        pinnedData: JSON.parse(JSON.stringify(output)) as Record<string, unknown>,
+      };
+    }
+    hasUnsavedChanges.value = true;
+    const count = pinnable.length;
+    showToast(`Pinned ${count} ${count === 1 ? "node" : "nodes"}`, "info", 2000);
+    return { changed: true, action: "pinned", count };
+  }
+
+  function toggleAllPinnedData(): {
+    changed: boolean;
+    action: "pinned" | "unpinned" | "noop";
+    count: number;
+  } {
+    return togglePinnedDataForNodes(nodes.value);
+  }
+
+  function toggleSelectedNodesPinnedData(): {
+    changed: boolean;
+    action: "pinned" | "unpinned" | "noop";
+    count: number;
+  } {
+    if (selectedNodeIds.value.size === 0) {
+      return { changed: false, action: "noop", count: 0 };
+    }
+    const selectedNodes = nodes.value.filter((n) => selectedNodeIds.value.has(n.id));
+    return togglePinnedDataForNodes(selectedNodes);
   }
 
   function toggleNodeActive(id: string): void {
@@ -1827,9 +1960,15 @@ export const useWorkflowStore = defineStore("workflow", () => {
   async function executeWorkflow(
     body: unknown,
     targetNodeId?: string,
+    options?: { pinnedOutputs?: Record<string, unknown>; triggerSource?: string },
   ): Promise<void> {
     const wf = currentWorkflow.value;
     if (!wf || isExecuting.value || collabHooks?.isSpectating()) return;
+    const pinnedOutputs =
+      options?.pinnedOutputs && Object.keys(options.pinnedOutputs).length > 0
+        ? options.pinnedOutputs
+        : undefined;
+    const triggerSource = options?.triggerSource || "Canvas";
     runUntilNodeId.value = targetNodeId ?? null;
     fileUploadPollAbortController.value?.abort();
     fileUploadPollAbortController.value = null;
@@ -1844,7 +1983,7 @@ export const useWorkflowStore = defineStore("workflow", () => {
     // workflow — so the run would silently execute a definition this tab is not showing.
     if (hasUnsavedChanges.value && !isReadOnly.value) {
       if (!(await saveWorkflow())) {
-        pendingStaleSaveRun.value = { body, targetNodeId };
+        pendingStaleSaveRun.value = { body, targetNodeId, pinnedOutputs, triggerSource };
         return;
       }
     } else {
@@ -1853,11 +1992,12 @@ export const useWorkflowStore = defineStore("workflow", () => {
         staleSaveMode.value = "reload";
         staleSaveServerUpdatedAt.value = serverUpdatedAt;
         staleSaveDialogOpen.value = true;
-        pendingStaleSaveRun.value = { body, targetNodeId };
+        pendingStaleSaveRun.value = { body, targetNodeId, pinnedOutputs, triggerSource };
         return;
       }
     }
 
+    dismissBroughtHistoryBar();
     isExecuting.value = true;
     currentExecutionWorkflowId.value = wf.id;
     executionResult.value = null;
@@ -2141,8 +2281,9 @@ export const useWorkflowStore = defineStore("workflow", () => {
         },
         {
           bodyMode: wf.webhook_body_mode,
-          triggerSource: "Canvas",
+          triggerSource,
           runUntilNodeId: targetNodeId,
+          pinnedOutputs,
         },
       );
       });
@@ -2228,6 +2369,7 @@ export const useWorkflowStore = defineStore("workflow", () => {
       let completed = false;
       let executionGone = false;
       let locked = false;
+      let terminalErrorStatus: number | null = null;
 
       await new Promise<void>((resolve) => {
         workflowApi.streamActiveExecution(
@@ -2294,6 +2436,12 @@ export const useWorkflowStore = defineStore("workflow", () => {
           },
           (error) => {
             locked = error instanceof EncryptedRunLockedError;
+            if (
+              error instanceof StreamHttpError &&
+              isTerminalStreamHttpStatus(error.status)
+            ) {
+              terminalErrorStatus = error.status;
+            }
             resolve();
           },
           () => resolve(),
@@ -2383,6 +2531,23 @@ export const useWorkflowStore = defineStore("workflow", () => {
         return;
       }
 
+      if (terminalErrorStatus !== null) {
+        // Non-retryable 4xx (e.g. 422 invalid UUID, 404 missing run, 401/403 access denied):
+        // stop observing immediately instead of looping forever in "Executing..." state.
+        isObservingExecution.value = false;
+        isExecuting.value = false;
+        runningNodeIds.value.clear();
+        abortController.value = null;
+        currentExecutionId.value = null;
+        currentExecutionWorkflowId.value = null;
+        dropUnresolvedNodeResults();
+        clearNodeStatuses();
+        if (terminalErrorStatus === 404 || terminalErrorStatus === 422) {
+          showToast("Execution not found", "error", 3000);
+        }
+        return;
+      }
+
       // An unlocked view reconnects instead: History would only return placeholders.
       const historyEntry = options.unlock
         ? null
@@ -2400,6 +2565,7 @@ export const useWorkflowStore = defineStore("workflow", () => {
         isExecuting.value = false;
         runningNodeIds.value.clear();
         abortController.value = null;
+        currentExecutionId.value = null;
         currentExecutionWorkflowId.value = null;
         dropUnresolvedNodeResults();
         clearNodeStatuses();
@@ -2505,6 +2671,7 @@ export const useWorkflowStore = defineStore("workflow", () => {
     staleSaveDialogOpen.value = false;
     staleSaveServerUpdatedAt.value = null;
     pendingStaleSaveRun.value = null;
+    dismissBroughtHistoryBar();
   }
 
   function clearExecution(): void {
@@ -2536,6 +2703,7 @@ export const useWorkflowStore = defineStore("workflow", () => {
     edges.value = [];
     selectedNodeId.value = null;
     clearEvaluateLoopSelection();
+    dismissBroughtHistoryBar();
     hasUnsavedChanges.value = true;
   }
 
@@ -4299,6 +4467,13 @@ export const useWorkflowStore = defineStore("workflow", () => {
     redo,
     canTogglePin,
     togglePinnedData,
+    toggleAllPinnedData,
+    toggleSelectedNodesPinnedData,
+    broughtHistoryExecutionId,
+    broughtHistoryNodeResults,
+    dirtyNodeIdsSinceHistoryBring,
+    broughtHistoryHasFailedNodes,
+    dismissBroughtHistoryBar,
     runUntilNodeId,
     runUntilNode,
     runInputFocusRequest,

@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from "pinia";
 import type { ExecutionResult, ServerExecutionHistory, Workflow } from "@/types/workflow";
 
 vi.mock("@/services/api", () => ({
+  EncryptedRunLockedError: class EncryptedRunLockedError extends Error {},
   lastWrittenWorkflowRevision: vi.fn(() => null),
   workflowApi: {
     get: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock("@/services/api", () => ({
   },
 }));
 
+import { StreamHttpError } from "@/lib/streamErrors";
 import { workflowApi } from "@/services/api";
 import { useWorkflowStore } from "@/stores/workflow";
 
@@ -475,5 +477,165 @@ describe("canvas run targets", () => {
     const call = vi.mocked(workflowApi.executeStream).mock.calls[0];
     expect(call.at(-1)).toMatchObject({ runUntilNodeId: "target" });
     expect(store.nodes.find((node) => node.id === "later")?.data.status).toBeUndefined();
+  });
+});
+
+describe("bulk pin toggle and brought history re-run state", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+  });
+
+  function multiNodeWorkflow(permission?: "read" | "write"): Workflow {
+    const workflow = makeWorkflow("bulk-pin");
+    workflow.permission = permission;
+    workflow.nodes = [
+      { id: "n1", type: "set", position: { x: 0, y: 0 }, data: { label: "step1" } },
+      { id: "n2", type: "set", position: { x: 200, y: 0 }, data: { label: "step2" } },
+      { id: "n3", type: "output", position: { x: 400, y: 0 }, data: { label: "out" } },
+      { id: "s1", type: "sticky", position: { x: 0, y: 200 }, data: { label: "note" } },
+    ];
+    workflow.edges = [
+      { id: "e1", source: "n1", target: "n2" },
+      { id: "e2", source: "n2", target: "n3" },
+    ];
+    return workflow;
+  }
+
+  it("pins all successful nodes and unpins all in one undo step when any node is pinned", async () => {
+    vi.mocked(workflowApi.get).mockResolvedValue(multiNodeWorkflow());
+    const store = useWorkflowStore();
+    await store.loadWorkflow("bulk-pin");
+
+    // Nothing pinnable yet -> noop
+    expect(store.toggleAllPinnedData()).toEqual({ changed: false, action: "noop", count: 0 });
+
+    store.nodeResults = [
+      { node_id: "n1", node_label: "step1", node_type: "set", status: "success", output: { a: 1 }, execution_time_ms: 5, error: null },
+      { node_id: "n2", node_label: "step2", node_type: "set", status: "error", output: { error: "fail" }, execution_time_ms: 5, error: "fail" },
+      { node_id: "n3", node_label: "out", node_type: "output", status: "success", output: { result: "ok" }, execution_time_ms: 5, error: null },
+    ];
+
+    const pinned = store.toggleAllPinnedData();
+    expect(pinned).toEqual({ changed: true, action: "pinned", count: 2 });
+    expect(store.nodes.find((n) => n.id === "n1")?.data.pinnedData).toEqual({ a: 1 });
+    expect(store.nodes.find((n) => n.id === "n2")?.data.pinnedData).toBeUndefined();
+    expect(store.nodes.find((n) => n.id === "n3")?.data.pinnedData).toEqual({ result: "ok" });
+
+    // Unpin one node (mixed state) -> next bulk toggle clears remaining pins
+    store.togglePinnedData("n3");
+    expect(store.nodes.find((n) => n.id === "n3")?.data.pinnedData).toBeNull();
+
+    const unpinned = store.toggleAllPinnedData();
+    expect(unpinned).toEqual({ changed: true, action: "unpinned", count: 1 });
+    expect(store.nodes.find((n) => n.id === "n1")?.data.pinnedData).toBeNull();
+
+    // Single undo restores the pre-unpin state
+    store.undo();
+    expect(store.nodes.find((n) => n.id === "n1")?.data.pinnedData).toEqual({ a: 1 });
+  });
+
+  it("toggles only selected nodes and blocks bulk pin on read-only workflows", async () => {
+    vi.mocked(workflowApi.get).mockResolvedValue(multiNodeWorkflow());
+    const store = useWorkflowStore();
+    await store.loadWorkflow("bulk-pin");
+    store.nodeResults = [
+      { node_id: "n1", node_label: "step1", node_type: "set", status: "success", output: { a: 1 }, execution_time_ms: 5, error: null },
+      { node_id: "n3", node_label: "out", node_type: "output", status: "success", output: { result: "ok" }, execution_time_ms: 5, error: null },
+    ];
+    store.selectNodes(["n1"]);
+    const res = store.toggleSelectedNodesPinnedData();
+    expect(res).toEqual({ changed: true, action: "pinned", count: 1 });
+    expect(store.nodes.find((n) => n.id === "n1")?.data.pinnedData).toEqual({ a: 1 });
+    expect(store.nodes.find((n) => n.id === "n3")?.data.pinnedData).toBeUndefined();
+
+    // Read-only guard
+    vi.mocked(workflowApi.get).mockResolvedValue(multiNodeWorkflow("read"));
+    await store.loadWorkflow("bulk-pin");
+    store.nodeResults = [
+      { node_id: "n1", node_label: "step1", node_type: "set", status: "success", output: { a: 1 }, execution_time_ms: 5, error: null },
+    ];
+    expect(store.toggleAllPinnedData()).toEqual({ changed: false, action: "noop", count: 0 });
+    expect(store.canTogglePin("n1")).toBe(false);
+  });
+
+  it("tracks brought history state, failed nodes, dirty edits, and passes ephemeral pinnedOutputs", async () => {
+    const workflow = multiNodeWorkflow();
+    vi.mocked(workflowApi.get).mockResolvedValue(workflow);
+    const store = useWorkflowStore();
+    await store.loadWorkflow("bulk-pin");
+
+    const historyResults = [
+      { node_id: "n1", node_label: "step1", node_type: "set", status: "success" as const, output: { a: 1 }, execution_time_ms: 5, error: null },
+      { node_id: "n2", node_label: "step2", node_type: "set", status: "error" as const, output: { error: "boom" }, execution_time_ms: 5, error: "boom" },
+    ];
+    store.loadHistoryInputs({ body: { text: "hello" } }, historyResults, {
+      workflow_id: "bulk-pin",
+      status: "error",
+      outputs: {},
+      execution_time_ms: 10,
+      node_results: historyResults,
+      execution_history_id: "hist-1",
+    });
+
+    expect(store.broughtHistoryExecutionId).toBe("hist-1");
+    expect(store.broughtHistoryHasFailedNodes).toBe(true);
+    expect(store.dirtyNodeIdsSinceHistoryBring.size).toBe(0);
+
+    // Pure pin update does not mark dirty; config edit does
+    store.updateNode("n1", { pinnedData: { a: 1 } });
+    expect(store.dirtyNodeIdsSinceHistoryBring.has("n1")).toBe(false);
+    store.updateNode("n2", { label: "step2-edited" });
+    expect(store.dirtyNodeIdsSinceHistoryBring.has("n2")).toBe(true);
+
+    // Executing forwards ephemeral pinnedOutputs and clears broughtHistory bar
+    vi.mocked(workflowApi.update).mockResolvedValue({ ...workflow, updated_at: "2026-10-06T12:00:00Z" });
+    vi.mocked(workflowApi.executeStream).mockImplementation((_id, _body, _start, _nodeStart, _nodeComplete, complete) => {
+      complete({ workflow_id: "bulk-pin", status: "success", outputs: {}, node_results: [], execution_time_ms: 1 });
+    });
+
+    await store.executeWorkflow({ text: "hello" }, undefined, {
+      pinnedOutputs: { n1: { a: 1 } },
+      triggerSource: "RERUN",
+    });
+    expect(store.broughtHistoryExecutionId).toBeNull();
+    const call = vi.mocked(workflowApi.executeStream).mock.calls[0];
+    expect(call.at(-1)).toMatchObject({
+      pinnedOutputs: { n1: { a: 1 } },
+      triggerSource: "RERUN",
+    });
+  });
+
+  it("stops observing immediately on terminal 422/404 stream errors without getting stuck executing", async () => {
+    const workflow = makeWorkflow("workflow-terminal");
+    vi.mocked(workflowApi.get).mockResolvedValue(workflow);
+    const getWorkflowHistoryEntry = vi.mocked(workflowApi.getWorkflowHistoryEntry);
+    const streamActiveExecution = vi.mocked(workflowApi.streamActiveExecution);
+
+    streamActiveExecution.mockImplementation(
+      (
+        _workflowId,
+        _executionId,
+        _onStarted,
+        _onNodeStart,
+        _onNodeComplete,
+        _onComplete,
+        onError,
+      ): void => {
+        onError(new StreamHttpError(422, "Unprocessable Entity"));
+      },
+    );
+
+    const store = useWorkflowStore();
+    await store.loadWorkflow(workflow.id);
+
+    await store.observeExecution("33e594d3-b049-479a-bf49-3e3de176ababasda");
+
+    expect(streamActiveExecution).toHaveBeenCalledTimes(1);
+    expect(getWorkflowHistoryEntry).not.toHaveBeenCalled();
+    expect(store.isExecuting).toBe(false);
+    expect(store.isObservingExecution).toBe(false);
+    expect(store.currentExecutionId).toBeNull();
+    expect(store.nodes[0]?.data.status).toBeUndefined();
   });
 });

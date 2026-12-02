@@ -22,6 +22,7 @@ import BaseNode from "@/components/Nodes/BaseNode.vue";
 import InsertableEdge from "@/components/Canvas/InsertableEdge.vue";
 import NodeContextMenu from "@/components/Canvas/NodeContextMenu.vue";
 import HighlightPopup from "@/components/Canvas/HighlightPopup.vue";
+import HistoryRerunBar from "@/components/Canvas/HistoryRerunBar.vue";
 import CollabCanvasBridge from "@/features/collab/CollabCanvasBridge";
 import CollabCursors from "@/features/collab/components/CollabCursors.vue";
 import StickyNoteNode from "@/components/Nodes/StickyNoteNode.vue";
@@ -1614,9 +1615,20 @@ function handleKeyDown(event: KeyboardEvent): void {
   }
 
   if (event.key === "p" || event.key === "P") {
-    if (workflowStore.selectedNodeId && !workflowStore.nodeSearchQuery) {
-      if (workflowStore.canTogglePin(workflowStore.selectedNodeId)) {
-        workflowStore.togglePinnedData(workflowStore.selectedNodeId);
+    if (!workflowStore.nodeSearchQuery) {
+      if (workflowStore.selectedNodeIds.size > 1) {
+        if (workflowStore.toggleSelectedNodesPinnedData().changed) {
+          event.preventDefault();
+          return;
+        }
+      } else if (workflowStore.selectedNodeId) {
+        if (workflowStore.canTogglePin(workflowStore.selectedNodeId)) {
+          event.preventDefault();
+          workflowStore.togglePinnedData(workflowStore.selectedNodeId);
+          return;
+        }
+      } else if (workflowStore.toggleAllPinnedData().changed) {
+        event.preventDefault();
         return;
       }
     }
@@ -2026,6 +2038,8 @@ watch(
     </VueFlow>
 
     <HighlightPopup :payload="workflowStore.highlightPayload" />
+
+    <HistoryRerunBar v-if="!isRunbookPlaying && !isDashboardWidget" />
 
     <NodeContextMenu
       :visible="contextMenuVisible"
