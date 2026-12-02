@@ -87,12 +87,38 @@ function setSelectiveExpressionRef(
   }
 }
 
-function readSelectiveColumnValue(parsed: Record<string, unknown>, col: Column): string {
+interface SelectiveLabelLookup {
+  columnIds: Set<string>;
+  labelCounts: Map<string, number>;
+}
+
+const selectiveLabelLookup = computed((): SelectiveLabelLookup => {
+  const columnIds = new Set<string>();
+  const labelCounts = new Map<string, number>();
+  for (const col of props.columns) {
+    columnIds.add(col.id);
+    if (col.name) {
+      labelCounts.set(col.name, (labelCounts.get(col.name) ?? 0) + 1);
+    }
+  }
+  return { columnIds, labelCounts };
+});
+
+function readSelectiveColumnValue(
+  parsed: Record<string, unknown>,
+  col: Column,
+  lookup: SelectiveLabelLookup,
+): string {
   if (Object.prototype.hasOwnProperty.call(parsed, col.id) && parsed[col.id] != null) {
     return String(parsed[col.id]);
   }
+  const canReadLabelFallback =
+    Boolean(col.name) &&
+    !lookup.columnIds.has(col.name) &&
+    lookup.labelCounts.get(col.name) === 1 &&
+    !(props.showIdField && col.name === "id");
   if (
-    col.name &&
+    canReadLabelFallback &&
     Object.prototype.hasOwnProperty.call(parsed, col.name) &&
     parsed[col.name] != null
   ) {
@@ -103,9 +129,10 @@ function readSelectiveColumnValue(parsed: Record<string, unknown>, col: Column):
 
 function initializeSelectiveValues(): void {
   const parsed = parseJSON(props.modelValue);
+  const lookup = selectiveLabelLookup.value;
   selectiveValues.value = {};
   for (const col of props.columns) {
-    selectiveValues.value[col.id] = readSelectiveColumnValue(parsed, col);
+    selectiveValues.value[col.id] = readSelectiveColumnValue(parsed, col, lookup);
   }
   if (props.showIdField && parsed["id"] != null) {
     selectiveValues.value["id"] = String(parsed["id"]);
@@ -229,8 +256,9 @@ watch(
   (newValue) => {
     if (props.inputMode === "selective") {
       const parsed = parseJSON(newValue);
+      const lookup = selectiveLabelLookup.value;
       for (const col of props.columns) {
-        const strValue = readSelectiveColumnValue(parsed, col);
+        const strValue = readSelectiveColumnValue(parsed, col, lookup);
         if (selectiveValues.value[col.id] !== strValue) {
           selectiveValues.value[col.id] = strValue;
         }

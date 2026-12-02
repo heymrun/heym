@@ -512,4 +512,54 @@ describe("JsonInputPanel selective column IDs", () => {
     withoutId.exposed.openExpandDialog(1);
     expect(openedWithoutId).toEqual(["First_Name", "Email"]);
   });
+
+  it("does not copy a saved value into another column whose label matches that column's ID", async () => {
+    const columns: ColumnDef[] = [
+      { id: "Name", name: "Name", type: "Text" },
+      { id: "Name2", name: "Name", type: "Text" },
+    ];
+    const { inputs, emittedUpdates } = await renderSelectivePanel({
+      modelValue: '{"Name": "Ann"}',
+      columns,
+      showIdField: false,
+    });
+
+    expect(inputs[0]?.modelValue).toBe("Ann");
+    expect(inputs[1]?.modelValue).toBe("");
+
+    inputs[0]?.emitUpdate("Bob");
+
+    expect(emittedUpdates).toHaveLength(1);
+    expect(JSON.parse(emittedUpdates[0] ?? "{}")).toEqual({
+      Name: "Bob",
+    });
+  });
+
+  it("skips label fallback when a unique label equals another column's ID or when multiple columns share a label", async () => {
+    // Unique label matching another column's ID.
+    const collidingIdCols: ColumnDef[] = [
+      { id: "Name", name: "Primary Name", type: "Text" },
+      { id: "Alt_Name", name: "Name", type: "Text" },
+    ];
+    const collidingRes = await renderSelectivePanel({
+      modelValue: '{"Name": "Ann"}',
+      columns: collidingIdCols,
+      showIdField: false,
+    });
+    expect(collidingRes.inputs[0]?.modelValue).toBe("Ann");
+    expect(collidingRes.inputs[1]?.modelValue).toBe("");
+
+    // Two columns sharing the same non-ID label.
+    const sharedLabelCols: ColumnDef[] = [
+      { id: "Col_A", name: "Shared", type: "Text" },
+      { id: "Col_B", name: "Shared", type: "Text" },
+    ];
+    const sharedRes = await renderSelectivePanel({
+      modelValue: '{"Shared": "Ann"}',
+      columns: sharedLabelCols,
+      showIdField: false,
+    });
+    expect(sharedRes.inputs[0]?.modelValue).toBe("");
+    expect(sharedRes.inputs[1]?.modelValue).toBe("");
+  });
 });
