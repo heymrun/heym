@@ -92,7 +92,7 @@ class _ScalarResult:
 
 class DoNotWaitHistoryRowsTests(unittest.IsolatedAsyncioTestCase):
     async def test_repeated_dispatch_of_one_workflow_records_every_run(self) -> None:
-        from app.api.workflows import execute_workflow_stream
+        from app.api.workflows import ParsedExecuteRequest, execute_workflow_stream
 
         wf_id = uuid.uuid4()
         workflow = SimpleNamespace(
@@ -130,8 +130,15 @@ class DoNotWaitHistoryRowsTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                "app.api.workflows.parse_execute_body",
-                AsyncMock(return_value=({"text": "hello"}, False, "API", False)),
+                "app.api.workflows.parse_execute_request",
+                AsyncMock(
+                    return_value=ParsedExecuteRequest(
+                        raw_body={"text": "hello"},
+                        test_run=False,
+                        trigger_source="API",
+                        simple_response=False,
+                    )
+                ),
             ),
             patch("app.api.workflows.validate_workflow_auth", AsyncMock(return_value=None)),
             patch("app.api.workflows.enforce_workflow_http_method", MagicMock()),

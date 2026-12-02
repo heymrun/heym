@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.api.workflows import execute_workflow_stream
+from app.api.workflows import ParsedExecuteRequest, execute_workflow_stream
 from app.db.models import ExecutionHistory
 
 
@@ -67,8 +67,12 @@ class StreamedRunSurvivesClientDisconnectTests(unittest.IsolatedAsyncioTestCase)
 
         with (
             patch(
-                "app.api.workflows.parse_execute_body",
-                AsyncMock(return_value=({}, False, "Canvas", False)),
+                "app.api.workflows.parse_execute_request",
+                AsyncMock(
+                    return_value=ParsedExecuteRequest(
+                        raw_body={}, test_run=False, trigger_source="Canvas", simple_response=False
+                    )
+                ),
             ),
             patch("app.api.workflows.validate_workflow_auth", AsyncMock()),
             patch("app.api.workflows.get_client_ip", return_value="127.0.0.1"),

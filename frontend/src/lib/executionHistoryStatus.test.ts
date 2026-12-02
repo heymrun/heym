@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { getHistoryStatusBadgeClass, HISTORY_STATUS_OPTIONS } from "./executionHistoryStatus";
+import {
+  getHistoryStatusBadgeClass,
+  getHistoryTriggerSourceBadgeClass,
+  HISTORY_STATUS_OPTIONS,
+} from "./executionHistoryStatus";
 
 describe("HISTORY_STATUS_OPTIONS", () => {
   it("starts with the unfiltered entry", () => {
@@ -33,5 +37,17 @@ describe("getHistoryStatusBadgeClass", () => {
   it("returns null for statuses without a badge", () => {
     expect(getHistoryStatusBadgeClass("success")).toBeNull();
     expect(getHistoryStatusBadgeClass("unknown")).toBeNull();
+  });
+});
+
+describe("getHistoryTriggerSourceBadgeClass", () => {
+  it("highlights RERUN trigger sources in orange", () => {
+    expect(getHistoryTriggerSourceBadgeClass("RERUN")).toContain("orange");
+    expect(getHistoryTriggerSourceBadgeClass("rerun")).toContain("orange");
+  });
+
+  it("keeps other trigger sources in violet", () => {
+    expect(getHistoryTriggerSourceBadgeClass("Canvas")).toContain("violet");
+    expect(getHistoryTriggerSourceBadgeClass("Webhook")).toContain("violet");
   });
 });

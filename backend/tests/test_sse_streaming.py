@@ -98,6 +98,7 @@ class _FakeWorkflowExecutor:
         workflow_description: str = "",  # noqa: ARG002
         execution_id: str = "",  # noqa: ARG002
         llm_session_id: str | None = None,
+        ephemeral_pinned_outputs: dict[str, object] | None = None,  # noqa: ARG002
     ) -> None:
         del actor_user_id, timeout_seconds, workflow_name, workflow_description, execution_id
         self.llm_session_id = llm_session_id

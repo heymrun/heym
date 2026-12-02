@@ -192,7 +192,7 @@ class CancelledStreamMaskingAdvisoryTests(unittest.IsolatedAsyncioTestCase):
           c) child ExecutionHistory.inputs / outputs / node_results in PostgreSQL
         - Live execution objects must not be mutated.
         - Normal execution masking is not broken."""
-        from app.api.workflows import execute_workflow_stream
+        from app.api.workflows import ParsedExecuteRequest, execute_workflow_stream
         from app.services.execution_cancellation import get_completed_execution_result
 
         secret_token = "sk-live-super-secret-key-123456789"
@@ -282,8 +282,12 @@ class CancelledStreamMaskingAdvisoryTests(unittest.IsolatedAsyncioTestCase):
         async with async_session_maker() as s:
             with (
                 patch(
-                    "app.api.workflows.parse_execute_body",
-                    AsyncMock(return_value=({}, False, "API", False)),
+                    "app.api.workflows.parse_execute_request",
+                    AsyncMock(
+                        return_value=ParsedExecuteRequest(
+                            raw_body={}, test_run=False, trigger_source="API", simple_response=False
+                        )
+                    ),
                 ),
                 patch(
                     "app.api.workflows.validate_workflow_auth",

@@ -53,6 +53,11 @@ import { getDocPath } from "@/docs/manifest";
 import { joinOriginAndPath } from "@/lib/appUrl";
 import { buildExecutionLogForAssistant } from "@/lib/executionLog";
 import { isPaletteOpenInNewTab } from "@/lib/paletteNavigate";
+import {
+  isTerminalStreamHttpStatus,
+  isUuid,
+  StreamHttpError,
+} from "@/lib/streamErrors";
 import { parseWebhookJson, stringifyWebhookJson } from "@/lib/webhookBody";
 import { useRecentWorkflows } from "@/composables/useRecentWorkflows";
 import { useExecutionTokens } from "@/composables/useExecutionTokens";
@@ -622,8 +627,15 @@ function ensurePendingExecutionStream(): void {
     () => {
       stopPendingExecutionStream();
     },
-    () => {
+    (error) => {
       if (pendingExecutionStreamHistoryId !== historyId) return;
+      if (
+        error instanceof StreamHttpError &&
+        isTerminalStreamHttpStatus(error.status)
+      ) {
+        stopPendingExecutionStream();
+        return;
+      }
       pendingExecutionStreamAbortController = null;
       schedulePendingExecutionReconnect(historyId);
     },
@@ -752,24 +764,58 @@ async function bringExecutionFromRoute(): Promise<void> {
   if (!execId) return;
   const routeWorkflowId = route.params.id as string | undefined;
   if (!routeWorkflowId || workflowStore.currentWorkflow?.id !== routeWorkflowId) return;
-  // Use the same store path as the Execution History dialog's "Bring to Canvas" so
-  // highlights and node/output mapping populate identically (pass the full execution
-  // result, not just node_results). fetchExecutionHistoryEntry returns null when the
-  // execution is missing/inaccessible -> fall back to the plain workflow.
-  const entry = await workflowStore.fetchExecutionHistoryEntry(execId);
-  if (!entry) {
-    void workflowStore.observeExecution(execId).catch(() => {
-      // The run may have completed between the history lookup and live attach.
-      // A refresh or the next deep-link visit will load its persisted history.
-    });
+  if (!isUuid(execId)) {
+    showToast("Execution not found", "error", 3000);
     return;
   }
+  // Use the same store path as the Execution History dialog's "Bring to Canvas" so
+  // highlights and node/output mapping populate identically (pass the full execution
+  // result, not just node_results).
+  let entry = await workflowStore.fetchExecutionHistoryEntry(execId);
   if (
     route.params.executionId !== execId ||
     route.params.id !== routeWorkflowId ||
     workflowStore.currentWorkflow?.id !== routeWorkflowId
   ) {
     return;
+  }
+  if (!entry) {
+    let isActive = true;
+    try {
+      const activeRuns = await workflowApi.getActiveExecutions();
+      isActive = activeRuns.some(
+        (run) => run.execution_id === execId && run.workflow_id === routeWorkflowId,
+      );
+    } catch {
+      // If checking active runs fails transiently, fall back to observing the stream.
+      isActive = true;
+    }
+    if (
+      route.params.executionId !== execId ||
+      route.params.id !== routeWorkflowId ||
+      workflowStore.currentWorkflow?.id !== routeWorkflowId
+    ) {
+      return;
+    }
+    if (isActive) {
+      void workflowStore.observeExecution(execId).catch(() => {
+        // The run may have completed between the history lookup and live attach.
+      });
+      return;
+    }
+    // Re-check history once in case the live run finished between the first lookup and active check.
+    entry = await workflowStore.fetchExecutionHistoryEntry(execId, true);
+    if (
+      route.params.executionId !== execId ||
+      route.params.id !== routeWorkflowId ||
+      workflowStore.currentWorkflow?.id !== routeWorkflowId
+    ) {
+      return;
+    }
+    if (!entry) {
+      showToast("Execution not found", "error", 3000);
+      return;
+    }
   }
   if (entry.encrypted && !entry.unlocked) {
     // An encrypted run, finished or waiting for review, opens only after an audited unlock.

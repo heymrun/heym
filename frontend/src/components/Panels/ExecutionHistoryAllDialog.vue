@@ -51,6 +51,7 @@ import {
 } from "@/composables/useAutoRefresh";
 import {
   getHistoryStatusBadgeClass,
+  getHistoryTriggerSourceBadgeClass,
   HISTORY_STATUS_OPTIONS,
 } from "@/lib/executionHistoryStatus";
 import { collectRunImageSrcs, getOutputImageSrcs } from "@/lib/executionImages";
@@ -1332,7 +1333,8 @@ function bringToCanvas(): void {
                   </span>
                   <span
                     v-if="entry.trigger_source"
-                    class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-violet-500/20 text-violet-400 uppercase shrink-0 hidden sm:inline"
+                    class="px-1.5 py-0.5 text-[10px] font-semibold rounded uppercase shrink-0 hidden sm:inline"
+                    :class="getHistoryTriggerSourceBadgeClass(entry.trigger_source)"
                   >
                     {{ entry.trigger_source }}
                   </span>

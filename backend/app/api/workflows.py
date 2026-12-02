@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Coroutine, Iterable, Iterator
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 from urllib.parse import parse_qs
@@ -228,7 +229,7 @@ _SENSITIVE_HEADERS: frozenset[str] = frozenset(
         "x-session-token",
     }
 )
-_INTERNAL_STREAM_TRIGGER_SOURCES: frozenset[str] = frozenset({"Canvas", "Quick Drawer"})
+_INTERNAL_STREAM_TRIGGER_SOURCES: frozenset[str] = frozenset({"Canvas", "Quick Drawer", "RERUN"})
 WORKFLOW_SSE_KEEPALIVE_SECONDS = 10.0
 WORKFLOW_STREAM_QUEUE_POLL_SECONDS = 0.01
 # Observe-stream polls at 0.25s; give a vanished execution 10s to surface its
@@ -3623,27 +3624,56 @@ async def get_grist_columns(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-async def parse_execute_body(request: Request) -> tuple[object, bool, str | None, bool]:
+@dataclass(frozen=True)
+class ParsedExecuteRequest:
+    """Parsed payload and flags from a workflow execute request."""
+
+    raw_body: object
+    test_run: bool
+    trigger_source: str
+    simple_response: bool
+    pinned_outputs: dict[str, Any] | None = None
+
+
+async def parse_execute_request(request: Request) -> ParsedExecuteRequest:
+    """Parse inputs, test_run, trigger_source, and optional ephemeral pinned_outputs."""
     raw_body: object = {}
     test_run = _coerce_bool(request.query_params.get("test_run"))
     trigger_source = str(request.query_params.get("trigger_source") or "").strip() or None
     simple_response = _coerce_bool(request.headers.get("x-simple-response", "true"), default=True)
+    envelope_header = request.headers.get("x-heym-execute-envelope") == "1"
+    pinned_outputs: dict[str, Any] | None = None
     if not trigger_source:
         trigger_source = str(request.headers.get("x-trigger-source") or "").strip() or None
     try:
         body_bytes = await request.body()
         if body_bytes:
             raw_body = json.loads(body_bytes.decode("utf-8"))
-            if isinstance(raw_body, dict):
-                if "inputs" in raw_body:
-                    test_run = _coerce_bool(raw_body.get("test_run", test_run))
-                    body_trigger_source = str(raw_body.get("trigger_source") or "").strip()
-                    if body_trigger_source:
-                        trigger_source = body_trigger_source
-                    raw_body = raw_body.get("inputs", {})
+            if isinstance(raw_body, dict) and ("inputs" in raw_body or envelope_header):
+                test_run = _coerce_bool(raw_body.get("test_run", test_run))
+                body_trigger_source = str(raw_body.get("trigger_source") or "").strip()
+                if body_trigger_source:
+                    trigger_source = body_trigger_source
+                raw_pinned = raw_body.get("pinned_outputs")
+                if isinstance(raw_pinned, dict):
+                    valid_pins = {k: v for k, v in raw_pinned.items() if isinstance(k, str)}
+                    if valid_pins:
+                        pinned_outputs = valid_pins
+                raw_body = raw_body.get("inputs", {})
     except (json.JSONDecodeError, UnicodeDecodeError):
         raw_body = _form_body(request, body_bytes)
-    return raw_body, test_run, trigger_source or "API", simple_response
+    return ParsedExecuteRequest(
+        raw_body=raw_body,
+        test_run=test_run,
+        trigger_source=trigger_source or "API",
+        simple_response=simple_response,
+        pinned_outputs=pinned_outputs,
+    )
+
+
+async def parse_execute_body(request: Request) -> tuple[object, bool, str | None, bool]:
+    parsed = await parse_execute_request(request)
+    return parsed.raw_body, parsed.test_run, parsed.trigger_source, parsed.simple_response
 
 
 def _form_body(request: Request, body: bytes) -> object:
@@ -4589,7 +4619,11 @@ async def execute_workflow_stream(
         Query(description="Canvas test run: execute this node and its upstream dependencies"),
     ] = None,
 ) -> StreamingResponse:
-    raw_body, test_run, trigger_source, simple_response = await parse_execute_body(request)
+    parsed = await parse_execute_request(request)
+    raw_body = parsed.raw_body
+    test_run = parsed.test_run
+    trigger_source = parsed.trigger_source
+    simple_response = parsed.simple_response
 
     result = await db.execute(select(Workflow).where(Workflow.id == workflow_id))
     workflow = result.scalar_one_or_none()
@@ -4614,6 +4648,7 @@ async def execute_workflow_stream(
     current_user = await validate_workflow_auth(workflow, request, current_user, db)
     started_by_user_id = current_user.id if current_user else None
     test_run = await _editor_test_run(db, workflow, session_user, test_run)
+    ephemeral_pinned_outputs = parsed.pinned_outputs if test_run else None
     enforce_workflow_http_method(workflow, request, test_run)
 
     if not workflow.sse_enabled and trigger_source not in _INTERNAL_STREAM_TRIGGER_SOURCES:
@@ -4734,9 +4769,14 @@ async def execute_workflow_stream(
         )
 
     upload_node = file_intake_service.find_file_upload_trigger(execution_graph.nodes)
-    # Partial test runs use trigger sample/pinned data. An upload slot would later
-    # start a separate production run without this node boundary.
-    if upload_node is not None and run_until_node_id is None:
+    # Partial test runs and ephemeral-pinned history re-runs use trigger sample/pinned data.
+    # An upload slot would later start a separate production run without this node boundary.
+    upload_is_ephemerally_pinned = bool(
+        upload_node is not None
+        and ephemeral_pinned_outputs
+        and upload_node.get("id") in ephemeral_pinned_outputs
+    )
+    if upload_node is not None and run_until_node_id is None and not upload_is_ephemerally_pinned:
         minter_id = current_user.id if current_user else workflow.owner_id
         slot, token = await file_intake_service.mint_slot(
             db,
@@ -4904,6 +4944,7 @@ async def execute_workflow_stream(
                 public_base_url=public_base_url,
                 timeout_seconds=getattr(workflow, "workflow_timeout_seconds", None),
                 execution_id=str(execution_id),
+                ephemeral_pinned_outputs=ephemeral_pinned_outputs,
             ):
                 event_queue.put(event)
                 if event.get("type") == "execution_complete":

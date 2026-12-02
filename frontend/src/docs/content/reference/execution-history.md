@@ -60,6 +60,14 @@ Opening a workflow at `/workflows/{workflowId}/{executionId}` automatically brin
 
 Ctrl/Cmd+click a run in either history list to open that deep link in a new browser tab. The current tab and the open dialog stay as they are. Chat and assistant runs have no workflow, so the shortcut only selects them, like a plain click.
 
+### Canvas Re-run bar
+
+After **Bring to Canvas** (or opening an execution deep link), a dismissible action bar appears at the **bottom-center** of the canvas with two quick actions:
+
+- **Re-run** (orange) – Re-executes the workflow using the inputs from the brought history run.
+- **Re-run with Data** – Runs the workflow with the brought run's recorded node outputs **ephemerally pinned for that run only** (without modifying saved pins on the workflow or adding Edit History entries). Nodes you edited after bringing the run execute fresh so your changes are tested against pinned upstream data.
+  - When the brought run includes failed nodes (`error`), clicking **Re-run with Data** opens a menu so you can choose **Re-run failed nodes** (pin successful outputs and re-execute failed nodes) or **Don't re-run failed nodes** (pin all recorded outputs).
+
 ### Use cases
 
 - Re-run a workflow with the same inputs
