@@ -361,11 +361,14 @@ through an OpenAI-format embeddings API. Create a **RAG: Custom Embeddings** cre
 | `embedding_base_url` | `https://api.assetfeed.com/api/v1/models` |
 | `embedding_api_key` | Your AssetFeed API key, from [assetfeed.com/api-keys](https://assetfeed.com/api-keys) |
 | `embedding_model` | `assetfeed/assetfeed-embed-v1` |
-| `embedding_dimensions` | `1024` (the model also returns 512 or 256 dimensions) |
+| `embedding_dimensions` | `1024` |
 | `db_type` | `qdrant`, since the model does not return 1536 dimensions |
 
-A request can carry up to 64 inputs. Free AssetFeed accounts get 100 credits a month; see
-[pricing](https://assetfeed.com/pricing).
+Heym only requests a shorter vector for pgvector stores (always 1536), so the model's 512
+and 256 sizes cannot be used here. Heym batches inputs by token count and has no
+batch-size setting, while AssetFeed accepts up to 64 inputs per request. A document that
+splits into more than 64 chunks can therefore be rejected. Free AssetFeed accounts get
+100 credits a month; see [pricing](https://assetfeed.com/pricing).
 
 ### Used By
 
