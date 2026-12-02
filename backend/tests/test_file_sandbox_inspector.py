@@ -356,13 +356,27 @@ class CsvTests(InspectorTestCase):
         path.write_bytes(b"score,name\r10,Ada\r20,Bob\r")
         self.assertEqual(inspect(str(path))["rows"], 2)
 
-    def test_count_lines_handles_all_terminators_across_chunks(self) -> None:
+    def test_count_lines_counts_bare_cr_only_without_lf(self) -> None:
         path = self.dir / "chunks.txt"
-        path.write_bytes(b"a\rb\r\nc\nd\r")
-        self.assertEqual(inspector._count_lines(path), 4)
-        # A CRLF straddling the 1 MiB read boundary is still one terminator.
+        path.write_bytes(b"a\rb\rc\r")
+        self.assertEqual(inspector._count_lines(path), 3)
+        path.write_bytes(b"a\rb\rc")
+        self.assertEqual(inspector._count_lines(path), 3)
+        # Files containing LF give exactly what LF counting gives.
+        path.write_bytes(b"step 1\rstep 2\rstep 3\ndone\n")
+        self.assertEqual(inspector._count_lines(path), 2)
+        path.write_bytes(b"a\r\nb\r\nc")
+        self.assertEqual(inspector._count_lines(path), 3)
+        # CRLF straddling the 1 MiB read boundary is still one terminator.
         path.write_bytes(b"x" * (1024 * 1024 - 1) + b"\r\nb")
         self.assertEqual(inspector._count_lines(path), 2)
+
+    def test_lf_csv_with_quoted_cr_counts_rows_like_main(self) -> None:
+        path = self.dir / "quoted_cr.csv"
+        path.write_bytes(b'name,score\nAda,"line one\rline two"\n')
+        self.assertEqual(inspect(str(path))["rows"], 1)
+        path.write_bytes(b'name,score,note\nAda,42,"line one\rline two"\nBob,7,x\n')
+        self.assertEqual(inspect(str(path))["rows"], 2)
 
     def test_full_scan_counts_rows_and_nulls_exactly(self) -> None:
         path = self.dir / "data.csv"

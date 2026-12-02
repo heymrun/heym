@@ -1,4 +1,8 @@
-/** Splits CSV text on CRLF, bare CR and LF, like the backend readers, dropping blank lines. */
+/**
+ * Splits CSV text into lines, dropping blank ones. A bare CR is a line break only
+ * when the text has no LF at all, so a CR inside a quoted cell of an LF file is kept.
+ */
 export function splitCsvLines(text: string): string[] {
-  return text.split(/\r\n|\r|\n/).filter((line) => line.trim());
+  const separator = text.includes("\n") ? /\r?\n/ : /\r/;
+  return text.split(separator).filter((line) => line.trim());
 }
