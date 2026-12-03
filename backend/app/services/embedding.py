@@ -10,6 +10,8 @@ EMBEDDING_DIMENSIONS = 1536
 MAX_TOKENS_PER_REQUEST = 300000
 SAFETY_MARGIN = 50000
 BATCH_TOKEN_LIMIT = MAX_TOKENS_PER_REQUEST - SAFETY_MARGIN
+# OpenAI rejects an embeddings request with more than 2048 inputs.
+MAX_INPUTS_PER_REQUEST = 2048
 
 # Local embedding servers usually ignore the key but the OpenAI SDK still requires one.
 CUSTOM_ENDPOINT_API_KEY_PLACEHOLDER = "not-needed"
@@ -149,7 +151,10 @@ class EmbeddingService:
                     batches.append([part])
                 continue
 
-            if current_tokens + text_tokens > max_tokens:
+            if (
+                current_tokens + text_tokens > max_tokens
+                or len(current_batch) >= MAX_INPUTS_PER_REQUEST
+            ):
                 if current_batch:
                     batches.append(current_batch)
                 current_batch = [text]
