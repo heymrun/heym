@@ -154,6 +154,11 @@ const rabbitmqUsername = ref("");
 const rabbitmqPassword = ref("");
 const rabbitmqVhost = ref("/");
 const cohereApiKey = ref("");
+const cohereBaseUrl = ref("");
+const cohereModel = ref("");
+// Loaded values, so an edit that only changes the URL or model still counts as a change.
+const cohereStoredBaseUrl = ref("");
+const cohereStoredModel = ref("");
 const flaresolverrUrl = ref("");
 const appOrigin = window.location.origin;
 const gsClientId = ref("");
@@ -460,6 +465,15 @@ function applyDecisionPublicFields(credential: Credential | null | undefined): v
   decisionApiKey.value = "";
 }
 
+function applyCoherePublicFields(credential: Credential | null | undefined): void {
+  const fields = credential?.type === "cohere" ? credential.public_fields : undefined;
+  cohereBaseUrl.value = fields?.base_url ?? "";
+  cohereModel.value = fields?.model ?? "";
+  cohereStoredBaseUrl.value = cohereBaseUrl.value;
+  cohereStoredModel.value = cohereModel.value;
+  cohereApiKey.value = "";
+}
+
 async function applyModelRouterCredential(
   credential: Credential | null | undefined,
 ): Promise<void> {
@@ -650,6 +664,7 @@ watch(
         pgvectorOpenaiApiKey.value = "";
         applyRagPublicFields(props.credential);
         applyDecisionPublicFields(props.credential);
+        applyCoherePublicFields(props.credential);
         void applyModelRouterCredential(props.credential);
         gristApiKey.value = "";
         gristServerUrl.value = "";
@@ -806,6 +821,7 @@ watch(
         pgvectorOpenaiApiKey.value = "";
         applyRagPublicFields(null);
         applyDecisionPublicFields(null);
+        applyCoherePublicFields(null);
         void applyModelRouterCredential(null);
         gristApiKey.value = "";
         gristServerUrl.value = "";
@@ -1233,7 +1249,11 @@ function buildConfig(): CredentialConfig {
       rabbitmq_vhost: rabbitmqVhost.value,
     };
   } else if (type.value === "cohere") {
-    return { api_key: cohereApiKey.value };
+    return {
+      api_key: cohereApiKey.value,
+      base_url: cohereBaseUrl.value.trim(),
+      model: cohereModel.value.trim(),
+    };
   } else if (type.value === "slack_trigger") {
     return { signing_secret: signingSecret.value };
   } else if (type.value === "slack_bot") {
@@ -1824,6 +1844,9 @@ async function handleSave(): Promise<void> {
           (type.value === "supabase" && hasSupabaseCredentialConfigChange.value) ||
           notionToken.value.trim() ||
           cohereApiKey.value.trim() ||
+          (type.value === "cohere" &&
+            (cohereBaseUrl.value.trim() !== cohereStoredBaseUrl.value ||
+              cohereModel.value.trim() !== cohereStoredModel.value)) ||
           flaresolverrUrl.value.trim() ||
           clickhouseHost.value.trim() ||
           clickhousePort.value.trim() ||
@@ -3412,7 +3435,33 @@ async function handleSave(): Promise<void> {
             </button>
           </div>
           <p class="text-xs text-muted-foreground">
-            Cohere API key for reranking search results
+            API key for Cohere or a Cohere-compatible reranker endpoint
+          </p>
+        </div>
+        <div class="space-y-2">
+          <Label for="cred-cohere-base-url">Base URL (optional)</Label>
+          <Input
+            id="cred-cohere-base-url"
+            v-model="cohereBaseUrl"
+            placeholder="https://rerank.example.com/v1"
+            :disabled="saving"
+          />
+          <p class="text-xs text-muted-foreground">
+            Leave empty to use Cohere. Heym sends requests to <code>{base URL}/rerank</code>.
+            A private address needs <code>HEYM_HTTP_ALLOW_PRIVATE_URLS</code> on every instance,
+            workers included.
+          </p>
+        </div>
+        <div class="space-y-2">
+          <Label for="cred-cohere-model">Model (optional)</Label>
+          <Input
+            id="cred-cohere-model"
+            v-model="cohereModel"
+            placeholder="rerank-v3.5"
+            :disabled="saving"
+          />
+          <p class="text-xs text-muted-foreground">
+            The model name sent with each request. Empty uses rerank-v3.5.
           </p>
         </div>
       </template>

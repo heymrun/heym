@@ -10,7 +10,7 @@ function optionLabel(credential: CredentialListItem, provider: string): string {
   return `${credential.name} (${provider})${shared}`;
 }
 
-/** Cohere and Decision Model credentials in one list, each labelled with its provider. */
+/** Cohere (or custom) and Decision Model credentials in one list, each labelled with its provider. */
 export function buildRerankerCredentialOptions(
   cohere: CredentialListItem[],
   decision: CredentialListItem[],
@@ -18,7 +18,7 @@ export function buildRerankerCredentialOptions(
 ): RerankerCredentialOption[] {
   const options: RerankerCredentialOption[] = [
     { value: "", label: "Select reranker credential..." },
-    ...cohere.map((c) => ({ value: c.id, label: optionLabel(c, "Cohere") })),
+    ...cohere.map((c) => ({ value: c.id, label: optionLabel(c, "Cohere or Custom") })),
     ...decision.map((c) => ({ value: c.id, label: optionLabel(c, "Decision Model") })),
   ];
   if (selectedId && !options.some((option) => option.value === selectedId)) {
