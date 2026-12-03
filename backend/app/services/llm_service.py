@@ -405,6 +405,11 @@ def _parse_batch_output(
     return ordered_items, aggregate_usage
 
 
+def _is_gpt_image_model(model: str) -> bool:
+    """GPT Image models take ``output_format`` and reject the DALL-E ``response_format``."""
+    return model.startswith(("gpt-image-", "chatgpt-image-"))
+
+
 def _load_image_bytes(image_input: str) -> tuple[bytes, str]:
     return load_image_bytes(image_input, subject="LLM image input URL")
 
@@ -2720,7 +2725,7 @@ class LLMService:
         extension = mime_type.split("/")[-1] or "png"
         image_file.name = f"input.{extension}"
 
-        is_gpt_image = model in ("gpt-image-1", "chatgpt-image-latest")
+        is_gpt_image = _is_gpt_image_model(model)
 
         kwargs: dict[str, Any] = {
             "model": model,
@@ -3003,7 +3008,7 @@ class LLMService:
     ) -> dict[str, Any]:
         client, provider = self._get_client()
 
-        is_gpt_image = model in ("gpt-image-1", "chatgpt-image-latest")
+        is_gpt_image = _is_gpt_image_model(model)
 
         kwargs: dict[str, Any] = {
             "model": model,
