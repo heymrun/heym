@@ -7,6 +7,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from app.services.csv_utils import dedupe_headers
+
 
 def _is_struck_glyph(token: str) -> bool:
     """A single letter or a doubled one ("m", "mm"): what faux-bold PDF text splits into."""
@@ -437,6 +439,8 @@ class FileProcessor:
         actual_size = file_size if file_size is not None else len(file_content)
         text = _decode_text(file_content)
         reader = csv.DictReader(io.StringIO(text, newline=""))
+        if reader.fieldnames is not None:
+            reader.fieldnames = dedupe_headers(reader.fieldnames)
         chunks = []
 
         for row_num, row in enumerate(reader, start=1):

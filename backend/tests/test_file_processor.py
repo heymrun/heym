@@ -237,6 +237,14 @@ class ProcessCsvTests(unittest.TestCase):
         self.assertEqual(chunks[1].text, "name: Bob | age: 25")
         self.assertEqual(chunks[1].metadata["row"], 2)
 
+    def test_duplicate_headers_keep_all_values_without_reusing_existing_names(self) -> None:
+        csv_bytes = b"city,city,city_2\nParis,Rome,Oslo"
+        chunks = FileProcessor().process_file(csv_bytes, "cities.csv")
+
+        self.assertEqual(
+            [chunk.text for chunk in chunks], ["city: Paris | city_3: Rome | city_2: Oslo"]
+        )
+
     def test_rows_with_all_empty_values_are_skipped(self) -> None:
         csv_bytes = b"name,age\n,\nBob,25"
         chunks = FileProcessor().process_csv(csv_bytes, "people.csv")
