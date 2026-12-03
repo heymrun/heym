@@ -3447,9 +3447,9 @@ async function handleSave(): Promise<void> {
             :disabled="saving"
           />
           <p class="text-xs text-muted-foreground">
-            Leave empty to use Cohere. Heym sends requests to <code>{base URL}/rerank</code>.
-            A private address needs <code>HEYM_HTTP_ALLOW_PRIVATE_URLS</code> on every instance,
-            workers included.
+            Leave empty to use Cohere. Heym sends requests to this URL plus <code>/rerank</code>.
+            A private address requires <code>HEYM_HTTP_ALLOW_PRIVATE_URLS</code> to be set on every
+            instance, workers included.
           </p>
         </div>
         <div class="space-y-2">
@@ -3461,7 +3461,7 @@ async function handleSave(): Promise<void> {
             :disabled="saving"
           />
           <p class="text-xs text-muted-foreground">
-            The model name sent with each request. Empty uses rerank-v3.5.
+            The model name sent with each request. Leave empty to use rerank-v3.5.
           </p>
         </div>
       </template>
