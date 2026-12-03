@@ -59,6 +59,7 @@ from app.api import (
     llm_pricing,
     logs,
     mcp,
+    mcp_oauth,
     mcp_servers,
     notion_oauth,
     oauth,
@@ -467,6 +468,7 @@ app.include_router(ai_assistant.router, prefix="/api/ai", tags=["AI Assistant"])
 app.include_router(skill_builder.router, prefix="/api/ai", tags=["Skill Builder"])
 app.include_router(config.router, prefix="/api/config", tags=["Config"])
 app.include_router(mcp.router, prefix="/api/mcp", tags=["MCP"])
+app.include_router(mcp_oauth.router, prefix="/api/mcp/oauth", tags=["MCP OAuth"])
 app.include_router(mcp_servers.router, prefix="/api/mcp/servers", tags=["MCP Servers"])
 app.include_router(a2a.router, prefix="/api/a2a", tags=["A2A"])
 app.include_router(a2a.well_known_router, tags=["A2A"])

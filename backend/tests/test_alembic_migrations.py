@@ -15,7 +15,13 @@ class AlembicMigrationGraphTest(unittest.TestCase):
         self.script = ScriptDirectory.from_config(config)
 
     def test_revision_graph_has_one_head(self) -> None:
-        self.assertEqual(self.script.get_heads(), ["163_mcp_api_key_version"])
+        self.assertEqual(self.script.get_heads(), ["164_agent_mcp_login"])
+
+    def test_agent_mcp_login_follows_mcp_api_key_version(self) -> None:
+        revision = self.script.get_revision("164_agent_mcp_login")
+
+        self.assertIsNotNone(revision)
+        self.assertEqual(revision.down_revision, "163_mcp_api_key_version")
 
     def test_mcp_api_key_version_follows_run_history_started_by(self) -> None:
         revision = self.script.get_revision("163_mcp_api_key_version")

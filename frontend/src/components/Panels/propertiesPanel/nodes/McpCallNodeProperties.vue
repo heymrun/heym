@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Loader2, Plug, Server } from "lucide-vue-next";
+import McpOAuthLoginButton from "./McpOAuthLoginButton.vue";
 import Button from "@/components/ui/Button.vue";
 import ExpressionInput from "@/components/ui/ExpressionInput.vue";
 import Input from "@/components/ui/Input.vue";
@@ -43,6 +44,11 @@ const {
   defaultValue: 30,
   fieldName: "Timeout",
 });
+
+function onMcpCallSignedIn(credentialId: string): void {
+  updateMCPCallConnectionField("oauthCredentialId", credentialId);
+  updateMCPCallConnectionField("auth", "oauth");
+}
 </script>
 
 <template>
@@ -160,11 +166,11 @@ const {
             </div>
           </template>
           <!-- Fetch tools button -->
-          <div class="pt-2 flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1 pt-2">
             <Button
               variant="outline"
               size="sm"
-              class="gap-1"
+              class="shrink-0 gap-1"
               :disabled="
                 (selectedNode.data.connection?.transport === 'stdio' && !selectedNode.data.connection?.command) ||
                   ((selectedNode.data.connection?.transport === 'sse' || selectedNode.data.connection?.transport === 'streamable_http') && !selectedNode.data.connection?.url) ||
@@ -182,14 +188,24 @@ const {
               />
               {{ mcpCallFetchState.loading ? "Connecting…" : "Fetch tools" }}
             </Button>
+            <McpOAuthLoginButton
+              v-if="selectedNode.data.connection?.transport === 'sse' || selectedNode.data.connection?.transport === 'streamable_http'"
+              :url="selectedNode.data.connection?.url ?? ''"
+              :agent-label="null"
+              :mcp-label="selectedNode.data.connection?.label || selectedNode.data.selectedTool || ''"
+              :credential-id="selectedNode.data.connection?.oauthCredentialId ?? ''"
+              :active="selectedNode.data.connection?.auth === 'oauth'"
+              @prepared="updateMCPCallConnectionField('oauthCredentialId', $event)"
+              @signed-in="onMcpCallSignedIn"
+            />
             <span
               v-if="mcpCallFetchState.error"
-              class="text-xs text-destructive truncate min-w-0 flex-1"
+              class="min-w-0 basis-full truncate text-xs text-destructive"
               :title="mcpCallFetchState.error"
             >{{ mcpCallFetchState.error }}</span>
             <span
               v-else-if="mcpCallFetchState.tools.length > 0"
-              class="text-xs text-muted-foreground"
+              class="shrink-0 whitespace-nowrap text-xs text-muted-foreground"
             >{{ mcpCallFetchState.tools.length }} tool(s) found</span>
           </div>
         </div>

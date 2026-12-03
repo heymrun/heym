@@ -3810,8 +3810,10 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         from app.services.mcp_tool_executor import list_mcp_tools
 
         conn = dict(connection)
+        conn.pop("_oauth_user_id", None)
         conn.setdefault("id", conn.get("label", "default"))
-        return list_mcp_tools(conn, timeout_seconds)
+        user_id = self.trace_user_id if conn.get("auth") == "oauth" else None
+        return list_mcp_tools(conn, timeout_seconds, user_id)
 
     def _parse_json_output(self, text: str) -> object:
         if not text:

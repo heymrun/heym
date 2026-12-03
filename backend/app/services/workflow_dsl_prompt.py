@@ -932,6 +932,7 @@ The agent will return structured JSON matching the schema, accessible via `$agen
 - **stdio**: `command` (e.g. "npx"), `args` (JSON array, e.g. `["-y", "@modelcontextprotocol/server-filesystem", "--path", "/tmp"]`), `env` (JSON object of environment variables injected into the process, e.g. `{"GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_..."}`) — most API-keyed stdio MCP servers (GitHub, Slack, Linear…) authenticate via `env`, NOT via args, because they read `process.env.X` directly in their source code. **`env` values support expression DSL** — use `$nodeName.field` to pass tokens from workflow inputs instead of hardcoding secrets (e.g. `{"GITHUB_PERSONAL_ACCESS_TOKEN": "$userInput.pat"}`)
 - **sse**: `url` (SSE endpoint, supports expressions), `headers` (JSON object for auth/custom headers, values support expressions)
 - **streamable_http**: `url` (MCP endpoint, e.g. "https://example.com/mcp", supports expressions), `headers` (JSON object for auth/custom headers, values support expressions)
+- **OAuth Login** (sse and streamable_http only, set by the editor button, never by you): `auth` is `"oauth"` and `oauthCredentialId` is the credential id. Do not invent either field, and do not put access tokens in `headers` or in the workflow. The credential is named `{agent label} - {connection label}` and is created when the user clicks OAuth Login. An expression URL cannot be used for that login.
 
 **Tool definition** (each item in `tools` array):
 - `name`: Tool name the LLM will call (e.g., "count_characters")
@@ -4058,6 +4059,7 @@ Access the saved file downstream: `$saveAudio.id`, `$saveAudio.download_url`
     - `args`: JSON array string or array (stdio only)
     - `env`: JSON object string or object of env vars (stdio only)
     - `headers`: JSON object string or object (sse/streamable_http only); supports DSL expressions
+    - `auth`: omit. `"oauth"` is set only by the OAuth Login button, together with `oauthCredentialId`. Do not invent either, and do not put tokens in the workflow. On MCP Call the credential is named `{connection label or tool name} - login`.
     - `timeoutSeconds`: Per-connection timeout in seconds (default: 30)
   - `selectedTool`: Name of the MCP tool to call (required, non-empty)
   - `toolArguments`: Object of key→value pairs; values support DSL expressions

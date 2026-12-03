@@ -17,6 +17,32 @@ import type { ReleaseEntry } from "@/features/release-tour/releaseTour.types";
  */
 export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
+    releaseId: "2026.41",
+    publishedAt: new Date("2026-12-03T12:00:00Z"),
+    headline: "OAuth Login for remote MCP servers",
+    releaseTour: {
+      label: "New in Heym",
+      introTitle: "New in this release",
+      introDescription: "Sign in to a remote MCP server from the Agent and MCP Call connections.",
+      tourEnabled: true,
+      sectionOrder: ["mcp-oauth-login"],
+    },
+    sections: [{
+      id: "mcp-oauth-login",
+      title: "OAuth Login for remote MCP",
+      blocks: [
+        { type: "prose", markdown: "SSE and Streamable HTTP connections on an **Agent** and on **MCP Call** now have **OAuth Login** next to **Fetch tools**. The sign-in opens in a popup and is saved as a credential: `{agent name} - {MCP name}` for an agent, and `{MCP name} - login` otherwise. Share that credential the same way as any other. The workflow stores only the credential id." },
+      ],
+      tour: {
+        description: "Sign in to a remote MCP server without pasting a token into headers.",
+        useCases: ["Connect an agent to an MCP server that asks you to sign in", "Call one tool on that server from MCP Call", "Sign out by deleting the credential"],
+        tourVisual: "mcp-oauth-login",
+        docTarget: { categoryId: "nodes", slug: "mcp-call-node", title: "MCP Call" },
+      },
+    }],
+  },
+
+  {
     releaseId: "2026.40",
     publishedAt: new Date("2026-12-02T12:00:00Z"),
     headline: "Canvas bulk pin and history re-run bar",
@@ -116,26 +142,4 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
     }],
   },
 
-  {
-    releaseId: "2026.36",
-    publishedAt: new Date("2026-11-18T12:00:00Z"),
-    headline: "Outlook Calendar",
-    releaseTour: {
-      label: "New in Heym", introTitle: "New in this release",
-      introDescription: "Find free time in Outlook and Microsoft 365 calendars and send Teams invitations.",
-      tourEnabled: true,
-      sectionOrder: ["outlook-calendar"],
-    },
-    sections: [{
-      id: "outlook-calendar", title: "Outlook Calendar",
-      publishedAt: new Date("2026-11-18T12:00:00Z"),
-      blocks: [{ type: "prose", markdown: "The new **Outlook Calendar** node brings everything the Google Meet node does to Outlook.com and Microsoft 365 work or school calendars, connected with an **Outlook Calendar (OAuth2)** credential through Microsoft Graph. **Read Available Time Slots** returns the free time between your Busy, Tentative and Away events, recurring meetings and all-day events included, in any time zone and up to 60 days ahead. Enter a colleague's email address to read their free/busy the way Outlook's Scheduling Assistant does, or a calendar name such as **Work** to read one of your other calendars. **Create Meeting** sends Outlook invitations with a Microsoft Teams link; **Update** and **Delete** notify the guests. Every field accepts expressions and can be filled by an Agent, so an agent can find a time and book it in one conversation." }],
-      tour: {
-        description: "Read free time in Outlook or Microsoft 365 calendars, yours or a colleague's, and send invitations with Teams links.",
-        useCases: ["Let visitors book a Teams call in your free time", "Have an agent find a slot that suits you and a colleague", "Reschedule or cancel meetings and notify every guest"],
-        tourVisual: "outlook-calendar",
-        docTarget: { categoryId: "nodes", slug: "outlook-calendar-node", title: "Outlook Calendar" },
-      },
-    }],
-  },
 ];

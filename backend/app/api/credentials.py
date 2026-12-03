@@ -431,6 +431,9 @@ def _jira_auth_mode(config: dict) -> str:
 
 
 def get_masked_value(credential_type: CredentialType, config: dict) -> str | None:
+    if credential_type == CredentialType.agent_mcp_login:
+        # The word "connected" is the whole value. A token prefix would leak the secret.
+        return "connected" if str(config.get("access_token") or "").strip() else "Not connected"
     if credential_type == CredentialType.codex:
         access_token = str(config.get("access_token", "")).strip()
         return mask_api_key(access_token) if access_token else None
@@ -636,6 +639,22 @@ def refuse_secret_backed(credential: Credential) -> None:
         )
 
 
+_MCP_LOGIN_MANAGED = (
+    "This credential is created by OAuth Login and can't be edited. Delete it to sign out."
+)
+
+
+def reject_manual_mcp_login(credential_type: CredentialType) -> None:
+    """OAuth Login is the only writer. A blank editor save would wipe the tokens."""
+    if credential_type == CredentialType.agent_mcp_login:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_MCP_LOGIN_MANAGED)
+
+
+def refuse_mcp_login_credential(credential: Credential) -> None:
+    """Reject a hand edit. Sharing uses the same path as every other credential."""
+    reject_manual_mcp_login(credential.type)
+
+
 def get_header_key(credential_type: CredentialType, config: dict) -> str | None:
     if credential_type == CredentialType.header:
         return config.get("header_key")
@@ -646,6 +665,11 @@ def get_public_credential_fields(
     credential_type: CredentialType, config: dict
 ) -> dict[str, str | None]:
     """Return non-secret credential fields that the UI may safely hydrate for editing."""
+    if credential_type == CredentialType.agent_mcp_login:
+        from urllib.parse import urlsplit
+
+        host = urlsplit(str(config.get("server_url") or "")).hostname or None
+        return {"server_host": host}
     if credential_type == CredentialType.slack_bot:
         from app.services.hitl_service import build_default_public_base_url
 
@@ -1030,14 +1054,20 @@ async def list_available_credentials(
     seen = set()
     credentials = []
     for row in owned_rows:
+        if row.type == CredentialType.agent_mcp_login:
+            continue
         if row.name not in seen:
             seen.add(row.name)
             credentials.append(CredentialForIntellisense(name=row.name, type=row.type))
     for row in shared_rows:
+        if row.type == CredentialType.agent_mcp_login:
+            continue
         if row.name not in seen:
             seen.add(row.name)
             credentials.append(CredentialForIntellisense(name=row.name, type=row.type))
     for row in shared_team_rows:
+        if row.type == CredentialType.agent_mcp_login:
+            continue
         if row.name not in seen:
             seen.add(row.name)
             credentials.append(CredentialForIntellisense(name=row.name, type=row.type))
@@ -1353,6 +1383,7 @@ async def create_credential(
             detail="Credential with this name already exists",
         )
 
+    reject_manual_mcp_login(credential_data.type)
     validate_credential_config(
         credential_data.type,
         credential_data.config,
@@ -1923,6 +1954,7 @@ async def update_credential(
             detail="Credential not found",
         )
     refuse_secret_backed(credential)
+    refuse_mcp_login_credential(credential)
 
     if credential_data.name is not None:
         existing = await db.execute(

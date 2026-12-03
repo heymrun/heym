@@ -2917,6 +2917,32 @@ export const mcpApi = {
     });
     return response.data;
   },
+
+  oauthStart: async (body: {
+    url: string;
+    is_agent: boolean;
+    agent_label: string;
+    mcp_name: string;
+    credential_id?: string;
+  }): Promise<{ authorization_url: string; credential_id: string; server_url: string }> => {
+    const response = await api.post<{
+      authorization_url: string;
+      credential_id: string;
+      server_url: string;
+    }>("/mcp/oauth/start", body);
+    return response.data;
+  },
+
+  oauthStatus: async (
+    credentialId: string,
+    url: string,
+  ): Promise<{ connected: boolean; credential_id: string }> => {
+    const response = await api.post<{ connected: boolean; credential_id: string }>(
+      "/mcp/oauth/status",
+      { credential_id: credentialId, url },
+    );
+    return response.data;
+  },
 };
 
 export const mcpServersApi = {

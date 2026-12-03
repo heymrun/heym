@@ -256,6 +256,7 @@ Example — Slack MCP:
 |-------|-------------|
 | `url` | SSE endpoint URL. Supports expressions (e.g. `$userInput.serverUrl`). |
 | `headers` | JSON object for auth/custom headers. Values support expressions. |
+| OAuth Login | For a concrete `http` or `https` URL, **OAuth Login** next to **Fetch tools** signs you in. Heym stores the token as a credential named `{agent name} - {MCP name}`. The workflow keeps only the credential id. |
 
 **Streamable HTTP** (remote server):
 
@@ -263,6 +264,7 @@ Example — Slack MCP:
 |-------|-------------|
 | `url` | MCP endpoint URL (e.g. `https://example.com/mcp`). Supports expressions. |
 | `headers` | JSON object for auth/custom headers. Values support expressions. |
+| OAuth Login | Same **OAuth Login** button as SSE. The saved credential can be shared with another user or a team. |
 
 ## Skills
 
