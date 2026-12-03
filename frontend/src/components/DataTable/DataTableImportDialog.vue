@@ -6,7 +6,7 @@ import type { DataTableColumn, DataTableImportResult } from "@/types/dataTable";
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import { dataTablesApi } from "@/services/api";
-import { splitCsvLines } from "@/lib/csvLines";
+import { parseCsvPreview } from "@/lib/csvPreview";
 
 const props = defineProps<{
   tableId: string;
@@ -17,26 +17,28 @@ const emit = defineEmits<{ close: []; imported: [] }>();
 const file = ref<File | null>(null);
 const preview = ref<string[][]>([]);
 const headers = ref<string[]>([]);
+const noRowsFound = ref(false);
 const importing = ref(false);
 const result = ref<DataTableImportResult | null>(null);
 const error = ref("");
 const dragging = ref(false);
 
-function processFile(f: File) {
+function processFile(f: File): void {
   file.value = f;
+  headers.value = [];
+  preview.value = [];
+  noRowsFound.value = false;
   result.value = null;
   error.value = "";
 
   const reader = new FileReader();
   reader.onload = (e) => {
-    const text = e.target?.result as string;
-    const lines = splitCsvLines(text);
-    if (lines.length === 0) return;
-
-    headers.value = lines[0].split(",").map((h) => h.trim().replace(/^"|"$/g, ""));
-    preview.value = lines
-      .slice(1, 6)
-      .map((line) => line.split(",").map((cell) => cell.trim().replace(/^"|"$/g, "")));
+    if (file.value !== f) return;
+    const text = (e.target?.result as string) ?? "";
+    const parsed = parseCsvPreview(text);
+    headers.value = parsed.headers;
+    preview.value = parsed.rows;
+    noRowsFound.value = parsed.rows.length === 0;
   };
   reader.readAsText(f);
 }
@@ -189,6 +191,13 @@ const columnNames = props.columns.map((c) => c.name);
           Showing first {{ preview.length }} rows
         </p>
       </div>
+
+      <p
+        v-if="noRowsFound"
+        class="text-sm text-muted-foreground"
+      >
+        No rows found in this CSV file.
+      </p>
 
       <!-- Result -->
       <div
