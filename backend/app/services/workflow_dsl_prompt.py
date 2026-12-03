@@ -753,7 +753,7 @@ If `outputType` is `"image"` and `imageInputEnabled` is true, the model will edi
 ```json
 {
   "outputType": "image",
-  "model": "gpt-image-1",
+  "model": "gpt-image-2.6-flare",
   "userMessage": "Make the sky golden at sunset",
   "imageInputEnabled": true,
   "imageInput": "$userInput.body.imageUrl"
@@ -854,7 +854,7 @@ The response includes `$llmNodeLabel.image` (base64 data URL) which can be used 
       "data": {
         "label": "editImage",
         "credentialId": "YOUR_CREDENTIAL_ID",
-        "model": "gpt-image-1",
+        "model": "gpt-image-2.6-flare",
         "outputType": "image",
         "userMessage": "$editInput.body.text",
         "imageInputEnabled": true,

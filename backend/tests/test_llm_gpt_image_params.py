@@ -35,7 +35,7 @@ class TestGptImageRequestParams(unittest.IsolatedAsyncioTestCase):
     async def test_generation_uses_output_format_for_gpt_image_models(self) -> None:
         for model in _GPT_IMAGE_MODELS:
             with self.subTest(model=model):
-                await self.service._execute_openai_image_generation(model=model, prompt="a cat")
+                await self.service.execute_image_generation(model=model, prompt="a cat")
                 kwargs = self.mock_client.images.generate.call_args.kwargs
                 self.assertEqual(kwargs["output_format"], "png")
                 self.assertNotIn("response_format", kwargs)
@@ -50,11 +50,23 @@ class TestGptImageRequestParams(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(kwargs["output_format"], "png")
                 self.assertNotIn("response_format", kwargs)
 
-    async def test_dall_e_still_uses_response_format(self) -> None:
-        await self.service._execute_openai_image_generation(model="dall-e-3", prompt="a cat")
-        kwargs = self.mock_client.images.generate.call_args.kwargs
-        self.assertEqual(kwargs["response_format"], "b64_json")
-        self.assertNotIn("output_format", kwargs)
+    async def test_generation_uses_response_format_for_other_models(self) -> None:
+        for model in ("dall-e-3", "stable-diffusion-xl"):
+            with self.subTest(model=model):
+                await self.service.execute_image_generation(model=model, prompt="a cat")
+                kwargs = self.mock_client.images.generate.call_args.kwargs
+                self.assertEqual(kwargs["response_format"], "b64_json")
+                self.assertNotIn("output_format", kwargs)
+
+    async def test_edit_uses_response_format_for_other_models(self) -> None:
+        for model in ("dall-e-2", "stable-diffusion-xl"):
+            with self.subTest(model=model):
+                await self.service.execute_image_edit(
+                    model=model, prompt="add a hat", image_input=_SAMPLE_PIXEL_DATA_URL
+                )
+                kwargs = self.mock_client.images.edit.call_args.kwargs
+                self.assertEqual(kwargs["response_format"], "b64_json")
+                self.assertNotIn("output_format", kwargs)
 
 
 if __name__ == "__main__":
