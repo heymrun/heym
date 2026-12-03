@@ -42,6 +42,8 @@ class TurnResult:
     total_tokens: int = 0
     finish_reason: str | None = None
     raw_items: list[Any] = field(default_factory=list)
+    # Chat Completions only: the provider's own reasoning_content, replayed with the turn.
+    reasoning_content: str | None = None
 
 
 # How each API says the reply stopped at the output token limit: Chat Completions,
@@ -336,6 +338,7 @@ class ChatCompletionsTransport:
         choice = response.choices[0]
         message = choice.message
         raw_tool_calls = getattr(message, "tool_calls", None) or []
+        reasoning_content = getattr(message, "reasoning_content", None)
         usage = getattr(response, "usage", None)
         return TurnResult(
             text=message.content if isinstance(message.content, str) else "",
@@ -348,6 +351,7 @@ class ChatCompletionsTransport:
             total_tokens=getattr(usage, "total_tokens", 0) or 0 if usage else 0,
             finish_reason=getattr(choice, "finish_reason", None),
             raw_items=[response],
+            reasoning_content=reasoning_content if isinstance(reasoning_content, str) else None,
         )
 
     def last_item_is_tool_result(self, history: list[dict[str, Any]]) -> bool:
@@ -373,6 +377,11 @@ class ChatCompletionsTransport:
                 }
                 for tc in turn.tool_calls
             ]
+        # Thinking-mode providers (DeepSeek, Kimi) reject the next request with 400 when an
+        # assistant tool-call turn comes back without the reasoning_content they returned.
+        # Replay it only when the provider sent it, so other providers see no new field.
+        if turn.reasoning_content is not None:
+            message["reasoning_content"] = turn.reasoning_content
         history.append(message)
 
     def append_tool_results(self, history: list[dict[str, Any]], results: list[ToolResult]) -> None:

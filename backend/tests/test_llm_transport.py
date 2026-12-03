@@ -154,6 +154,36 @@ class TestChatCompletionsTransport(unittest.TestCase):
         self.assertNotIn("temperature", kwargs)
         self.assertNotIn("max_tokens", kwargs)
 
+    def test_append_turn_replays_provider_reasoning_content(self) -> None:
+        """DeepSeek/Kimi thinking mode reject the next request with 400 when the
+        assistant tool-call turn comes back without its reasoning_content."""
+        client = MagicMock()
+        response = _fake_chat_response("", [_fake_sdk_tool_call("call_1", "search", '{"q":1}')])
+        response.choices[0].message.reasoning_content = "I should search first."
+        client.chat.completions.create.return_value = response
+        turn = self.transport.create(
+            client=client, model="deepseek-v4-flash", history=[], tools=None, opts=RequestOpts()
+        )
+        history: list = []
+        self.transport.append_turn(history, turn)
+        self.assertEqual(history[0]["reasoning_content"], "I should search first.")
+        self.assertEqual(history[0]["tool_calls"][0]["id"], "call_1")
+
+    def test_append_turn_omits_reasoning_content_the_provider_did_not_send(self) -> None:
+        client = MagicMock()
+        response = _fake_chat_response("", [_fake_sdk_tool_call("call_1", "search", '{"q":1}')])
+        message = response.choices[0].message
+        del message.reasoning_content
+        message.reasoning = "summary from a provider that uses `reasoning`"
+        client.chat.completions.create.return_value = response
+        turn = self.transport.create(
+            client=client, model="llama-3.3-70b", history=[], tools=None, opts=RequestOpts()
+        )
+        history: list = []
+        self.transport.append_turn(history, turn)
+        self.assertNotIn("reasoning_content", history[0])
+        self.assertNotIn("reasoning", history[0])
+
     def test_append_turn_writes_assistant_tool_call_message(self) -> None:
         history: list = []
         turn = TurnResult(
