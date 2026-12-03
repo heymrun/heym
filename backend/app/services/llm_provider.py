@@ -243,18 +243,33 @@ def supports_generate_content(model: dict) -> bool:
     return methods is None or "generateContent" in methods
 
 
+GOOGLE_MODELS_MAX_PAGES = 20
+
+
 async def fetch_google_models(api_key: str) -> list[LLMModel]:
     try:
         async with httpx.AsyncClient(
             timeout=10.0,
             headers={"User-Agent": HEYM_USER_AGENT, "x-goog-api-key": api_key},
         ) as client:
-            response = await client.get("https://generativelanguage.googleapis.com/v1beta/models")
-            response.raise_for_status()
-            data = response.json()
+            # The list is paginated: follow nextPageToken so models past the first
+            # page are listed too. The page cap guards against a token that never ends.
+            entries: list[dict] = []
+            params: dict[str, str | int] = {"pageSize": 1000}
+            for _ in range(GOOGLE_MODELS_MAX_PAGES):
+                response = await client.get(
+                    "https://generativelanguage.googleapis.com/v1beta/models", params=params
+                )
+                response.raise_for_status()
+                data = response.json()
+                entries.extend(data.get("models", []))
+                page_token = data.get("nextPageToken")
+                if not page_token:
+                    break
+                params = {"pageSize": 1000, "pageToken": page_token}
 
             models = []
-            for model in data.get("models", []):
+            for model in entries:
                 model_name = model.get("name", "").replace("models/", "")
                 display_name = model.get("displayName", model_name)
                 if "gemini" in model_name.lower() and supports_generate_content(model):

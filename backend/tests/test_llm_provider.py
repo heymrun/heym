@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
+
 from app.services.llm_provider import (
     CUSTOM_RESPONSES_SUPPORT_MESSAGE,
     GOOGLE_RESPONSES_UNSUPPORTED_MESSAGE,
@@ -169,3 +171,20 @@ class TestGoogleModelDiscovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             sorted(m.id for m in models), ["gemini-2.5-flash", "gemini-legacy-without-field"]
         )
+
+    async def test_models_on_later_pages_are_listed(self) -> None:
+        pages = {
+            None: {"models": [{"name": "models/gemini-2.0-flash"}], "nextPageToken": "page-2"},
+            "page-2": {"models": [{"name": "models/gemini-2.5-pro"}]},
+        }
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(200, json=pages[request.url.params.get("pageToken")])
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        with patch("app.services.llm_provider.httpx.AsyncClient", return_value=client):
+            models = await fetch_google_models("key")
+        self.assertEqual(sorted(m.id for m in models), ["gemini-2.0-flash", "gemini-2.5-pro"])
+        self.assertEqual(len(requests), 2)
