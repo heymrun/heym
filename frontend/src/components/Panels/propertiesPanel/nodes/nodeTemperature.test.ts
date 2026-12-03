@@ -6,34 +6,29 @@ import type { WorkflowNode } from "@/types/workflow";
 import {
   DEFAULT_TEMPERATURE,
   TEMPERATURE_ERROR_MESSAGE,
-  handleTemperatureInput,
-  parseTemperatureInput,
   useTemperatureSetting,
   validateTemperatureInput,
 } from "./nodeTemperature";
 
-describe("parseTemperatureInput and validateTemperatureInput", () => {
+describe("validateTemperatureInput", () => {
   it("accepts the 0 and 2 boundaries", () => {
-    expect(parseTemperatureInput("0")).toBe(0);
-    expect(parseTemperatureInput(0)).toBe(0);
-    expect(parseTemperatureInput("0.0")).toBe(0);
-    expect(parseTemperatureInput("2")).toBe(2);
-    expect(parseTemperatureInput(2)).toBe(2);
-    expect(parseTemperatureInput("2.0")).toBe(2);
     expect(validateTemperatureInput("0")).toEqual({ isValid: true, value: 0, error: null });
+    expect(validateTemperatureInput(0)).toEqual({ isValid: true, value: 0, error: null });
+    expect(validateTemperatureInput("0.0")).toEqual({ isValid: true, value: 0, error: null });
     expect(validateTemperatureInput("2")).toEqual({ isValid: true, value: 2, error: null });
+    expect(validateTemperatureInput(2)).toEqual({ isValid: true, value: 2, error: null });
+    expect(validateTemperatureInput("2.0")).toEqual({ isValid: true, value: 2, error: null });
   });
 
   it("parses valid decimal temperatures within 0 to 2", () => {
-    expect(parseTemperatureInput("0.2")).toBe(0.2);
-    expect(parseTemperatureInput("1.0")).toBe(1.0);
-    expect(parseTemperatureInput("1.5")).toBe(1.5);
-    expect(parseTemperatureInput(0.8)).toBe(0.8);
+    expect(validateTemperatureInput("0.2")).toEqual({ isValid: true, value: 0.2, error: null });
+    expect(validateTemperatureInput("1.0")).toEqual({ isValid: true, value: 1.0, error: null });
+    expect(validateTemperatureInput("1.5")).toEqual({ isValid: true, value: 1.5, error: null });
+    expect(validateTemperatureInput(0.8)).toEqual({ isValid: true, value: 0.8, error: null });
   });
 
   it("rejects out-of-range and scientific-notation inputs", () => {
     for (const bad of ["3", 3, "2.01", 2.01, "-1", -1, "-0.1", -0.1, "1e1", "1e0"]) {
-      expect(parseTemperatureInput(bad)).toBeNull();
       expect(validateTemperatureInput(bad)).toEqual({
         isValid: false,
         value: null,
@@ -42,44 +37,23 @@ describe("parseTemperatureInput and validateTemperatureInput", () => {
     }
   });
 
-  it("returns null when input is empty or whitespace", () => {
-    expect(parseTemperatureInput("")).toBeNull();
-    expect(parseTemperatureInput("   ")).toBeNull();
-    expect(parseTemperatureInput(null)).toBeNull();
-    expect(parseTemperatureInput(undefined)).toBeNull();
+  it("rejects empty or whitespace input", () => {
+    for (const empty of ["", "   ", null, undefined]) {
+      expect(validateTemperatureInput(empty)).toEqual({
+        isValid: false,
+        value: null,
+        error: TEMPERATURE_ERROR_MESSAGE,
+      });
+    }
   });
 
-  it("returns null on NaN, Infinity, or non-numeric input", () => {
-    expect(parseTemperatureInput("abc")).toBeNull();
-    expect(parseTemperatureInput("1.5abc")).toBeNull();
-    expect(parseTemperatureInput(NaN)).toBeNull();
-    expect(parseTemperatureInput(Infinity)).toBeNull();
-    expect(parseTemperatureInput(-Infinity)).toBeNull();
-  });
-});
-
-describe("handleTemperatureInput", () => {
-  it("updates node data with valid number including 0, decimals, and 2", () => {
-    const updateMock = vi.fn();
-
-    handleTemperatureInput("0", updateMock);
-    expect(updateMock).toHaveBeenCalledWith("temperature", 0);
-
-    updateMock.mockClear();
-    handleTemperatureInput("0.2", updateMock);
-    expect(updateMock).toHaveBeenCalledWith("temperature", 0.2);
-
-    updateMock.mockClear();
-    handleTemperatureInput("2", updateMock);
-    expect(updateMock).toHaveBeenCalledWith("temperature", 2);
-  });
-
-  it("ignores empty, invalid, or out-of-range input without updating node data", () => {
-    const updateMock = vi.fn();
-
-    for (const bad of ["", "   ", "abc", NaN, "3", "2.01", "-1", "-0.1", "1e1"]) {
-      handleTemperatureInput(bad, updateMock);
-      expect(updateMock).not.toHaveBeenCalled();
+  it("rejects NaN, Infinity, or non-numeric input", () => {
+    for (const bad of ["abc", "1.5abc", NaN, Infinity, -Infinity]) {
+      expect(validateTemperatureInput(bad)).toEqual({
+        isValid: false,
+        value: null,
+        error: TEMPERATURE_ERROR_MESSAGE,
+      });
     }
   });
 });

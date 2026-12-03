@@ -59,29 +59,6 @@ export function validateTemperatureInput(raw: unknown): TemperatureValidation {
   };
 }
 
-/**
- * Parses numeric temperature input.
- * Returns the parsed number if valid and within [0, 2], or null if empty, malformed, or out of range.
- */
-export function parseTemperatureInput(raw: unknown): number | null {
-  const validation = validateTemperatureInput(raw);
-  return validation.isValid ? validation.value : null;
-}
-
-/**
- * Handles temperature input updates.
- * Ignores empty, malformed, or out-of-range input and updates node data only when valid within [0, 2].
- */
-export function handleTemperatureInput(
-  raw: unknown,
-  updateNodeData: (key: string, value: unknown) => void,
-): void {
-  const parsed = parseTemperatureInput(raw);
-  if (parsed !== null) {
-    updateNodeData("temperature", parsed);
-  }
-}
-
 export interface UseTemperatureSettingOptions {
   selectedNode: Ref<WorkflowNode | null | undefined>;
   updateNodeData: (key: string, value: unknown) => void;
