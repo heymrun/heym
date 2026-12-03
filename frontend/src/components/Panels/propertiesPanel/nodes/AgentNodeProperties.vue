@@ -13,7 +13,7 @@ import type { AgentMCPConnection, GuardrailCategory, ReasoningEffort } from "@/t
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
 import { useResponsesApiCapability } from "../useResponsesApiCapability";
 import { useIndexedWholeNumberSetting, useWholeNumberSetting } from "../wholeNumberSetting";
-import { handleTemperatureInput } from "./nodeTemperature";
+import { useTemperatureSetting } from "./nodeTemperature";
 
 const {
   workflowStore,
@@ -104,6 +104,17 @@ const responsesCapability = useResponsesApiCapability({
 const fallbackBlocksResponses = computed((): boolean => {
   if (!selectedNode.value?.data.responsesApiEnabled) return false;
   return responsesFallbackCredentialType.value === "google";
+});
+
+const {
+  draft: temperatureDraft,
+  error: temperatureError,
+  handleInput: handleTemperatureInputChange,
+  handleBlur: handleTemperatureBlur,
+  handleFocus: handleTemperatureFocus,
+} = useTemperatureSetting({
+  selectedNode,
+  updateNodeData,
 });
 
 const {
@@ -402,12 +413,21 @@ const {
         <Input
           id="agent-temperature"
           type="number"
-          :model-value="selectedNode.data.temperature ?? 0.7"
+          :model-value="temperatureDraft"
           min="0"
           max="2"
           step="0.1"
-          @update:model-value="handleTemperatureInput($event as string, updateNodeData)"
+          :error="Boolean(temperatureError)"
+          @update:model-value="handleTemperatureInputChange"
+          @blur="handleTemperatureBlur"
+          @focus="handleTemperatureFocus"
         />
+        <p
+          v-if="temperatureError"
+          class="text-xs text-destructive"
+        >
+          {{ temperatureError }}
+        </p>
       </div>
     </div>
     <div class="space-y-2 pt-2 border-t">

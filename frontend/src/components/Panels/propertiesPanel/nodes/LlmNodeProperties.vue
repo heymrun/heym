@@ -12,7 +12,7 @@ import type { GuardrailCategory, ReasoningEffort } from "@/types/workflow";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
 import { useResponsesApiCapability } from "../useResponsesApiCapability";
 import { useWholeNumberSetting } from "../wholeNumberSetting";
-import { handleTemperatureInput } from "./nodeTemperature";
+import { useTemperatureSetting } from "./nodeTemperature";
 
 const {
   workflowStore,
@@ -94,6 +94,17 @@ const {
   min: 1,
   defaultValue: 60,
   fieldName: "Request timeout",
+});
+
+const {
+  draft: temperatureDraft,
+  error: temperatureError,
+  handleInput: handleTemperatureInputChange,
+  handleBlur: handleTemperatureBlur,
+  handleFocus: handleTemperatureFocus,
+} = useTemperatureSetting({
+  selectedNode,
+  updateNodeData,
 });
 </script>
 
@@ -451,12 +462,21 @@ const {
           <Input
             id="llm-temperature"
             type="number"
-            :model-value="selectedNode.data.temperature ?? 0.7"
+            :model-value="temperatureDraft"
             min="0"
             max="2"
             step="0.1"
-            @update:model-value="handleTemperatureInput($event as string, updateNodeData)"
+            :error="Boolean(temperatureError)"
+            @update:model-value="handleTemperatureInputChange"
+            @blur="handleTemperatureBlur"
+            @focus="handleTemperatureFocus"
           />
+          <p
+            v-if="temperatureError"
+            class="text-xs text-destructive"
+          >
+            {{ temperatureError }}
+          </p>
         </div>
       </div>
 
