@@ -110,6 +110,16 @@ class DataTableCsvRoundTripTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(errors, [])
         self.assertEqual([row["name"] for row in stored], ["Ada", "Bob"])
 
+    async def test_blank_records_before_the_header_are_skipped(self) -> None:
+        stored, errors = await self._import("\r\nname,score\r\nAda,42\r\n")
+        self.assertEqual(errors, [])
+        self.assertEqual(stored, [{"name": "Ada", "score": 42}])
+
+    async def test_import_keeps_blank_lines_inside_quoted_fields(self) -> None:
+        stored, errors = await self._import('\r\n\r\nname,score\r\n"Ada\r\n\r\nLovelace",42\r\n')
+        self.assertEqual(errors, [])
+        self.assertEqual(stored, [{"name": "Ada\r\n\r\nLovelace", "score": 42}])
+
 
 class NumberCellTests(unittest.TestCase):
     COLUMNS = [{"name": "n", "type": "number"}]
