@@ -8337,6 +8337,8 @@ export function usePropertiesPanelController() {
       env: conn.env,
       url: conn.url,
       headers: conn.headers,
+      auth: conn.auth,
+      oauthCredentialId: conn.oauthCredentialId,
     };
 
     try {
@@ -8393,6 +8395,8 @@ export function usePropertiesPanelController() {
       env: conn?.env,
       url: conn?.url,
       headers: conn?.headers,
+      auth: conn?.auth,
+      oauthCredentialId: conn?.oauthCredentialId,
     };
     try {
       const res = await mcpApi.fetchTools(connection);

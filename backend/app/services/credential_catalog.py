@@ -187,6 +187,11 @@ CREDENTIAL_TYPE_PURPOSE: dict[CredentialType, str] = {
     CredentialType.model_router: (
         "Picks one of the user's LLM credentials per request; LLM and Agent nodes"
     ),
+    CredentialType.agent_mcp_login: (
+        "OAuth login for one remote MCP server, created only by OAuth Login on an Agent "
+        "or MCP Call connection. It can be shared like any other credential. Do not create "
+        "or edit it, and do not send it as an HTTP header."
+    ),
 }
 
 # Suggested header key per HTTP-capable type; None when the credential carries its own
@@ -270,6 +275,8 @@ async def load_credential_catalog(db: AsyncSession, user_id: uuid.UUID) -> list[
     owned: list[CatalogCredential] = []
     shared: list[CatalogCredential] = []
     for credential_id, name, credential_type, owner_id in result.all():
+        if credential_type == CredentialType.agent_mcp_login:
+            continue
         is_shared = owner_id != user_id
         target = shared if is_shared else owned
         target.append(CatalogCredential(credential_id, name, credential_type, shared=is_shared))

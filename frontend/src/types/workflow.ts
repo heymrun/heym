@@ -156,6 +156,8 @@ export interface AgentMCPConnection {
   env?: Record<string, string> | string;
   url?: string;
   headers?: Record<string, string> | string;
+  auth?: "oauth";
+  oauthCredentialId?: string;
 }
 
 export interface AgentSkillFile {

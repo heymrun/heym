@@ -18,6 +18,7 @@ Credentials store API keys and secrets used by workflow nodes. You add them in t
 | [Codex](../nodes/codex-node.md) | OpenAI Codex + GitHub | ChatGPT subscription sign-in (OAuth) or a Codex access token for the runner, plus a GitHub PAT for repository operations |
 | [OpenCode Go](../nodes/opencode-go-node.md) | OpenCode Go + GitHub | An OpenCode Go gateway API key (optional base URL) for the runner, plus a GitHub PAT for repository operations |
 | [Agent](../nodes/agent-node.md), [HTTP](../nodes/http-node.md), [GitHub](../nodes/github-node.md) | GitHub | GitHub personal access token (PAT) for GitHub API calls, GitHub node operations, and MCP integrations |
+| [Agent](../nodes/agent-node.md), [MCP Call](../nodes/mcp-call-node.md) | MCP OAuth Login | Created by **OAuth Login** for one remote MCP server. Named `{agent} - {mcp}` on an agent, or `{mcp} - login` on MCP Call. Not created by hand, shared like any other credential, and not available as `$credentials`. |
 | [Jira](../nodes/jira-node.md) | Jira | Cloud email/API token, Data Center username/password or personal access token, Jira site base URL, deployment mode, and optional REST API version |
 | [Linear](../nodes/linear-node.md) | Linear | Personal API key or OAuth2 for teams, projects, issues, and comments |
 | [HTTP](../nodes/http-node.md) | Bearer, Header | Auth for requests |

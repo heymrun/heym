@@ -433,11 +433,12 @@ async function removeCredentialTeamShare(teamId: string): Promise<void> {
         :key="credential.id"
         :data-testid="`credential-card-${credential.id}`"
         :class="cn(
-          'credential-card p-5 cursor-pointer group',
+          'credential-card p-5 group',
+          credential.type === 'agent_mcp_login' ? 'cursor-default' : 'cursor-pointer',
           (credential.is_shared || credential.source) && 'shared-card'
         )"
         :style="{ animationDelay: `${index * 50}ms` }"
-        @click="!credential.is_shared && !credential.source && openEditDialog(credential)"
+        @click="credential.type !== 'agent_mcp_login' && !credential.is_shared && !credential.source && openEditDialog(credential)"
       >
         <div class="flex items-start justify-between mb-3">
           <div class="flex items-center gap-3">
@@ -533,7 +534,16 @@ async function removeCredentialTeamShare(teamId: string): Promise<void> {
         </div>
 
         <div class="mt-3 pt-3 border-t border-border/30">
-          <p class="text-xs text-muted-foreground font-mono">
+          <p
+            v-if="credential.type === 'agent_mcp_login'"
+            class="text-xs text-muted-foreground"
+          >
+            Created by OAuth Login. Delete it to sign out.
+          </p>
+          <p
+            v-else
+            class="text-xs text-muted-foreground font-mono"
+          >
             {{ contextReference("credentials", credential.name) }}
           </p>
         </div>

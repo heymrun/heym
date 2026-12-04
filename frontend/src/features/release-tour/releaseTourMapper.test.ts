@@ -381,11 +381,11 @@ describe("shipped release registry", () => {
     const catalog = buildReleaseTourCatalog(RELEASE_REGISTRY);
 
     expect(catalog?.slides.map((slide) => slide.id)).toEqual([
+      "mcp-oauth-login",
       "history-rerun-bar",
       "heym-board-reads",
       "run-history-encryption",
       "mail-send",
-      "outlook-calendar",
     ]);
   });
 
@@ -401,7 +401,7 @@ describe("shipped release registry", () => {
     expect(tours.map((tour) => tour.tourVisual)).toContain("history-rerun-bar");
     expect(tours.map((tour) => tour.tourVisual)).toContain("mail-send");
     expect(tours.map((tour) => tour.tourVisual)).toContain("heym-board-reads");
-    expect(tours.map((tour) => tour.tourVisual)).toContain("outlook-calendar");
+    expect(tours.map((tour) => tour.tourVisual)).toContain("mcp-oauth-login");
     expect(tours.map((tour) => tour.tourVisual)).toContain("run-history-encryption");
     for (const tour of tours) {
       expect(TOUR_VISUALS[tour.tourVisual], `missing visual for "${tour.tourVisual}"`)

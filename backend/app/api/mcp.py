@@ -1265,8 +1265,10 @@ async def fetch_mcp_tools(
     timeout_seconds = max(1.0, min(timeout_seconds, _MCP_FETCH_MAX_TIMEOUT_SECONDS))
 
     conn = dict(connection)
+    conn.pop("_oauth_user_id", None)
     conn["timeoutSeconds"] = timeout_seconds
     conn.setdefault("id", conn.get("label", "default"))
+    oauth_user_id = current_user.id if conn.get("auth") == "oauth" else None
 
     # Cap the hard timeout so a silent auth failure (e.g. 401 in a background
     # SSE task) doesn't leave the frontend spinner running for the full
@@ -1275,7 +1277,7 @@ async def fetch_mcp_tools(
     hard_timeout = min(timeout_seconds + 3.0, 15.0)
     try:
         raw_tools = await asyncio.wait_for(
-            asyncio.to_thread(list_mcp_tools, conn, timeout_seconds),
+            asyncio.to_thread(list_mcp_tools, conn, timeout_seconds, oauth_user_id),
             timeout=hard_timeout,
         )
     except asyncio.TimeoutError as exc:

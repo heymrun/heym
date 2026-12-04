@@ -39,7 +39,8 @@ export type CredentialType =
   | "clickhouse"
   | "rag"
   | "decision"
-  | "model_router";
+  | "model_router"
+  | "agent_mcp_login";
 
 export interface Credential {
   id: string;
@@ -565,6 +566,7 @@ export const CREDENTIAL_TYPE_LABELS: Record<CredentialType, string> = {
   sentry: "Sentry",
   s3: "Amazon S3",
   elevenlabs: "ElevenLabs (Voice)",
+  agent_mcp_login: "MCP OAuth Login",
 };
 
 export const CREDENTIAL_TYPE_DESCRIPTIONS: Record<CredentialType, string> = {
@@ -616,6 +618,7 @@ export const CREDENTIAL_TYPE_DESCRIPTIONS: Record<CredentialType, string> = {
   sentry: "Connect to Sentry for organizations, projects, issues, events, and releases",
   s3: "Connect to Amazon S3 — manage buckets, folders, and objects",
   elevenlabs: "Text-to-speech and speech-to-text for chat voice features",
+  agent_mcp_login: "Created by OAuth Login on an Agent or MCP Call connection. Delete it to sign out.",
 };
 
 export interface ModelRouterOptionResponse {

@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { AlertTriangle, BookOpen, Braces, Brain, ExternalLink, FileArchive, Loader2, Plus, Server, ShieldAlert, Sparkles, Trash2 } from "lucide-vue-next";
 import AgentSkillCard from "@/components/Panels/AgentSkillCard.vue";
+import McpOAuthLoginButton from "./McpOAuthLoginButton.vue";
 import Button from "@/components/ui/Button.vue";
 import ExpressionInput from "@/components/ui/ExpressionInput.vue";
 import Input from "@/components/ui/Input.vue";
@@ -100,6 +101,11 @@ const responsesCapability = useResponsesApiCapability({
   outputType: computed(() => "text"),
   selectedModel: responsesSelectedModel,
 });
+
+function onAgentMcpSignedIn(index: number, credentialId: string): void {
+  updateAgentMCPConnection(index, "oauthCredentialId", credentialId);
+  updateAgentMCPConnection(index, "auth", "oauth");
+}
 
 const fallbackBlocksResponses = computed((): boolean => {
   if (!selectedNode.value?.data.responsesApiEnabled) return false;
@@ -818,11 +824,11 @@ const {
               />
             </div>
           </template>
-          <div class="pt-2 flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1 pt-2">
             <Button
               variant="outline"
               size="sm"
-              class="gap-1"
+              class="shrink-0 gap-1"
               :disabled="(conn.transport === 'stdio' && !conn.command) ||
                 ((conn.transport === 'sse' || conn.transport === 'streamable_http') && !conn.url) ||
                 getMCPFetchState(conn.id).loading
@@ -839,16 +845,26 @@ const {
               />
               {{ getMCPFetchState(conn.id).loading ? "Connecting…" : "Fetch tools" }}
             </Button>
+            <McpOAuthLoginButton
+              v-if="conn.transport === 'sse' || conn.transport === 'streamable_http'"
+              :url="conn.url ?? ''"
+              :agent-label="selectedNode?.data.label ?? ''"
+              :mcp-label="conn.label ?? ''"
+              :credential-id="conn.oauthCredentialId ?? ''"
+              :active="conn.auth === 'oauth'"
+              @prepared="updateAgentMCPConnection(idx, 'oauthCredentialId', $event)"
+              @signed-in="onAgentMcpSignedIn(idx, $event)"
+            />
             <span
               v-if="getMCPFetchState(conn.id).error"
-              class="text-xs text-destructive truncate min-w-0 flex-1"
+              class="min-w-0 basis-full truncate text-xs text-destructive"
               :title="getMCPFetchState(conn.id).error ?? undefined"
             >
               {{ getMCPFetchState(conn.id).error }}
             </span>
             <span
               v-else-if="getMCPFetchState(conn.id).tools.length > 0"
-              class="text-xs text-muted-foreground"
+              class="shrink-0 whitespace-nowrap text-xs text-muted-foreground"
             >
               {{ getMCPFetchState(conn.id).tools.length }} tool(s)
             </span>
@@ -876,7 +892,7 @@ const {
         </div>
       </div>
       <p class="text-xs text-muted-foreground">
-        MCP servers the agent can call. Optional. stdio: command + args. SSE / Streamable HTTP: url + headers.
+        MCP servers the agent can call. Optional. stdio: command + args. SSE / Streamable HTTP: url + headers, or OAuth Login. The login is a credential you can share.
       </p>
     </div>
     <div class="space-y-2 pt-2 border-t">

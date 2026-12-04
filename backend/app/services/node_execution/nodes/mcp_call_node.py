@@ -20,7 +20,8 @@ def execute(ctx: NodeExecutionContext) -> object:
     if not selected_tool:
         raise ValueError("mcpCall node requires a tool to be selected")
 
-    mcp_connection = self._resolve_mcp_connection(mcp_connection, inputs, node_id)
+    mcp_connection = dict(self._resolve_mcp_connection(mcp_connection, inputs, node_id))
+    mcp_connection.pop("_oauth_user_id", None)
     timeout = float(mcp_connection.get("timeoutSeconds") or node_timeout)
 
     resolved_args = self._resolve_mcp_config_value(
@@ -29,6 +30,11 @@ def execute(ctx: NodeExecutionContext) -> object:
         node_id,
     )
 
-    mcp_result = execute_mcp_tool(mcp_connection, selected_tool, resolved_args, timeout)
+    if mcp_connection.get("auth") == "oauth":
+        mcp_result = execute_mcp_tool(
+            mcp_connection, selected_tool, resolved_args, timeout, self.trace_user_id
+        )
+    else:
+        mcp_result = execute_mcp_tool(mcp_connection, selected_tool, resolved_args, timeout)
     output = {"result": mcp_result}
     return output
