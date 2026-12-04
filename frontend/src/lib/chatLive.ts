@@ -16,7 +16,7 @@ export function applyChatLiveEvent<T extends ChatLiveState>(state: T, event: Cha
     return { ...state, draft, draftRound: event.round };
   }
   if (event.type === "progress") {
-    return { ...state, progress: event.message };
+    return { ...state, progress: event.message || null };
   }
   return {
     ...state,

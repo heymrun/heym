@@ -23,6 +23,14 @@ describe("applyChatLiveEvent", () => {
     expect(state.progress).toBe('Writing "Digest"');
     expect(state.toolCalls[0].progress).toBe("Running node Fetch");
   });
+
+  it("clears the progress line when a retry finishes and the model starts again", () => {
+    let state = { draft: "", draftRound: 0, progress: null as string | null, toolCalls: [] };
+    state = applyChatLiveEvent(state, { type: "progress", round: 1, message: "Retrying, step 2 of 10" });
+    expect(state.progress).toBe("Retrying, step 2 of 10");
+    state = applyChatLiveEvent(state, { type: "progress", round: 1, message: "" });
+    expect(state.progress).toBeNull();
+  });
 });
 
 describe("visibleDraft", () => {

@@ -110,6 +110,51 @@ class TestSendMessage(unittest.IsolatedAsyncioTestCase):
         mock_create_task.assert_called_once()
         mock_db.commit.assert_awaited()
 
+    async def test_first_message_names_the_chat_before_the_model_runs(self) -> None:
+        user = _make_user()
+        conv = _make_conversation(user.id, title="New Chat")
+        cred = _make_credential()
+        mock_db = AsyncMock()
+        mock_result_conv = MagicMock()
+        mock_result_conv.scalar_one_or_none.return_value = conv
+        mock_result_msgs = MagicMock()
+        mock_result_msgs.scalars.return_value.all.return_value = []
+        mock_db.execute.side_effect = [mock_result_conv, mock_result_msgs]
+        mock_db.add = MagicMock()
+        process = MagicMock()
+        publish = AsyncMock()
+        body = MessageCreate(
+            content="Summarize the open runs", credential_id=str(cred.id), model="gpt-4o"
+        )
+
+        with (
+            patch(
+                "app.api.chats.get_accessible_credential", new_callable=AsyncMock, return_value=cred
+            ),
+            patch(
+                "app.api.chats._build_user_message",
+                return_value={"role": "user", "content": "Summarize the open runs"},
+            ),
+            patch("app.api.chats.build_public_base_url", return_value="http://localhost"),
+            patch("app.api.chats.registry.create_task", new_callable=AsyncMock),
+            patch("app.api.chats.registry.publish", publish),
+            patch("app.api.chats._process_chat", process),
+            patch("asyncio.create_task", side_effect=_close_created_task),
+        ):
+            await send_message(
+                http_request=MagicMock(),
+                conversation_id=conv.id,
+                body=body,
+                current_user=user,
+                db=mock_db,
+            )
+
+        self.assertEqual(conv.title, "Summarize the open runs...")
+        self.assertFalse(process.call_args.kwargs["should_generate_title"])
+        publish.assert_awaited_once_with(
+            str(conv.id), {"type": "title", "title": "Summarize the open runs..."}
+        )
+
     async def test_running_conversation_persists_queued_message_without_starting_task(self) -> None:
         user = _make_user()
         conv = _make_conversation(user.id)

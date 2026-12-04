@@ -171,6 +171,7 @@ class TestSendEditedMessage(unittest.IsolatedAsyncioTestCase):
             ),
             patch("app.api.chats.build_public_base_url", return_value="http://localhost"),
             patch("app.api.chats.registry.create_task", new_callable=AsyncMock),
+            patch("app.api.chats.registry.publish", new_callable=AsyncMock),
             patch("app.api.chats._process_chat", process_chat),
             patch(
                 "app.api.chats._build_user_message",
@@ -236,7 +237,8 @@ class TestSendEditedMessage(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(_deleted_ids(db), {first.id, reply.id})
-        self.assertTrue(process_chat.call_args.kwargs["should_generate_title"])
+        self.assertEqual(conversation.title, "Hello there...")
+        self.assertFalse(process_chat.call_args.kwargs["should_generate_title"])
 
     async def test_edit_keeps_the_original_drive_attachment(self) -> None:
         conversation = _conversation(self.user_id)

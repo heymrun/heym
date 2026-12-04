@@ -10,6 +10,7 @@ loop reads it as before. Models that cannot stream there answer in one piece, as
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
 import uuid
@@ -19,11 +20,20 @@ from threading import Event
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
+from openai import APIError
+
 from app.services.chat_progress import tool_draft_message
 from app.services.llm_chat_bridge import completion_caller, is_completion, open_chat_round
 
+logger = logging.getLogger(__name__)
+
 DRAFT_FLUSH_SECONDS = 0.25
 PROGRESS_REFRESH_SECONDS = 0.3
+# A rejected model stream or HTTP call is tried again in the background. The turn
+# stays on "Thinking" until one attempt answers, or all ten have failed.
+MODEL_ROUND_ATTEMPTS = 10
+MODEL_ROUND_RETRY_SECONDS = 3
 
 
 @dataclass(frozen=True)
@@ -143,10 +153,81 @@ class _RoundAccumulator:
         return SimpleNamespace(choices=choices, usage=self.usage, model=self.model)
 
 
+def is_context_overflow_error(exc: Exception) -> bool:
+    """Return true for provider errors that indicate context/token overflow."""
+    code = str(getattr(exc, "code", "") or "").lower()
+    if "context_length" in code or "context" in code and "exceed" in code:
+        return True
+
+    message = str(exc).lower()
+    has_context_signal = any(
+        fragment in message
+        for fragment in (
+            "context",
+            "token",
+            "input length",
+            "maximum length",
+            "too long",
+        )
+    )
+    has_overflow_signal = any(
+        fragment in message
+        for fragment in (
+            "exceed",
+            "exceeded",
+            "maximum",
+            "too many",
+            "too large",
+            "length",
+            "limit",
+        )
+    )
+    return has_context_signal and has_overflow_signal
+
+
+def _retryable_model_error(exc: BaseException) -> bool:
+    """A model stream failure or an HTTP failure, before any text has been sent.
+
+    Context overflow is left to the chat turn, which compresses and asks once more.
+    Retrying it here would only delay that.
+    """
+    if not isinstance(exc, Exception) or is_context_overflow_error(exc):
+        return False
+    if isinstance(exc, (APIError, httpx.HTTPError)):
+        return True
+    if isinstance(getattr(exc, "status_code", None), int):
+        return True
+    message = str(exc).lower()
+    return "streaming response failed" in message or "error occurred during streaming" in message
+
+
+def retry_step_message(step: int) -> str:
+    """The status line under the chat while a failed model call is tried again."""
+    return f"Retrying, step {step} of {MODEL_ROUND_ATTEMPTS}"
+
+
+def _pause_for_retry(stop: Event, cancel_event: Event | None) -> bool:
+    """Wait between attempts. True when the turn was cancelled or the consumer left."""
+    if stop.is_set() or (cancel_event is not None and cancel_event.is_set()):
+        return True
+    waited = 0.0
+    while waited < MODEL_ROUND_RETRY_SECONDS:
+        if stop.is_set() or (cancel_event is not None and cancel_event.is_set()):
+            return True
+        step = min(0.05, MODEL_ROUND_RETRY_SECONDS - waited)
+        time.sleep(step)
+        waited += step
+    return stop.is_set() or (cancel_event is not None and cancel_event.is_set())
+
+
 async def stream_round(
     client: Any, cancel_event: Event | None, **kwargs: Any
 ) -> AsyncIterator[RoundDraft | RoundProgress | RoundAnswer]:
-    """Run one model request, yielding drafts and progress as it streams, then its answer."""
+    """Run one model request, yielding drafts and progress as it streams, then its answer.
+
+    A model stream error or an HTTP error before any text is sent is tried again, up to
+    ten times, three seconds apart. Text already on its way to the turn is not replayed.
+    """
     if cancel_event is not None and cancel_event.is_set():
         yield RoundAnswer(None)
         return
@@ -164,30 +245,54 @@ async def stream_round(
             pass
 
     def produce() -> None:
-        try:
-            response = open_chat_round(client, **kwargs)
-            if is_completion(response):
-                put("answer", response)
+        for attempt in range(1, MODEL_ROUND_ATTEMPTS + 1):
+            if stopped():
+                put("end", None)
                 return
-            received = False
+            forwarded = False
             try:
-                for chunk in response:
-                    if stopped():
-                        break
-                    received = True
-                    put("chunk", chunk)
-            finally:
-                close = getattr(response, "close", None)
-                if callable(close):
-                    close()
-            if not received and not stopped():
-                # A gateway that ignores `stream` sends plain JSON, which reads as no events.
-                model = str(kwargs.get("model") or "")
-                put("answer", completion_caller(client, model)(**{**kwargs, "stream": False}))
+                response = open_chat_round(client, **kwargs)
+                if is_completion(response):
+                    put("answer", response)
+                    return
+                try:
+                    for chunk in response:
+                        if stopped():
+                            break
+                        forwarded = True
+                        put("chunk", chunk)
+                finally:
+                    close = getattr(response, "close", None)
+                    if callable(close):
+                        close()
+                if stopped():
+                    put("end", None)
+                    return
+                if not forwarded:
+                    # A gateway that ignores `stream` sends plain JSON, which reads as no events.
+                    model = str(kwargs.get("model") or "")
+                    put("answer", completion_caller(client, model)(**{**kwargs, "stream": False}))
+                    return
+                put("end", None)
                 return
-            put("end", None)
-        except BaseException as exc:  # noqa: BLE001 - re-raised on the event loop
-            put("error", exc)
+            except BaseException as exc:  # noqa: BLE001 - re-raised on the event loop
+                if stopped():
+                    put("end", None)
+                    return
+                if forwarded or attempt >= MODEL_ROUND_ATTEMPTS or not _retryable_model_error(exc):
+                    put("error", exc)
+                    return
+                logger.warning(
+                    "Chat model request failed (%s/%s); retrying in %ss: %s",
+                    attempt,
+                    MODEL_ROUND_ATTEMPTS,
+                    MODEL_ROUND_RETRY_SECONDS,
+                    exc,
+                )
+                put("retry", attempt + 1)
+                if _pause_for_retry(stop, cancel_event):
+                    put("end", None)
+                    return
 
     threading.Thread(target=produce, daemon=True).start()
 
@@ -196,12 +301,19 @@ async def stream_round(
     flushed_at = time.monotonic()
     refreshed_at = 0.0
     shown_progress: str | None = None
+    clear_retry_line = False
     try:
         while True:
             kind, value = await queue.get()
             if kind == "error":
                 raise value
+            if kind == "retry":
+                clear_retry_line = True
+                yield RoundProgress(retry_step_message(int(value)))
+                continue
             if kind == "answer":
+                if clear_retry_line and value is not None:
+                    yield RoundProgress("")
                 yield RoundAnswer(None if stopped() else value)
                 return
             if kind == "end":
@@ -212,6 +324,9 @@ async def stream_round(
                     yield RoundDraft("".join(unsent))
                 yield RoundAnswer(answer.completion())
                 return
+            if clear_retry_line:
+                clear_retry_line = False
+                yield RoundProgress("")
             text = answer.add(value)
             now = time.monotonic()
             if text:

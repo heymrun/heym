@@ -1666,8 +1666,15 @@ async def send_message(
     conversation.queue_paused_by_message_id = None
     conversation.last_credential_id = credential.id
     conversation.last_model = body.model
+    # Name a new chat before the model runs, so the list shows the title while it answers.
+    named_now = len(existing_messages) == 0 and conversation.title == DEFAULT_CONVERSATION_TITLE
+    if named_now:
+        conversation.title = _fallback_title_from_content(content)
+        named_now = conversation.title != DEFAULT_CONVERSATION_TITLE
     await db.commit()
     await db.refresh(message)
+    if named_now:
+        await registry.publish(conv_id_str, {"type": "title", "title": conversation.title})
 
     should_generate_title = (
         len(existing_messages) == 0 and conversation.title == DEFAULT_CONVERSATION_TITLE
