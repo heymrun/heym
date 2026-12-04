@@ -3097,7 +3097,7 @@ Each row object includes **`rowIndex`**: the 1-based sheet row number (useful fo
   - `label`: Node identifier
   - `credentialId`: UUID of the Supabase credential
   - `supabaseOperation`: Operation type - `"select"` | `"insert"` | `"update"` | `"upsert"` | `"delete"`
-  - `supabaseSchema`: Schema name (falls back to the credential's `supabase_schema`, then `"public"`)
+  - `supabaseSchema`: Optional schema name; keep `""` (empty) or omit unless the user names a schema (falls back to the credential's `supabase_schema`, then `"public"`)
   - `supabaseTable`: Table name (supports expressions)
   - `supabaseSelectColumns`: PostgREST select list for `select`
   - `supabaseFilter`: JSON object of filters. Exact matches use `{"status":"active"}`; operators use `{"score":{"gte":10}}`; logical groups use `{"or":[{"status":"active"},{"score":{"gte":10}}]}`
@@ -3140,7 +3140,6 @@ Each row object includes **`rowIndex`**: the 1-based sheet row number (useful fo
     "label": "activeUsers",
     "credentialId": "<credential-uuid>",
     "supabaseOperation": "select",
-    "supabaseSchema": "public",
     "supabaseTable": "users",
     "supabaseSelectColumns": "id,email,status",
     "supabaseFilter": "{\"or\":[{\"status\":\"active\"},{\"score\":{\"gte\":10}}]}",
@@ -3160,7 +3159,6 @@ Each row object includes **`rowIndex`**: the 1-based sheet row number (useful fo
     "label": "createUser",
     "credentialId": "<credential-uuid>",
     "supabaseOperation": "insert",
-    "supabaseSchema": "public",
     "supabaseTable": "users",
     "supabaseRowsInputMode": "auto",
     "supabaseIgnoredInputFields": "id,created_at"

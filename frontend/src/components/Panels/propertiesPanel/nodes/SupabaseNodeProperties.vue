@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { AlertTriangle } from "lucide-vue-next";
 import AgentFieldToggle from "@/components/ui/AgentFieldToggle.vue";
 import Button from "@/components/ui/Button.vue";
@@ -8,6 +9,7 @@ import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import { resolveSupabaseSchemaPlaceholder } from "./supabaseSchema";
 
 const {
   workflowStore,
@@ -30,6 +32,7 @@ const {
   supabaseExpressionFieldCount,
   handleSupabaseExpressionFieldNavigate,
   onSupabaseRegisterExpressionFieldIndex,
+  supabaseCredentials,
   supabaseCredentialOptions,
   supabaseOperationOptions,
   supabaseDiscoveredTableOptions,
@@ -38,6 +41,13 @@ const {
   useAllDiscoveredSupabaseColumns,
   updateNodeData,
 } = usePropertiesPanelContext();
+
+const supabaseSchemaPlaceholder = computed<string>(() =>
+  resolveSupabaseSchemaPlaceholder(
+    supabaseCredentials.value,
+    selectedNode.value?.data.credentialId,
+  ),
+);
 </script>
 
 <template>
@@ -79,8 +89,8 @@ const {
       <Label>Schema</Label>
       <ExpressionInput
         ref="supabaseSchemaExpressionInputRef"
-        :model-value="selectedNode.data.supabaseSchema ?? 'public'"
-        placeholder="public"
+        :model-value="selectedNode.data.supabaseSchema ?? ''"
+        :placeholder="supabaseSchemaPlaceholder"
         single-line
         :nodes="workflowStore.nodes"
         :node-results="workflowStore.nodeResults"

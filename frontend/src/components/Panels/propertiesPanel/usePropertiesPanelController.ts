@@ -9648,6 +9648,7 @@ export function usePropertiesPanelController() {
     clickhouseCredentialOptions,
     clickhouseOperationOptions,
     clickhouseOperationGroups,
+    supabaseCredentials,
     supabaseCredentialOptions,
     supabaseOperationOptions,
     notionCredentialOptions,

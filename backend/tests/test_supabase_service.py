@@ -1352,3 +1352,17 @@ class TestSupabaseExecutorBranch(unittest.TestCase):
         supa_result = next((r for r in result.node_results if r["node_label"] == "supaNode"), None)
         self.assertIsNotNone(supa_result)
         self.assertIn("exactly one upstream input source", supa_result.get("error", "").lower())
+
+
+class TestSupabaseDslPromptContract(unittest.TestCase):
+    def test_prompt_keeps_supabase_schema_empty_unless_specified(self) -> None:
+        from app.services.workflow_dsl_prompt import WORKFLOW_DSL_SYSTEM_PROMPT
+
+        supa_start = WORKFLOW_DSL_SYSTEM_PROMPT.find("### 24A. supabase")
+        supa_end = WORKFLOW_DSL_SYSTEM_PROMPT.find("### 24A2. clickhouse", supa_start)
+        self.assertNotEqual(supa_start, -1)
+        self.assertNotEqual(supa_end, -1)
+        supa_section = WORKFLOW_DSL_SYSTEM_PROMPT[supa_start:supa_end]
+
+        self.assertNotIn('"supabaseSchema": "public"', supa_section)
+        self.assertIn("unless the user names a schema", supa_section)
