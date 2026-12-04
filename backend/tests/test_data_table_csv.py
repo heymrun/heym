@@ -110,6 +110,38 @@ class DataTableCsvRoundTripTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(errors, [])
         self.assertEqual([row["name"] for row in stored], ["Ada", "Bob"])
 
+    async def test_blank_records_before_the_header_are_skipped(self) -> None:
+        cases = {
+            "crlf": "\r\nname,score\r\nAda,42\r\n",
+            "lf": "\n\nname,score\nAda,42\n",
+            "cr": "\rname,score\rAda,42\r",
+            "spaces": "   \r\nname,score\r\nAda,42\r\n",
+            "tabs": "\t \n\nname,score\nAda,42\n",
+        }
+        for label, csv_text in cases.items():
+            with self.subTest(label):
+                stored, errors = await self._import(csv_text)
+                self.assertEqual(errors, [])
+                self.assertEqual(stored, [{"name": "Ada", "score": 42}])
+
+    async def test_a_leading_space_in_the_first_header_is_kept(self) -> None:
+        table = SimpleNamespace(
+            id=uuid.uuid4(),
+            name="Contacts",
+            columns=[
+                {"id": "c1", "name": " name", "type": "string", "order": 0},
+                {"id": "c2", "name": "city", "type": "string", "order": 1},
+            ],
+        )
+        stored, errors = await self._import("\n name,city\nAda,Lyon\n", table=table)
+        self.assertEqual(errors, [])
+        self.assertEqual(stored, [{" name": "Ada", "city": "Lyon"}])
+
+    async def test_import_keeps_blank_lines_inside_quoted_fields(self) -> None:
+        stored, errors = await self._import('\r\n\r\nname,score\r\n"Ada\r\n\r\nLovelace",42\r\n')
+        self.assertEqual(errors, [])
+        self.assertEqual(stored, [{"name": "Ada\r\n\r\nLovelace", "score": 42}])
+
 
 class NumberCellTests(unittest.TestCase):
     COLUMNS = [{"name": "n", "type": "number"}]
