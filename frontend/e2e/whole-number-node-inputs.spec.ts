@@ -345,12 +345,41 @@ test("Focusing whole-number inputs and pressing Tab without typing leaves Save d
           },
         },
       },
+      {
+        id: "drive-list-node",
+        type: "drive",
+        position: { x: 100, y: 350 },
+        data: {
+          label: "Drive List Node",
+          driveOperation: "getAll",
+        },
+      },
+      {
+        id: "drive-ttl-node",
+        type: "drive",
+        position: { x: 300, y: 350 },
+        data: {
+          label: "Drive TTL Node",
+          driveOperation: "setTtl",
+          driveTtlHours: 24,
+        },
+      },
+      {
+        id: "drive-max-downloads-node",
+        type: "drive",
+        position: { x: 500, y: 350 },
+        data: {
+          label: "Drive Max Downloads Node",
+          driveOperation: "setMaxDownloads",
+          driveMaxDownloads: 5,
+        },
+      },
     ],
   );
 
   try {
     await page.goto(`/workflows/${workflow.id}`);
-    await expect(page.locator(".vue-flow__node")).toHaveCount(4);
+    await expect(page.locator(".vue-flow__node")).toHaveCount(7);
 
     const saveButton = page.getByTestId("save-workflow-button");
     await expect(saveButton).toBeDisabled();
@@ -400,6 +429,199 @@ test("Focusing whole-number inputs and pressing Tab without typing leaves Save d
     await mcpTimeout.focus();
     await page.keyboard.press("Tab");
     await expect(saveButton).toBeDisabled();
+
+    // 5. Drive nodes: Limit (unset), TTL (saved 24), Max Downloads (saved 5)
+    await page.locator('.vue-flow__node[data-id="drive-list-node"]').click();
+    const driveLimit = page.locator("#drive-limit");
+    await expect(driveLimit).toBeVisible();
+    await driveLimit.focus();
+    await page.keyboard.press("Tab");
+    await expect(saveButton).toBeDisabled();
+
+    await page.locator('.vue-flow__node[data-id="drive-ttl-node"]').click();
+    const driveTtl = page.locator("#drive-ttl-hours");
+    await expect(driveTtl).toBeVisible();
+    await driveTtl.focus();
+    await page.keyboard.press("Tab");
+    await expect(saveButton).toBeDisabled();
+
+    await page.locator('.vue-flow__node[data-id="drive-max-downloads-node"]').click();
+    const driveMaxDownloads = page.locator("#drive-max-downloads");
+    await expect(driveMaxDownloads).toBeVisible();
+    await driveMaxDownloads.focus();
+    await page.keyboard.press("Tab");
+    await expect(saveButton).toBeDisabled();
+  } finally {
+    await deleteWorkflow(page, workflow.id);
+  }
+});
+
+test("Drive whole-number inputs reject decimals and out-of-range values while preserving valid integers", async ({
+  page,
+}) => {
+  const workflow = await createWorkflow(
+    page,
+    `Drive Whole Number Inputs Test ${Date.now()}`,
+    [
+      {
+        id: "drive-list-node",
+        type: "drive",
+        position: { x: 100, y: 150 },
+        data: {
+          label: "Drive List",
+          driveOperation: "getAll",
+        },
+      },
+      {
+        id: "drive-ttl-node",
+        type: "drive",
+        position: { x: 300, y: 150 },
+        data: {
+          label: "Drive TTL",
+          driveOperation: "setTtl",
+          driveTtlHours: 12,
+        },
+      },
+      {
+        id: "drive-max-downloads-node",
+        type: "drive",
+        position: { x: 500, y: 150 },
+        data: {
+          label: "Drive Max Downloads",
+          driveOperation: "setMaxDownloads",
+          driveMaxDownloads: 3,
+        },
+      },
+    ],
+  );
+
+  try {
+    await page.goto(`/workflows/${workflow.id}`);
+    await expect(page.locator(".vue-flow__node")).toHaveCount(3);
+    await page.getByRole("button", { name: "Properties", exact: true }).click();
+    const panel = page.locator(".properties-panel");
+
+    // 1. Drive Limit (getAll): rejects 2.9, restores empty on blur, accepts 0 typed key by key
+    await page.locator('.vue-flow__node[data-id="drive-list-node"]').click();
+    const driveLimit = page.locator("#drive-limit");
+    await expect(driveLimit).toBeVisible();
+    await expect(driveLimit).toHaveValue("");
+
+    await driveLimit.click();
+    await driveLimit.pressSequentially("2.9");
+    await expect(
+      panel.locator("text=Limit must be empty or a whole number of 0 or more"),
+    ).toBeVisible();
+
+    await driveLimit.blur();
+    await expect(driveLimit).toHaveValue("");
+    await expect(
+      panel.locator("text=Limit must be empty or a whole number of 0 or more"),
+    ).toHaveCount(0);
+
+    await driveLimit.click();
+    await driveLimit.pressSequentially("0");
+    await expect(driveLimit).toHaveValue("0");
+    await expect(
+      panel.locator("text=Limit must be empty or a whole number of 0 or more"),
+    ).toHaveCount(0);
+
+    // 2. Drive TTL (Hours) (setTtl): rejects 2.9 and 0, restores 12 on blur, accepts 24 typed key by key
+    await page.locator('.vue-flow__node[data-id="drive-ttl-node"]').click();
+    const driveTtl = page.locator("#drive-ttl-hours");
+    await expect(driveTtl).toBeVisible();
+    await expect(driveTtl).toHaveValue("12");
+
+    await driveTtl.click();
+    await driveTtl.selectText();
+    await driveTtl.pressSequentially("2.9");
+    await expect(
+      panel.locator("text=TTL (Hours) must be a whole number of 1 or more"),
+    ).toBeVisible();
+
+    await driveTtl.blur();
+    await expect(driveTtl).toHaveValue("12");
+    await expect(
+      panel.locator("text=TTL (Hours) must be a whole number of 1 or more"),
+    ).toHaveCount(0);
+
+    await driveTtl.click();
+    await driveTtl.selectText();
+    await driveTtl.pressSequentially("0");
+    await expect(
+      panel.locator("text=TTL (Hours) must be a whole number of 1 or more"),
+    ).toBeVisible();
+
+    await driveTtl.blur();
+    await expect(driveTtl).toHaveValue("12");
+
+    await driveTtl.click();
+    await driveTtl.selectText();
+    await driveTtl.pressSequentially("24");
+    await expect(driveTtl).toHaveValue("24");
+    await expect(
+      panel.locator("text=TTL (Hours) must be a whole number of 1 or more"),
+    ).toHaveCount(0);
+
+    // 3. Drive Max Downloads (setMaxDownloads): rejects 2.9 and 0, restores 3 on blur, accepts 5 typed key by key
+    await page.locator('.vue-flow__node[data-id="drive-max-downloads-node"]').click();
+    const driveMaxDownloads = page.locator("#drive-max-downloads");
+    await expect(driveMaxDownloads).toBeVisible();
+    await expect(driveMaxDownloads).toHaveValue("3");
+
+    await driveMaxDownloads.click();
+    await driveMaxDownloads.selectText();
+    await driveMaxDownloads.pressSequentially("2.9");
+    await expect(
+      panel.locator("text=Max Downloads must be a whole number of 1 or more"),
+    ).toBeVisible();
+
+    await driveMaxDownloads.blur();
+    await expect(driveMaxDownloads).toHaveValue("3");
+    await expect(
+      panel.locator("text=Max Downloads must be a whole number of 1 or more"),
+    ).toHaveCount(0);
+
+    await driveMaxDownloads.click();
+    await driveMaxDownloads.selectText();
+    await driveMaxDownloads.pressSequentially("0");
+    await expect(
+      panel.locator("text=Max Downloads must be a whole number of 1 or more"),
+    ).toBeVisible();
+
+    await driveMaxDownloads.blur();
+    await expect(driveMaxDownloads).toHaveValue("3");
+
+    await driveMaxDownloads.click();
+    await driveMaxDownloads.selectText();
+    await driveMaxDownloads.pressSequentially("5");
+    await expect(driveMaxDownloads).toHaveValue("5");
+    await expect(
+      panel.locator("text=Max Downloads must be a whole number of 1 or more"),
+    ).toHaveCount(0);
+
+    const saved = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname === `/api/workflows/${workflow.id}`,
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await saved;
+
+    const stored = await page.request.get(`/api/workflows/${workflow.id}`);
+    expect(stored.ok()).toBeTruthy();
+    const body = (await stored.json()) as {
+      nodes: { id: string; data: Record<string, unknown> }[];
+    };
+
+    const driveList = body.nodes.find((n) => n.id === "drive-list-node");
+    expect(driveList?.data.driveLimit).toBe(0);
+
+    const driveTtlStored = body.nodes.find((n) => n.id === "drive-ttl-node");
+    expect(driveTtlStored?.data.driveTtlHours).toBe(24);
+
+    const driveMaxStored = body.nodes.find((n) => n.id === "drive-max-downloads-node");
+    expect(driveMaxStored?.data.driveMaxDownloads).toBe(5);
   } finally {
     await deleteWorkflow(page, workflow.id);
   }

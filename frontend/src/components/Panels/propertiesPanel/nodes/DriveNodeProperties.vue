@@ -5,6 +5,7 @@ import Input from "@/components/ui/Input.vue";
 import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import { useDriveWholeNumberFields } from "./useDriveWholeNumberFields";
 
 const {
   workflowStore,
@@ -22,6 +23,24 @@ const {
   driveOperationOptions,
   updateNodeData,
 } = usePropertiesPanelContext();
+
+const {
+  driveLimitDraft,
+  driveLimitError,
+  handleDriveLimitInput,
+  handleDriveLimitBlur,
+  handleDriveLimitFocus,
+  driveTtlHoursDraft,
+  driveTtlHoursError,
+  handleDriveTtlHoursInput,
+  handleDriveTtlHoursBlur,
+  handleDriveTtlHoursFocus,
+  driveMaxDownloadsDraft,
+  driveMaxDownloadsError,
+  handleDriveMaxDownloadsInput,
+  handleDriveMaxDownloadsBlur,
+  handleDriveMaxDownloadsFocus,
+} = useDriveWholeNumberFields(selectedNode, updateNodeData);
 </script>
 
 <template>
@@ -206,12 +225,23 @@ const {
     >
       <Label>Limit</Label>
       <Input
+        id="drive-limit"
         type="number"
-        :model-value="selectedNode.data.driveLimit ?? ''"
+        :model-value="driveLimitDraft"
         min="0"
         placeholder="No limit"
-        @update:model-value="updateNodeData('driveLimit', $event !== '' ? Number($event) : undefined)"
+        :error="Boolean(driveLimitError)"
+        @update:model-value="handleDriveLimitInput"
+        @blur="handleDriveLimitBlur"
+        @focus="handleDriveLimitFocus"
       />
+      <p
+        v-if="driveLimitError"
+        class="text-xs text-destructive"
+        data-testid="drive-limit-error"
+      >
+        {{ driveLimitError }}
+      </p>
       <p class="text-xs text-muted-foreground">
         Maximum number of files to return
       </p>
@@ -278,12 +308,23 @@ const {
     >
       <Label>TTL (Hours)</Label>
       <Input
+        id="drive-ttl-hours"
         type="number"
-        :model-value="selectedNode.data.driveTtlHours ?? ''"
+        :model-value="driveTtlHoursDraft"
         min="1"
         placeholder="e.g. 24"
-        @update:model-value="updateNodeData('driveTtlHours', $event !== '' ? Number($event) : undefined)"
+        :error="Boolean(driveTtlHoursError)"
+        @update:model-value="handleDriveTtlHoursInput"
+        @blur="handleDriveTtlHoursBlur"
+        @focus="handleDriveTtlHoursFocus"
       />
+      <p
+        v-if="driveTtlHoursError"
+        class="text-xs text-destructive"
+        data-testid="drive-ttl-hours-error"
+      >
+        {{ driveTtlHoursError }}
+      </p>
       <p class="text-xs text-muted-foreground">
         Hours until the file download link expires
       </p>
@@ -295,12 +336,23 @@ const {
     >
       <Label>Max Downloads</Label>
       <Input
+        id="drive-max-downloads"
         type="number"
-        :model-value="selectedNode.data.driveMaxDownloads ?? ''"
+        :model-value="driveMaxDownloadsDraft"
         min="1"
         placeholder="e.g. 5"
-        @update:model-value="updateNodeData('driveMaxDownloads', $event !== '' ? Number($event) : undefined)"
+        :error="Boolean(driveMaxDownloadsError)"
+        @update:model-value="handleDriveMaxDownloadsInput"
+        @blur="handleDriveMaxDownloadsBlur"
+        @focus="handleDriveMaxDownloadsFocus"
       />
+      <p
+        v-if="driveMaxDownloadsError"
+        class="text-xs text-destructive"
+        data-testid="drive-max-downloads-error"
+      >
+        {{ driveMaxDownloadsError }}
+      </p>
       <p class="text-xs text-muted-foreground">
         Maximum number of times the file can be downloaded
       </p>
@@ -341,7 +393,7 @@ const {
           <div>${{ selectedNode.data.label }}.download_url - Drive download URL</div>
         </template>
         <template v-else-if="selectedNode.data.driveOperation === 'delete'">
-          <div>${{ selectedNode.data.label }}.status - "deleted"</div>
+          <div>${{ selectedNode.data.label }}.status - "success"</div>
           <div>${{ selectedNode.data.label }}.file_id - deleted file ID</div>
         </template>
         <template v-else-if="selectedNode.data.driveOperation === 'shareWithMyTeams'">
@@ -355,7 +407,7 @@ const {
           <div>${{ selectedNode.data.label }}.shared_team_count - 0 after unsharing</div>
         </template>
         <template v-else-if="selectedNode.data.driveOperation === 'setPassword' || selectedNode.data.driveOperation === 'setTtl' || selectedNode.data.driveOperation === 'setMaxDownloads'">
-          <div>${{ selectedNode.data.label }}.status - "updated"</div>
+          <div>${{ selectedNode.data.label }}.status - "success"</div>
           <div>${{ selectedNode.data.label }}.file_id - file ID</div>
           <div>${{ selectedNode.data.label }}.download_url - new access URL</div>
         </template>

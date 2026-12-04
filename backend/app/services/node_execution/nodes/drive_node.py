@@ -32,6 +32,23 @@ def _url_file_name(url_path: str) -> str:
     return "downloaded_file"
 
 
+def _parse_positive_drive_int(raw: object, field_label: str, operation: str) -> int:
+    """Parse a positive integer setting (>= 1) for Drive link-constraint operations."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        raise ValueError(f"Drive Node: {field_label} is required for {operation}")
+    try:
+        value = int(raw)  # type: ignore[call-overload]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(
+            f"Drive Node: {field_label} for {operation} must be a whole number of 1 or more"
+        ) from exc
+    if value < 1:
+        raise ValueError(
+            f"Drive Node: {field_label} for {operation} must be at least 1 (got {raw})"
+        )
+    return value
+
+
 def execute(ctx: NodeExecutionContext) -> object:
     """Execute the drive node."""
     _workflow_executor = import_module("app.services.workflow_executor")
@@ -471,6 +488,29 @@ def execute(ctx: NodeExecutionContext) -> object:
                 }
 
             elif operation in ("setPassword", "setTtl", "setMaxDownloads"):
+                pw_hash: str | None = None
+                username: str | None = None
+                expires_at = None
+                max_downloads: int | None = None
+
+                if operation == "setPassword":
+                    raw_pw = self._resolve_template(
+                        node_data.get("drivePassword", ""), inputs, node_id
+                    )
+                    if not raw_pw:
+                        raise ValueError("Drive Node: password is required for setPassword")
+                    username = "file"
+                    pw_hash = _bcrypt.hashpw(raw_pw.encode(), _bcrypt.gensalt()).decode()
+                elif operation == "setTtl":
+                    ttl_hours = _parse_positive_drive_int(
+                        node_data.get("driveTtlHours"), "TTL hours", "setTtl"
+                    )
+                    expires_at = datetime.now(timezone.utc) + timedelta(hours=ttl_hours)
+                elif operation == "setMaxDownloads":
+                    max_downloads = _parse_positive_drive_int(
+                        node_data.get("driveMaxDownloads"), "max downloads", "setMaxDownloads"
+                    )
+
                 default_token = (
                     db.query(FileAccessToken)
                     .filter(
@@ -486,31 +526,6 @@ def execute(ctx: NodeExecutionContext) -> object:
                 import secrets as _secrets
 
                 token_str = _secrets.token_urlsafe(32)
-                pw_hash: str | None = None
-                username: str | None = None
-                expires_at = None
-                max_downloads: int | None = None
-
-                if operation == "setPassword":
-                    raw_pw = self._resolve_template(
-                        node_data.get("drivePassword", ""), inputs, node_id
-                    )
-                    if not raw_pw:
-                        raise ValueError("Drive Node: password is required for setPassword")
-                    username = "file"
-                    pw_hash = _bcrypt.hashpw(raw_pw.encode(), _bcrypt.gensalt()).decode()
-                elif operation == "setTtl":
-                    ttl = node_data.get("driveTtlHours")
-                    if ttl is None:
-                        raise ValueError("Drive Node: TTL hours is required for setTtl")
-                    expires_at = datetime.now(timezone.utc) + timedelta(hours=int(ttl))
-                elif operation == "setMaxDownloads":
-                    max_dl = node_data.get("driveMaxDownloads")
-                    if max_dl is None:
-                        raise ValueError(
-                            "Drive Node: max downloads is required for setMaxDownloads"
-                        )
-                    max_downloads = int(max_dl)
 
                 new_token = FileAccessToken(
                     file_id=file_uuid,

@@ -522,6 +522,81 @@ class DriveNodeSetTtlTests(unittest.TestCase):
 
         self.assertIn(default_token, db._deleted)
 
+    def test_set_ttl_rejects_below_one_without_deleting_existing_token(self) -> None:
+        for bad_value in (0, -1, 0.5):
+            with self.subTest(driveTtlHours=bad_value):
+                owner_id = uuid.uuid4()
+                file_id = uuid.uuid4()
+                file_row = SimpleNamespace(
+                    id=file_id,
+                    owner_id=owner_id,
+                    filename="img.png",
+                    storage_path=f"{owner_id}/{file_id}/img.png",
+                )
+                default_token = SimpleNamespace(
+                    id=uuid.uuid4(), file_id=file_id, basic_auth_password_hash=None
+                )
+                db = _make_db_mock(file_row, default_token=default_token)
+
+                nr = _run_drive_workflow(
+                    {
+                        "label": "drive",
+                        "driveOperation": "setTtl",
+                        "driveFileId": str(file_id),
+                        "driveTtlHours": bad_value,
+                    },
+                    owner_id,
+                    db,
+                )
+
+                self.assertEqual(nr["status"], "error")
+                self.assertIn("at least 1", nr["error"])
+                self.assertEqual(db._deleted, [])
+                self.assertEqual(db._added, [])
+                db.commit.assert_not_called()
+
+    def test_set_ttl_accepts_existing_valid_representations(self) -> None:
+        from datetime import timedelta
+
+        cases = [
+            (24, 24),
+            ("24", 24),
+            (24.0, 24),
+            (1.5, 1),
+        ]
+        for raw_ttl, expected_hours in cases:
+            with self.subTest(driveTtlHours=raw_ttl):
+                owner_id = uuid.uuid4()
+                file_id = uuid.uuid4()
+                file_row = SimpleNamespace(
+                    id=file_id,
+                    owner_id=owner_id,
+                    filename="img.png",
+                    storage_path=f"{owner_id}/{file_id}/img.png",
+                )
+                db = _make_db_mock(file_row, default_token=None)
+                before = datetime.now(timezone.utc)
+
+                nr = _run_drive_workflow(
+                    {
+                        "label": "drive",
+                        "driveOperation": "setTtl",
+                        "driveFileId": str(file_id),
+                        "driveTtlHours": raw_ttl,
+                    },
+                    owner_id,
+                    db,
+                )
+                after = datetime.now(timezone.utc)
+
+                self.assertEqual(nr["status"], "success")
+                self.assertEqual(nr["output"]["status"], "success")
+                self.assertEqual(len(db._added), 1)
+                expires_at = db._added[0].expires_at
+                self.assertIsNotNone(expires_at)
+                self.assertGreaterEqual(expires_at, before + timedelta(hours=expected_hours))
+                self.assertLessEqual(expires_at, after + timedelta(hours=expected_hours))
+
 
 class DriveNodeSetMaxDownloadsTests(unittest.TestCase):
     """Drive node setMaxDownloads operation."""
@@ -606,6 +681,74 @@ class DriveNodeSetMaxDownloadsTests(unittest.TestCase):
         )
 
         self.assertIn(default_token, db._deleted)
+
+    def test_set_max_downloads_rejects_below_one_without_deleting_existing_token(self) -> None:
+        for bad_value in (0, -1, 0.5):
+            with self.subTest(driveMaxDownloads=bad_value):
+                owner_id = uuid.uuid4()
+                file_id = uuid.uuid4()
+                file_row = SimpleNamespace(
+                    id=file_id,
+                    owner_id=owner_id,
+                    filename="f.txt",
+                    storage_path=f"{owner_id}/{file_id}/f.txt",
+                )
+                default_token = SimpleNamespace(
+                    id=uuid.uuid4(), file_id=file_id, basic_auth_password_hash=None
+                )
+                db = _make_db_mock(file_row, default_token=default_token)
+
+                nr = _run_drive_workflow(
+                    {
+                        "label": "drive",
+                        "driveOperation": "setMaxDownloads",
+                        "driveFileId": str(file_id),
+                        "driveMaxDownloads": bad_value,
+                    },
+                    owner_id,
+                    db,
+                )
+
+                self.assertEqual(nr["status"], "error")
+                self.assertIn("at least 1", nr["error"])
+                self.assertEqual(db._deleted, [])
+                self.assertEqual(db._added, [])
+                db.commit.assert_not_called()
+
+    def test_set_max_downloads_accepts_existing_valid_representations(self) -> None:
+        cases = [
+            (24, 24),
+            ("24", 24),
+            (24.0, 24),
+            (1.5, 1),
+        ]
+        for raw_max, expected_max in cases:
+            with self.subTest(driveMaxDownloads=raw_max):
+                owner_id = uuid.uuid4()
+                file_id = uuid.uuid4()
+                file_row = SimpleNamespace(
+                    id=file_id,
+                    owner_id=owner_id,
+                    filename="f.txt",
+                    storage_path=f"{owner_id}/{file_id}/f.txt",
+                )
+                db = _make_db_mock(file_row, default_token=None)
+
+                nr = _run_drive_workflow(
+                    {
+                        "label": "drive",
+                        "driveOperation": "setMaxDownloads",
+                        "driveFileId": str(file_id),
+                        "driveMaxDownloads": raw_max,
+                    },
+                    owner_id,
+                    db,
+                )
+
+                self.assertEqual(nr["status"], "success")
+                self.assertEqual(nr["output"]["status"], "success")
+                self.assertEqual(len(db._added), 1)
+                self.assertEqual(db._added[0].max_downloads, expected_max)
 
 
 class DriveNodeTeamSharingTests(unittest.TestCase):

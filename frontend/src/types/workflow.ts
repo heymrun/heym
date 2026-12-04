@@ -1016,7 +1016,7 @@ export interface NodeData {
     | "downloadUrl"
     | "save";
   driveFileId?: string;
-  driveLimit?: number;
+  driveLimit?: number | null;
   drivePassword?: string;
   driveTtlHours?: number;
   driveMaxDownloads?: number;
