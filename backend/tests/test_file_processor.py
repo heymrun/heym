@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from reportlab.pdfgen import canvas
 
+from app.services.csv_utils import dedupe_headers
 from app.services.file_processor import FileProcessor, TextChunk
 
 
@@ -236,6 +237,26 @@ class ProcessCsvTests(unittest.TestCase):
         self.assertEqual(chunks[0].metadata["file_type"], "csv")
         self.assertEqual(chunks[1].text, "name: Bob | age: 25")
         self.assertEqual(chunks[1].metadata["row"], 2)
+
+    def test_duplicate_headers_keep_all_values_without_reusing_existing_names(self) -> None:
+        csv_bytes = b"city,city,city_2\nParis,Rome,Oslo"
+        chunks = FileProcessor().process_file(csv_bytes, "cities.csv")
+
+        self.assertEqual(
+            [chunk.text for chunk in chunks], ["city: Paris | city_3: Rome | city_2: Oslo"]
+        )
+
+    def test_dedupe_headers_is_linear_for_many_repeated_names(self) -> None:
+        header = [""] * 100_000
+
+        self.assertEqual(
+            dedupe_headers(header), [""] + [f"_{index}" for index in range(2, 100_001)]
+        )
+
+    def test_empty_and_header_only_csv_return_no_chunks(self) -> None:
+        for csv_bytes in (b"", b"a,a\n"):
+            with self.subTest(csv_bytes=csv_bytes):
+                self.assertEqual(FileProcessor().process_csv(csv_bytes, "empty.csv"), [])
 
     def test_rows_with_all_empty_values_are_skipped(self) -> None:
         csv_bytes = b"name,age\n,\nBob,25"

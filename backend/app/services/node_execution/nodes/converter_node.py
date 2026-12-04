@@ -9,6 +9,7 @@ from xml.parsers.expat import ExpatError
 
 import xmltodict
 
+from app.services.csv_utils import dedupe_headers
 from app.services.node_execution.base import NodeExecutionContext
 
 _DELIMITER_ESCAPES = {"\\t": "\t", "\\n": "\n", "\\r": "\r"}
@@ -41,29 +42,6 @@ def _resolve_delimiter(raw: object) -> str:
     text = str(raw) if raw not in (None, "") else ","
     text = _DELIMITER_ESCAPES.get(text, text)
     return text[:1] or ","
-
-
-def _dedupe_headers(header: list[str]) -> list[str]:
-    """Make duplicate header names unique (``a, a`` -> ``a, a_2``).
-
-    A generated suffix is bumped until the candidate is free — not already used
-    and not another original column name elsewhere in the header — so a real
-    column such as ``a_2`` is never overwritten and no value is dropped.
-    """
-    originals = list(header)
-    used: set[str] = set()
-    result: list[str] = []
-    for name in originals:
-        candidate = name
-        if candidate in used:
-            index = 2
-            candidate = f"{name}_{index}"
-            while candidate in used or candidate in originals:
-                index += 1
-                candidate = f"{name}_{index}"
-        used.add(candidate)
-        result.append(candidate)
-    return result
 
 
 def _coerce_rows(value: object) -> list:
@@ -117,7 +95,7 @@ def _csv_to_json(text: object, delimiter: str, has_header: bool, trim_values: bo
         return []
     if not has_header:
         return rows
-    header = _dedupe_headers(rows[0])
+    header = dedupe_headers(rows[0])
     return [
         {header[i]: (row[i] if i < len(row) else "") for i in range(len(header))}
         for row in rows[1:]
