@@ -1190,8 +1190,10 @@ async def import_csv(
     except UnicodeDecodeError:
         text = content.decode("latin-1")
 
-    # DictReader takes the first record as the header, even when it is empty.
-    reader = csv.DictReader(io.StringIO(text.lstrip("\r\n"), newline=""))
+    # DictReader takes the first record as the header, even when it is blank.
+    # Drop whole blank lines only, so a header may still start with a space.
+    text = re.sub(r"\A(?:[ \t]*(?:\r\n|\r|\n))+", "", text)
+    reader = csv.DictReader(io.StringIO(text, newline=""))
     imported = 0
     errors: list[dict] = []
     total = 0
