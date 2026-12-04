@@ -45,7 +45,10 @@ class TestOpenCodeRunCommand(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--format") + 1], "json")
         self.assertEqual(cmd[cmd.index("--model") + 1], "opencode-go/kimi-k3")
         self.assertEqual(cmd[cmd.index("--agent") + 1], "build")
+        self.assertIn("--standalone", cmd)
+        # OpenCode 2 rejects both: "Unrecognized flag: --dir in command opencode run".
         self.assertNotIn("--variant", cmd)
+        self.assertNotIn("--dir", cmd)
         self.assertIn("Task:", cmd[-1])
         self.assertIn("Do NOT run git", cmd[-1])
         self.assertIn("bun install", cmd[-1])
@@ -100,9 +103,31 @@ class TestOpenCodeRunCommand(unittest.TestCase):
         self.assertNotIn("--session", cmd)
         self.assertNotIn("--dangerously-skip-permissions", cmd)
 
-    def test_run_command_pins_workspace_dir(self):
-        cmd = self.svc.build_run_command("opencode-go/kimi-k3", _request(), _WS)
-        self.assertEqual(cmd[cmd.index("--dir") + 1], str(_WS))
+    def test_exec_pins_cwd_and_pwd_to_the_workspace(self):
+        # Without ``--dir`` the clone has to be the project OpenCode resolves, never the inherited
+        # ``PWD`` (Heym's own checkout).
+        from app.services.opencode_runner_service import _CliOutcome
+
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            home = Path(f"{tmp}.oc-home")
+            home.mkdir()
+            with patch.dict("os.environ", {"PWD": "/srv/heym/backend"}):
+                with patch(
+                    "app.services.opencode_runner_service.subprocess.Popen",
+                    return_value=MagicMock(),
+                ) as popen:
+                    with patch.object(
+                        self.svc,
+                        "_supervise_cli",
+                        return_value=_CliOutcome(returncode=0, stdout="{}", stderr=""),
+                    ):
+                        with patch.object(self.svc, "_remove_runner_container"):
+                            self.svc._exec_opencode(
+                                workspace, home, _request(), "opencode-go/kimi-k3"
+                            )
+        self.assertEqual(popen.call_args.kwargs["cwd"], workspace)
+        self.assertEqual(popen.call_args.kwargs["env"]["PWD"], str(workspace))
 
     def test_run_command_timeout_stays_value_error_for_git_recovery(self) -> None:
         import subprocess
@@ -140,9 +165,22 @@ class TestOpenCodeRunCommand(unittest.TestCase):
                             )
         self.assertIn("OpenCode timed out", str(ctx.exception))
 
-    def test_run_command_includes_variant(self):
-        cmd = self.svc.build_run_command("opencode-go/kimi-k3", _request(variant="high"), _WS)
-        self.assertEqual(cmd[cmd.index("--variant") + 1], "high")
+    def test_run_command_puts_variant_on_the_model(self):
+        cmd = self.svc.build_run_command("opencode-go/kimi-k3", _request(variant=" high "), _WS)
+        self.assertEqual(cmd[cmd.index("--model") + 1], "opencode-go/kimi-k3#high")
+        self.assertNotIn("--variant", cmd)
+
+    def test_run_command_qualifies_legacy_model_before_the_variant(self):
+        cmd = self.svc.build_run_command("deepseek-v4-pro", _request(variant="high"), _WS)
+        self.assertEqual(cmd[cmd.index("--model") + 1], "opencode-go/deepseek-v4-pro#high")
+
+    def test_variant_that_could_change_the_model_is_dropped(self):
+        for variant in ("high#max", "../x", "a/b", "-high", "--agent"):
+            with self.subTest(variant=variant):
+                cmd = self.svc.build_run_command(
+                    "opencode-go/kimi-k3", _request(variant=variant), _WS
+                )
+                self.assertEqual(cmd[cmd.index("--model") + 1], "opencode-go/kimi-k3")
 
     def test_run_command_uses_wrapper_cli(self):
         svc = OpenCodeRunnerService(
@@ -716,7 +754,8 @@ class TestOpenCodeGoProvider(unittest.TestCase):
     def test_run_command_enables_cli_logs(self):
         cmd = self.svc.build_run_command("opencode-go/kimi-k3", _request(), _WS)
         self.assertIn("--print-logs", cmd)
-        self.assertEqual(cmd[cmd.index("--log-level") + 1], "ERROR")
+        # OpenCode 2 accepts lowercase levels only.
+        self.assertEqual(cmd[cmd.index("--log-level") + 1], "error")
 
     def test_config_uses_go_provider_and_trims_base_url(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1014,3 +1053,107 @@ class TestOpenCodeRunnerContainerCleanup(unittest.TestCase):
         run_id = popen.call_args.kwargs["env"]["HEYM_OPENCODE_RUN_ID"]
         self.assertTrue(run_id)
         remove.assert_called_once_with(run_id)
+
+
+# Captured from ``opencode run --format json --model opencode-go/kimi-k3#high`` on OpenCode 2.4.4.
+_VARIANT_UNAVAILABLE_STDOUT = json.dumps(
+    {
+        "type": "error",
+        "timestamp": 1796396861552,
+        "sessionID": "ses_dbe673894ffeZz1E4HPurGuIVT",
+        "error": {
+            "type": "provider.no-route",
+            "message": "Variant unavailable for opencode-go/kimi-k3: high",
+        },
+    }
+)
+_INVALID_CREDENTIAL_STDOUT = json.dumps(
+    {
+        "type": "error",
+        "sessionID": "ses_dbe673e9bffeGzBLecQziLpPHV",
+        "error": {"type": "provider.auth", "message": "Invalid credential", "status": 401},
+    }
+)
+
+
+class TestOpenCodeUnavailableVariant(unittest.TestCase):
+    """OpenCode 1.x ignored a variant the model lacks; 2.x refuses the whole run."""
+
+    def setUp(self):
+        self.svc = OpenCodeRunnerService(workspace_root="/tmp/heym-oc-ws")
+
+    def _exec_failing_with(self, stdout: str, variant: str) -> Exception:
+        from app.services.opencode_runner_service import _CliOutcome
+
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            home = Path(f"{tmp}.oc-home")
+            home.mkdir()
+            outcome = _CliOutcome(returncode=1, stdout=stdout, stderr="")
+            with patch(
+                "app.services.opencode_runner_service.subprocess.Popen", return_value=MagicMock()
+            ):
+                with patch.object(self.svc, "_supervise_cli", return_value=outcome):
+                    with patch.object(self.svc, "_remove_runner_container"):
+                        with self.assertRaises(ValueError) as ctx:
+                            self.svc._exec_opencode(
+                                workspace, home, _request(variant=variant), "opencode-go/kimi-k3"
+                            )
+        return ctx.exception
+
+    def test_exec_flags_a_refused_variant(self):
+        from app.services.opencode_runner_service import _VariantUnavailableError
+
+        error = self._exec_failing_with(_VARIANT_UNAVAILABLE_STDOUT, "high")
+        self.assertIsInstance(error, _VariantUnavailableError)
+        self.assertIn("Variant unavailable for opencode-go/kimi-k3: high", str(error))
+
+    def test_exec_does_not_flag_other_failures(self):
+        from app.services.opencode_runner_service import _VariantUnavailableError
+
+        error = self._exec_failing_with(_INVALID_CREDENTIAL_STDOUT, "high")
+        self.assertNotIsInstance(error, _VariantUnavailableError)
+        self.assertIn("Invalid credential", str(error))
+
+    def test_exec_does_not_flag_a_run_without_a_variant(self):
+        from app.services.opencode_runner_service import _VariantUnavailableError
+
+        error = self._exec_failing_with(_VARIANT_UNAVAILABLE_STDOUT, "")
+        self.assertNotIsInstance(error, _VariantUnavailableError)
+
+    def _run(self, exec_side_effect: list) -> MagicMock:
+        self.svc._clone_branch = MagicMock()  # type: ignore[method-assign]
+        self.svc._write_opencode_config = MagicMock()  # type: ignore[method-assign]
+        self.svc._git_output = MagicMock(return_value="")  # type: ignore[method-assign]
+        self.svc._changed_files = MagicMock(return_value=["README.md"])  # type: ignore[method-assign]
+        self.svc._finish_incomplete_run = MagicMock()  # type: ignore[method-assign]
+        self.svc._publish = MagicMock()  # type: ignore[method-assign]
+        self.svc._exec_opencode = MagicMock(side_effect=exec_side_effect)  # type: ignore[method-assign]
+        self.svc._run_in_workspace(
+            Path("/tmp/ws"),
+            Path("/tmp/ws.oc-home"),
+            _request(variant="high", publish_mode="draft_pr"),
+        )
+        return self.svc._exec_opencode
+
+    def test_refused_variant_reruns_once_without_it(self):
+        from app.services.opencode_runner_service import _VariantUnavailableError
+
+        exec_opencode = self._run(
+            [
+                _VariantUnavailableError("Variant unavailable for opencode-go/kimi-k3: high"),
+                _cli_events(("text", "## Change Summary\n\nDone.\n\nPR_TITLE: Add a line")),
+            ]
+        )
+
+        self.assertEqual(exec_opencode.call_count, 2)
+        self.assertEqual(exec_opencode.call_args_list[0].args[2].variant, "high")
+        self.assertEqual(exec_opencode.call_args_list[1].args[2].variant, "")
+        # The finishing pass and publish see the request without the refused variant.
+        self.assertEqual(self.svc._finish_incomplete_run.call_args.args[2].variant, "")
+        self.svc._publish.assert_called_once()
+
+    def test_other_failures_are_not_retried(self):
+        with self.assertRaises(ValueError):
+            self._run([ValueError("Invalid credential")])
+        self.assertEqual(self.svc._exec_opencode.call_count, 1)

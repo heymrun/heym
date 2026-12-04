@@ -5135,7 +5135,8 @@ Use ONLY: `str()`, `int()`, `float()`, `bool()`, `list()`, `dict(key=value)`, `l
     PR when one exists, else opens a new one — best for re-runs)
   - `opencodeModel`: OpenCode Go model id, e.g. `opencode-go/kimi-k3`,
     `opencode-go/deepseek-v4-pro`; empty uses the runner default (`opencode-go/kimi-k3`)
-  - `opencodeVariant`: optional model reasoning variant passed to `opencode run --variant`
+  - `opencodeVariant`: optional model reasoning variant (`low`, `medium`, `high`), sent as
+    `--model provider/model#variant`; a model without that variant runs with its default
   - `timeoutSeconds` (default 3600)
 - **As an agent tool**: The OpenCode Go node can be attached to an agent's `tool-input` handle; the
   agent supplies `taskPrompt` (and optionally `repositoryUrl`).

@@ -90,7 +90,7 @@ _MAX_ERROR_DETAIL_CHARS = 4000
 
 # ``--print-logs`` puts the CLI's own errors on stderr; without it a provider failure surfaces only
 # as an opaque ``UnknownError`` event.
-_CLI_LOG_LEVEL = "ERROR"
+_CLI_LOG_LEVEL = "error"
 # The CLI does not always exit on a fatal provider error (OpenCode Zen's "Monthly usage limit
 # reached" leaves it alive forever with zero stdout). Let it exit on its own, then stop it.
 _FATAL_ERROR_GRACE_SECONDS = 20.0
@@ -105,6 +105,10 @@ _LOG_ERROR_VALUE_RE = re.compile(r'\berror(?:\.error)?="((?:[^"\\]|\\.)*)"')
 _NO_FINAL_MESSAGE_SUMMARY = "OpenCode completed without a final assistant message."
 # Passed back as an argv value, so it must never be readable as a CLI flag.
 _SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+# Appended to ``--model`` after ``#``; anything else would change which model the CLI resolves.
+_VARIANT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+# OpenCode 2's error event when ``#variant`` names a variant the model does not have.
+_VARIANT_UNAVAILABLE_MARKER = "Variant unavailable for "
 
 
 @dataclass(frozen=True)
@@ -126,6 +130,10 @@ class OpenCodeRunRequest:
 
 class OpenCodeCancelledError(Exception):
     """The workflow was stopped while the OpenCode CLI was still running."""
+
+
+class _VariantUnavailableError(ValueError):
+    """The CLI refused the run because the model has no such reasoning variant."""
 
 
 @dataclass(frozen=True)
@@ -216,6 +224,12 @@ class OpenCodeRunnerService:
     # --- auth / config ---
     def _resolve_model(self, model: str) -> str:
         return qualify_model_id(model) or OPENCODE_DEFAULT_MODEL
+
+    def _model_argument(self, model: str, variant: str) -> str:
+        """``provider/model#variant``: OpenCode 2 takes the variant in ``--model``."""
+        resolved = self._resolve_model(model)
+        variant = (variant or "").strip()
+        return f"{resolved}#{variant}" if _VARIANT_RE.fullmatch(variant) else resolved
 
     def _write_opencode_config(
         self, home: Path, *, api_key: str, base_url: str, model: str
@@ -470,7 +484,19 @@ class OpenCodeRunnerService:
         self._write_opencode_config(
             home, api_key=request.api_key, base_url=request.base_url, model=model
         )
-        stdout = self._exec_opencode(workspace, home, request, model)
+        try:
+            stdout = self._exec_opencode(workspace, home, request, model)
+        except _VariantUnavailableError:
+            # OpenCode 1.x ignored a variant the model lacks; 2.x refuses the run before calling
+            # the model, so running again without it has no side effects. Keeping the variant off
+            # ``request`` also spares the finishing pass the same refusal.
+            logger.warning(
+                "OpenCode model %s has no %r variant; running with the model default",
+                model,
+                request.variant,
+            )
+            request = replace(request, variant="")
+            stdout = self._exec_opencode(workspace, home, request, model)
         result = self.parse_events(stdout)
         result.workspace_path = str(workspace)
         result.branch_name = request.branch_name
@@ -565,9 +591,10 @@ class OpenCodeRunnerService:
     ) -> list[str]:
         """The ``<cli_command> run …`` argv (host binary locally, docker wrapper in deployments).
 
-        ``--dir`` pins OpenCode to the cloned workspace. Without it OpenCode resolves its project by
-        walking up from the process cwd and can edit files in an enclosing repository (e.g. Heym's
-        own checkout) instead of the clone — the run then reports success with an empty diff.
+        Written for the OpenCode 2 CLI, which rejects the 1.x ``--dir`` and ``--variant`` flags.
+        The workspace is the process cwd (and ``PWD``, see ``_exec_opencode``), and the reasoning
+        variant rides on ``--model``. ``--standalone`` gives the run its own private server instead
+        of attaching to a background service, which ``--print-logs`` also needs for server logs.
 
         ``prompt`` overrides the default task prompt and ``session_id`` continues that session
         (both used by the finishing pass).
@@ -578,20 +605,17 @@ class OpenCodeRunnerService:
         cmd = [
             self.cli_command,
             "run",
-            "--dir",
-            str(workspace),
+            "--standalone",
             "--format",
             "json",
             "--model",
-            self._resolve_model(model),
+            self._model_argument(model, request.variant),
             "--agent",
             "build",
             "--print-logs",
             "--log-level",
             _CLI_LOG_LEVEL,
         ]
-        if request.variant.strip():
-            cmd.extend(["--variant", request.variant.strip()])
         if _SESSION_ID_RE.fullmatch(session_id):
             cmd.extend(["--session", session_id])
         cmd.append(prompt)
@@ -612,6 +636,9 @@ class OpenCodeRunnerService:
         env["HOME"] = str(home)
         env["XDG_CONFIG_HOME"] = str(home / ".config")
         env["XDG_DATA_HOME"] = str(home / ".local" / "share")
+        # OpenCode resolves its project from the working directory; some releases read ``PWD`` for
+        # it, and the inherited value is Heym's own directory. Pin both to the clone.
+        env["PWD"] = str(workspace)
         # Names the sibling runner container so Heym can reclaim it when the CLI is killed —
         # ``docker run`` is only a client, so killing it leaves the container running.
         run_id = uuid.uuid4().hex
@@ -651,8 +678,15 @@ class OpenCodeRunnerService:
                 self._format_exec_failure(outcome.returncode, outcome.stdout, outcome.stderr),
                 [request.api_key],
             )
+            if request.variant.strip() and self._variant_unavailable(outcome.stdout):
+                raise _VariantUnavailableError(detail)
             raise ValueError(detail)
         return outcome.stdout
+
+    @classmethod
+    def _variant_unavailable(cls, stdout: str) -> bool:
+        """True when the CLI's error event says the model has no such variant (OpenCode 2)."""
+        return _VARIANT_UNAVAILABLE_MARKER in cls._extract_event_error(stdout)
 
     @staticmethod
     def _remove_runner_container(run_id: str) -> None:
