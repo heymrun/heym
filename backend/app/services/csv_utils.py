@@ -5,17 +5,19 @@ def dedupe_headers(header: list[str]) -> list[str]:
     and not another original column name elsewhere in the header — so a real
     column such as ``a_2`` is never overwritten and no value is dropped.
     """
-    originals = list(header)
+    originals = set(header)
     used: set[str] = set()
+    next_index: dict[str, int] = {}
     result: list[str] = []
-    for name in originals:
+    for name in header:
         candidate = name
         if candidate in used:
-            index = 2
+            index = next_index.get(name, 2)
             candidate = f"{name}_{index}"
             while candidate in used or candidate in originals:
                 index += 1
                 candidate = f"{name}_{index}"
+            next_index[name] = index + 1
         used.add(candidate)
         result.append(candidate)
     return result
