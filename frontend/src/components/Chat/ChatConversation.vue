@@ -715,6 +715,29 @@ async function runWorkflowFromCard(workflow: WorkflowPreview): Promise<void> {
   );
 }
 
+const retryingTurn = ref(false);
+
+async function retryFailedTurn(): Promise<void> {
+  if (retryingTurn.value || !selectedCredentialId.value || !selectedModel.value) return;
+  const lastUser = [...messages.value].reverse().find((message) => message.role === "user");
+  if (!lastUser) return;
+  retryingTurn.value = true;
+  try {
+    await chatStore.editMessage(
+      props.conversationId,
+      lastUser.id,
+      lastUser.content,
+      selectedCredentialId.value,
+      selectedModel.value,
+      messageAttachmentNames(lastUser),
+    );
+  } catch {
+    // The failed turn's error stays in the thread when the resend is refused.
+  } finally {
+    retryingTurn.value = false;
+  }
+}
+
 function openFilePicker(): void {
   fileInputRef.value?.click();
 }
@@ -1384,6 +1407,16 @@ onUnmounted(() => {
             <p class="mt-1 whitespace-pre-wrap">
               {{ streamState.error }}
             </p>
+            <Button
+              variant="outline"
+              size="sm"
+              class="mt-3 text-foreground"
+              :loading="retryingTurn"
+              data-testid="chat-error-retry"
+              @click="retryFailedTurn"
+            >
+              Retry
+            </Button>
           </div>
         </div>
 

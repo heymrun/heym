@@ -7,12 +7,16 @@ from typing import Any
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import MagicMock, patch
 
+import httpx
+from openai import APIError, APIStatusError
+
 from app.services import chat_round_stream
 from app.services.chat_round_stream import (
     RoundAnswer,
     RoundDraft,
     RoundProgress,
     complete_round,
+    retry_step_message,
     stream_round,
 )
 
@@ -187,3 +191,117 @@ class StreamRoundTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(completion.choices[0].message.content, '{"name": "A", "nodes": []}')
         self.assertEqual(seen[-1], '{"name": "A", "nodes": []}')
+
+
+def _model_request() -> httpx.Request:
+    return httpx.Request("POST", "https://llm.example/v1/chat/completions")
+
+
+def _stream_rejection() -> APIError:
+    message = (
+        "Streaming response failed: [400001] The request is invalid: the upstream "
+        "model service rejected the request."
+    )
+    return APIError(message, _model_request(), body={"message": message})
+
+
+def _http_failure() -> APIStatusError:
+    request = _model_request()
+    return APIStatusError(
+        "bad gateway",
+        response=httpx.Response(502, request=request),
+        body=None,
+    )
+
+
+class ModelRoundRetryTests(IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        patcher = patch.object(chat_round_stream, "_pause_for_retry", return_value=False)
+        self.pause = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def test_a_stream_rejection_is_retried_until_the_model_answers(self) -> None:
+        client = _client(_stream_rejection(), _stream_rejection(), iter([_chunk("ok")]))
+
+        events = await _collect(client)
+
+        self.assertEqual(client.chat.completions.create.call_count, 3)
+        self.assertEqual(self.pause.call_count, 2)
+        self.assertEqual(
+            [event.message for event in events if isinstance(event, RoundProgress)],
+            [retry_step_message(2), retry_step_message(3), ""],
+        )
+        self.assertEqual(events[-1].completion.choices[0].message.content, "ok")
+
+    async def test_an_http_failure_is_retried_until_the_model_answers(self) -> None:
+        client = _client(_http_failure(), iter([_chunk("ok")]))
+
+        events = await _collect(client)
+
+        self.assertEqual(client.chat.completions.create.call_count, 2)
+        self.assertEqual(self.pause.call_count, 1)
+        self.assertEqual(events[-1].completion.choices[0].message.content, "ok")
+
+    async def test_ten_failures_surface_the_last_error(self) -> None:
+        client = _client(*([_stream_rejection()] * 10))
+        seen: list[Any] = []
+
+        with self.assertRaisesRegex(APIError, "400001"):
+            async for event in stream_round(
+                client, None, model="gpt-5.5", messages=[], stream=False
+            ):
+                seen.append(event)
+
+        self.assertEqual(client.chat.completions.create.call_count, 10)
+        self.assertEqual(self.pause.call_count, 9)
+        self.assertEqual(
+            [event.message for event in seen if isinstance(event, RoundProgress)],
+            [retry_step_message(step) for step in range(2, 11)],
+        )
+
+    async def test_a_stream_error_after_text_is_not_retried(self) -> None:
+        def chunks() -> Any:
+            yield _chunk("Half")
+            raise _stream_rejection()
+
+        client = _client(chunks())
+
+        with self.assertRaises(APIError):
+            await _collect(client)
+
+        self.assertEqual(client.chat.completions.create.call_count, 1)
+        self.assertEqual(self.pause.call_count, 0)
+
+    async def test_a_context_overflow_is_not_retried(self) -> None:
+        overflow = APIError(
+            "This model's maximum context length is 128000 tokens, but your messages exceed it",
+            _model_request(),
+            body=None,
+        )
+        client = _client(overflow)
+
+        with self.assertRaises(APIError):
+            await _collect(client)
+
+        self.assertEqual(client.chat.completions.create.call_count, 1)
+        self.assertEqual(self.pause.call_count, 0)
+
+    async def test_a_cancel_during_the_retry_wait_stops_without_another_attempt(self) -> None:
+        cancel_event = Event()
+
+        def pause(_stop: Event, cancel: Event | None) -> bool:
+            self.assertIs(cancel, cancel_event)
+            cancel_event.set()
+            return True
+
+        self.pause.side_effect = pause
+        client = _client(_stream_rejection(), iter([_chunk("should not run")]))
+
+        events = await _collect(client, cancel_event)
+
+        self.assertEqual(client.chat.completions.create.call_count, 1)
+        self.assertIsNone(events[-1].completion)
+
+    def test_the_budget_is_ten_attempts_three_seconds_apart(self) -> None:
+        self.assertEqual(chat_round_stream.MODEL_ROUND_ATTEMPTS, 10)
+        self.assertEqual(chat_round_stream.MODEL_ROUND_RETRY_SECONDS, 3)

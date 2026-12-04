@@ -8,7 +8,7 @@ import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import { useChatModelSelection } from "@/composables/useChatModelSelection";
 import { pastedFiles, transferFiles, useFileAttachment } from "@/composables/useFileAttachment";
 import { useAuthStore } from "@/stores/auth";
-import { useChatStore } from "@/stores/chat";
+import { useChatStore, titleFromContent } from "@/stores/chat";
 
 const emit = defineEmits<{
   (event: "dismiss"): void;
@@ -189,7 +189,7 @@ async function submit(): Promise<void> {
   const payloads = attachmentPayloads.value;
 
   try {
-    const conversation = await chatStore.createConversation();
+    const conversation = await chatStore.createConversation(titleFromContent(text));
     // sendMessage swallows its own transport errors and clears stream state,
     // so a failure here still leaves a real conversation to navigate to.
     await chatStore.sendMessage(

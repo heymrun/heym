@@ -126,6 +126,7 @@ from app.services.chat_round_stream import (
     complete_round,
     stream_round,
 )
+from app.services.chat_round_stream import is_context_overflow_error as _is_context_overflow_error
 from app.services.codex_followup_service import get_codex_followup_by_token
 from app.services.credential_access import (
     get_accessible_credential,
@@ -3084,38 +3085,6 @@ async def get_teams_tool(
 MAX_DASHBOARD_CHAT_TOOL_ROUNDS = 66
 
 IMAGE_PLACEHOLDER = "[image omitted - see workflow execution in UI]"
-
-
-def _is_context_overflow_error(exc: Exception) -> bool:
-    """Return true for provider errors that indicate context/token overflow."""
-    code = str(getattr(exc, "code", "") or "").lower()
-    if "context_length" in code or "context" in code and "exceed" in code:
-        return True
-
-    message = str(exc).lower()
-    has_context_signal = any(
-        fragment in message
-        for fragment in (
-            "context",
-            "token",
-            "input length",
-            "maximum length",
-            "too long",
-        )
-    )
-    has_overflow_signal = any(
-        fragment in message
-        for fragment in (
-            "exceed",
-            "exceeded",
-            "maximum",
-            "too many",
-            "too large",
-            "length",
-            "limit",
-        )
-    )
-    return has_context_signal and has_overflow_signal
 
 
 def _is_base64_image(s: str) -> bool:
