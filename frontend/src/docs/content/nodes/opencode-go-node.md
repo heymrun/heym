@@ -41,7 +41,7 @@ OpenCode Go's model roster changes often, so the **Model** field is populated li
 | Repository URL | HTTPS GitHub repository URL; supports expressions |
 | Base Branch | Branch to clone before OpenCode runs, default `main` |
 | Model | OpenCode Go model (live searchable dropdown, `opencode-go/<model>`); empty uses the runner default |
-| Reasoning Variant | Optional; maps to `opencode run --variant` for models that support reasoning effort |
+| Reasoning Variant | Optional; sent as `--model provider/model#variant`. A model without that variant runs with its default |
 | Task Prompt | Coding task for OpenCode; supports expressions such as `$input.text` |
 | Publish Mode | How changes are delivered (see table below) |
 | Branch Name | Working branch for PR/commit modes, default `opencode/$executionId` |

@@ -202,8 +202,8 @@ const {
         @update:model-value="updateNodeData('opencodeVariant', $event)"
       />
       <p class="text-xs text-muted-foreground">
-        Optional. Maps to <code class="text-xs">opencode run --variant</code> for models that support
-        reasoning effort.
+        Optional. Sent as <code class="text-xs">--model provider/model#variant</code>. A model without
+        that variant runs with its default.
       </p>
     </div>
 
