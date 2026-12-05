@@ -91,7 +91,11 @@ class CohereRerankerService:
         if self.custom_base_url is None:
             raw_results = data.get("results", [])
         else:
-            raw_results = self._read_custom_results(data, len(documents))
+            # A custom endpoint may ignore top_n or return unsorted results.
+            raw_results = sorted(
+                self._read_custom_results(data, len(documents)),
+                key=lambda item: -item["relevance_score"],
+            )[: max(min(top_n, len(documents)), 0)]
 
         results = []
         for result in raw_results:
@@ -129,14 +133,17 @@ class CohereRerankerService:
         results = data.get("results") if isinstance(data, dict) else None
         if not isinstance(results, list):
             raise CohereRerankError("the endpoint answered without a `results` list")
+        seen: set[int] = set()
         for item in results:
             index = item.get("index") if isinstance(item, dict) else None
             if (
                 isinstance(index, bool)
                 or not isinstance(index, int)
                 or not 0 <= index < document_count
+                or index in seen
             ):
                 raise CohereRerankError(f"the endpoint returned an invalid result index: {index!r}")
+            seen.add(index)
             score = item.get("relevance_score")
             if (
                 isinstance(score, bool)

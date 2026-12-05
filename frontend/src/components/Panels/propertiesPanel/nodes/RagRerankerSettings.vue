@@ -52,7 +52,7 @@ const usesDecisionModel = computed((): boolean =>
       </label>
     </div>
     <p class="text-xs text-muted-foreground">
-      Rerank results by relevance to the query with Cohere, a Cohere-compatible endpoint or a Decision Model
+      Rerank results by relevance to the query with Cohere or Custom, or a Decision Model
     </p>
 
     <template v-if="selectedNode.data.enableReranker">
@@ -66,7 +66,7 @@ const usesDecisionModel = computed((): boolean =>
         <div v-if="!selectedNode.data.rerankerCredentialId">
           <p class="text-xs text-amber-500 flex items-center gap-1">
             <AlertTriangle class="h-3 w-3" />
-            A Cohere, custom reranker or Decision Model credential is required for reranking
+            A Cohere or Custom or Decision Model credential is required for reranking
           </p>
           <p class="text-xs text-muted-foreground mt-1">
             <a

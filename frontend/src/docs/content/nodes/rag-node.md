@@ -38,7 +38,7 @@ targets. See [Custom Embeddings](../reference/integrations.md#custom-embeddings-
 | `metadataFilters` | JSON string | Metadata filters for search (values support expressions, or the whole field can be one expression such as `$start.filter`). Text that is not valid JSON, or a value that is not an object, fails the node rather than searching without a filter |
 | `hybridSearch` | boolean | Combine vector search with BM25 keyword search (search only; default: off) |
 | `enableReranker` | boolean | Rerank search results by relevance to the query |
-| `rerankerCredentialId` | UUID | Cohere, custom reranker or Decision Model credential that does the reranking |
+| `rerankerCredentialId` | UUID | Cohere or Custom or Decision Model credential that does the reranking |
 | `rerankerModel` | string | Decision model name, such as `jev-latest` (Decision Model credential only) |
 | `rerankerTopN` | number | Number of top results to keep after reranking |
 
@@ -146,7 +146,7 @@ Semantic search for similar documents.
 | `metadataFilters` | no | Filter by metadata (exact match JSON object, values support expressions) |
 | `hybridSearch` | no | Fuse vector similarity with BM25 keyword matching (see [Hybrid search](#hybrid-search)) |
 | `enableReranker` | no | Rerank results by relevance (see [Reranking](#reranking)) |
-| `rerankerCredentialId` | when reranking | Cohere, custom reranker or Decision Model credential |
+| `rerankerCredentialId` | when reranking | Cohere or Custom or Decision Model credential |
 | `rerankerModel` | with a Decision Model credential | Decision model name, such as `jev-latest` |
 | `rerankerTopN` | no | Final number of results after reranking |
 
@@ -168,7 +168,7 @@ A vector search ranks by similarity to the query. A reranker reads the query and
 
 With either reranker the search first fetches a wider pool, at least 20 results or three times **Search Limit**, and the reranker keeps the best **Reranker Top N**.
 
-A reranker error fails the node, so a workflow never continues with results in the wrong order. A rejected key, a provider failure, or a result the decision model did not score is reported as `Reranker failed: ...` for a Decision Model credential. A custom endpoint that answers without `results`, with an index outside the request, or with a score that is not a number fails the node the same way. Turn on **Retry on failure** under the node's **Error Handling** to ride out rate limits.
+A reranker error fails the node, so a workflow never continues with results in the wrong order. A rejected key, a provider failure, or a result the decision model did not score is reported as `Reranker failed: ...` for a Decision Model credential. A custom endpoint that answers without `results`, with an index outside the request or repeated, or with a score that is not a number fails the node the same way. Turn on **Retry on failure** under the node's **Error Handling** to ride out rate limits.
 
 Each Decision Model rerank is recorded in the [Traces](../tabs/traces-tab.md) tab as a single `decision.systemone` entry under the RAG node, however many results it scored. The entry lists the query, every result and the answer the model gave for each, with the token usage of all requests added up. The run's node output links to it, failed or not.
 

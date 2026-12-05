@@ -118,6 +118,35 @@ class TestCustomEndpoint(unittest.TestCase):
             with self.subTest(index=index), self.assertRaisesRegex(CohereRerankError, "index"):
                 self._rerank({"results": [{"index": index, "relevance_score": 0.5}]})
 
+    def test_repeated_index_fails_like_an_out_of_range_one(self) -> None:
+        payload = {
+            "results": [
+                {"index": 1, "relevance_score": 0.9},
+                {"index": 1, "relevance_score": 0.8},
+            ]
+        }
+        with self.assertRaisesRegex(CohereRerankError, "index"):
+            self._rerank(payload)
+
+    def test_unsorted_results_are_sorted_by_relevance_descending(self) -> None:
+        payload = {
+            "results": [
+                {"index": 0, "relevance_score": 0.1},
+                {"index": 2, "relevance_score": 0.9},
+            ]
+        }
+        self.assertEqual([r.id for r in self._rerank(payload)], ["d2", "d0"])
+
+    def test_results_beyond_top_n_are_dropped(self) -> None:
+        payload = {
+            "results": [
+                {"index": 0, "relevance_score": 0.1},
+                {"index": 1, "relevance_score": 0.5},
+                {"index": 2, "relevance_score": 0.9},
+            ]
+        }
+        self.assertEqual([r.id for r in self._rerank(payload)], ["d2", "d1"])
+
     def test_non_numeric_score_fails(self) -> None:
         for score in ("high", None, True, float("nan")):
             with self.subTest(score=score), self.assertRaisesRegex(CohereRerankError, "score"):
