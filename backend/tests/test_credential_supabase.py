@@ -265,6 +265,77 @@ class SupabaseCredentialConnectionApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.columns, ["id", "email"])
         mock_columns.assert_called_once_with("users", schema="public")
 
+    async def test_list_supabase_tables_uses_credential_schema_when_schema_omitted(self) -> None:
+        user_id = uuid.uuid4()
+        credential_id = uuid.uuid4()
+        current_user = MagicMock(id=user_id)
+        credential = Credential(
+            id=credential_id,
+            owner_id=user_id,
+            name="Supabase",
+            type=CredentialType.supabase,
+            encrypted_config="encrypted",
+        )
+        db = AsyncMock()
+        db.execute = AsyncMock(return_value=make_result(credential))
+
+        with patch(
+            "app.api.credentials.decrypt_config",
+            return_value={
+                "supabase_url": "https://example.supabase.co",
+                "supabase_key": "stored-key",
+                "supabase_schema": "analytics",
+            },
+        ):
+            with patch("app.services.supabase_service.SupabaseService.list_tables") as mock_tables:
+                mock_tables.return_value = {"tables": ["events"], "success": True}
+                result = await list_supabase_tables(
+                    credential_id=credential_id,
+                    current_user=current_user,
+                    db=db,
+                )
+
+        self.assertTrue(result.success)
+        self.assertEqual(result.tables, ["events"])
+        mock_tables.assert_called_once_with(schema="analytics")
+
+    async def test_list_supabase_columns_uses_credential_schema_when_schema_omitted(self) -> None:
+        user_id = uuid.uuid4()
+        credential_id = uuid.uuid4()
+        current_user = MagicMock(id=user_id)
+        credential = Credential(
+            id=credential_id,
+            owner_id=user_id,
+            name="Supabase",
+            type=CredentialType.supabase,
+            encrypted_config="encrypted",
+        )
+        db = AsyncMock()
+        db.execute = AsyncMock(return_value=make_result(credential))
+
+        with patch(
+            "app.api.credentials.decrypt_config",
+            return_value={
+                "supabase_url": "https://example.supabase.co",
+                "supabase_key": "stored-key",
+                "supabase_schema": "analytics",
+            },
+        ):
+            with patch(
+                "app.services.supabase_service.SupabaseService.list_columns"
+            ) as mock_columns:
+                mock_columns.return_value = {"columns": ["id", "event_name"], "success": True}
+                result = await list_supabase_columns(
+                    credential_id=credential_id,
+                    table="events",
+                    current_user=current_user,
+                    db=db,
+                )
+
+        self.assertTrue(result.success)
+        self.assertEqual(result.columns, ["id", "event_name"])
+        mock_columns.assert_called_once_with("events", schema="analytics")
+
     async def test_test_connection_merges_stored_secret_when_editing(self) -> None:
         user_id = uuid.uuid4()
         credential_id = uuid.uuid4()

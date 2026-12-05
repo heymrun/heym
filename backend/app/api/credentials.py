@@ -1792,10 +1792,11 @@ async def list_supabase_tables(
     config = decrypt_config(credential.encrypted_config)
     from app.services.supabase_service import SupabaseService
 
+    effective_schema = (
+        (schema or "").strip() or str(config.get("supabase_schema") or "").strip() or "public"
+    )
     try:
-        result = SupabaseService(config).list_tables(
-            schema=schema or config.get("supabase_schema", "public")
-        )
+        result = SupabaseService(config).list_tables(schema=effective_schema)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -1825,10 +1826,13 @@ async def list_supabase_columns(
     config = decrypt_config(credential.encrypted_config)
     from app.services.supabase_service import SupabaseService
 
+    effective_schema = (
+        (schema or "").strip() or str(config.get("supabase_schema") or "").strip() or "public"
+    )
     try:
         result = SupabaseService(config).list_columns(
             table,
-            schema=schema or config.get("supabase_schema", "public"),
+            schema=effective_schema,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

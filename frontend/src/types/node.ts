@@ -1231,7 +1231,7 @@ export const NODE_DEFINITIONS: Record<NodeType, NodeDefinition> = {
       label: "supabase",
       credentialId: "",
       supabaseOperation: undefined as string | undefined,
-      supabaseSchema: "public",
+      supabaseSchema: "",
       supabaseTable: "",
       supabaseSelectColumns: "*",
       supabaseFilter: "{}",
