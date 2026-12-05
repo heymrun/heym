@@ -8,7 +8,7 @@ import json
 from typing import Any
 
 from app.db.models import CredentialType
-from app.services.k8s_credentials.store import SecretCredential
+from app.services.k8s_credentials.store import SecretCredential, pointer_for
 
 LABEL = "heym.run/credential"
 ANNOTATION_PREFIX = "heym.run/"
@@ -97,6 +97,10 @@ def parse_secret(secret: dict[str, Any]) -> SecretCredential:
         return invalid("missing annotation " + ", ".join(f"heym.run/{k}" for k in missing))
     if len(base["name"]) > 100:
         return invalid("heym.run/name is longer than 100 characters")
+    # credentials.source is String(320); a 63-char namespace and 253-char Secret name
+    # make k8s:<namespace>/<name> 321 characters and fail the whole reconcile pass.
+    if len(pointer_for(namespace, secret_name)) > 320:
+        return invalid("Secret pointer is longer than 320 characters")
     try:
         credential_type = CredentialType(base["type"])
     except ValueError:

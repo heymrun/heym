@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { RefreshCw, Trash2 } from "lucide-vue-next";
+import axios from "axios";
 
 import Button from "@/components/ui/Button.vue";
 import { getK8sCredentials, removeK8sCredential } from "@/services/k8sCredentials";
@@ -44,8 +45,11 @@ async function remove(credential: K8sCredential): Promise<void> {
   try {
     await removeK8sCredential(credential.credential_id);
     await load();
-  } catch {
-    error.value = `Failed to remove ${credential.name}.`;
+  } catch (err) {
+    error.value =
+      axios.isAxiosError(err) && typeof err.response?.data?.detail === "string"
+        ? err.response.data.detail
+        : `Failed to remove ${credential.name}.`;
   } finally {
     removing.value = null;
   }

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import enum
 import json
 import logging
 from typing import Any
@@ -37,10 +38,63 @@ LABEL_SELECTOR = f"{LABEL}=true"
 # re-list also retries Secrets whose owner had not signed in yet.
 RESYNC_SECONDS = 300
 _MAX_BACKOFF_SECONDS = 30.0
+# Admin removal uses a short timeout: a hung GET must not hold the request open, and
+# must not borrow the watch client's long read timeout.
+_PRESENCE_TIMEOUT = httpx.Timeout(5.0, connect=2.0)
 
 
 class SecretsForbiddenError(RuntimeError):
     """The ServiceAccount may not list or watch Secrets. A configuration error."""
+
+
+class SecretPresence(enum.Enum):
+    """Result of asking the API server whether a labelled credential Secret is there."""
+
+    PRESENT = "present"
+    ABSENT = "absent"
+    FORBIDDEN = "forbidden"
+    UNREACHABLE = "unreachable"
+
+
+async def labelled_secret_presence(
+    config: KubeConfig,
+    namespace: str,
+    secret_name: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> SecretPresence:
+    """GET one Secret with a short timeout. Matches what the watch treats as present.
+
+    A Secret counts as present only with ``heym.run/credential: "true"``. 403 means
+    this install has list/watch but not get; the caller falls back to the watch cache.
+    Timeouts, connection errors and 5xx are unreachable: removal cascades to bound
+    vector stores, so the cache must not decide.
+    """
+    path = f"/api/v1/namespaces/{quote(namespace)}/secrets/{quote(secret_name)}"
+    token = config.bearer_token()
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    verify: Any = True if transport is not None else config.ssl_context()
+    try:
+        async with httpx.AsyncClient(
+            base_url=config.server,
+            verify=verify,
+            transport=transport,
+            timeout=_PRESENCE_TIMEOUT,
+            trust_env=False,
+        ) as client:
+            response = await client.get(path, headers=headers)
+    except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+        return SecretPresence.UNREACHABLE
+    if response.status_code == 404:
+        return SecretPresence.ABSENT
+    if response.status_code == 403:
+        return SecretPresence.FORBIDDEN
+    if response.status_code >= 500 or response.status_code != 200:
+        return SecretPresence.UNREACHABLE
+    labels = (response.json().get("metadata") or {}).get("labels") or {}
+    if str(labels.get(LABEL) or "") == "true":
+        return SecretPresence.PRESENT
+    return SecretPresence.ABSENT
 
 
 def load_config() -> KubeConfig:

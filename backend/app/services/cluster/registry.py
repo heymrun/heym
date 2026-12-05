@@ -78,7 +78,10 @@ def credentials_synced(instance: InstanceView, *, now: datetime) -> bool:
 
     Read like liveness: the timestamp is refreshed on every heartbeat while synced, so
     it goes stale when no process of the instance can serve a Secret-backed credential.
-    When the feature is off, every heartbeat counts as synced.
+    When the feature is off, every heartbeat of a process that writes
+    ``credentials_synced_at`` counts as synced. Instances older than migration 151 leave
+    it NULL and so count as not synced. That does not change dispatch:
+    ``is_compatible_with`` already excludes any instance on a different version.
     """
     synced_at = instance.credentials_synced_at
     return synced_at is not None and synced_at >= now - timedelta(seconds=LIVENESS_WINDOW_SECONDS)
