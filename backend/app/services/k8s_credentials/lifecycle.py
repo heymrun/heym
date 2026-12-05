@@ -79,6 +79,11 @@ _watcher: SecretWatcher | None = None
 _leader_task: asyncio.Task[None] | None = None
 
 
+def running_watcher() -> SecretWatcher | None:
+    """The watcher this process started, or None when the feature is off or not started."""
+    return _watcher
+
+
 async def start() -> None:
     """Begin watching. Raises only for a configuration error the API server confirms."""
     global _watcher, _leader_task

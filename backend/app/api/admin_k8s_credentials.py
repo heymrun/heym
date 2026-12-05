@@ -15,10 +15,16 @@ from app.config import settings
 from app.db.models import Credential, User
 from app.db.session import get_db
 from app.services.audit_log import OUTCOME_SUCCESS, audit
-from app.services.k8s_credentials import rows
-from app.services.k8s_credentials.store import store
+from app.services.k8s_credentials import lifecycle, rows
+from app.services.k8s_credentials.store import POINTER_PREFIX, store
+from app.services.k8s_credentials.watcher import SecretPresence, labelled_secret_presence
 
 router = APIRouter()
+
+_SECRET_STILL_THERE = "Its Secret still exists, or this process has not synced yet"
+_API_UNREACHABLE = (
+    "The Kubernetes API could not be reached to confirm the Secret is gone; try again shortly"
+)
 
 
 class K8sCredentialStatusResponse(BaseModel):
@@ -41,6 +47,38 @@ class K8sCredentialsResponse(BaseModel):
     synced_at: datetime | None = None
     last_error: str | None = None
     credentials: list[K8sCredentialStatusResponse] = Field(default_factory=list)
+
+
+def _cache_says_present(source: str) -> bool:
+    """Today's check: refuse while this process's watch still has the Secret, or is unsynced."""
+    return not store.synced or store.get(source) is not None
+
+
+async def _secret_blocks_removal(source: str) -> bool:
+    """Whether removal must be refused. Uses a GET when the feature is on.
+
+    With the feature off the endpoint matches today's cache check and builds no client.
+    On 403 (get not granted) it falls back to the cache. On timeout, connection error or
+    5xx it raises 503 rather than trusting the cache.
+    """
+    if not settings.k8s_credentials:
+        return _cache_says_present(source)
+    watcher = lifecycle.running_watcher()
+    if watcher is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=_API_UNREACHABLE)
+    rest = source.removeprefix(POINTER_PREFIX)
+    namespace, sep, secret_name = rest.partition("/")
+    if not sep or namespace != watcher.namespace or not secret_name:
+        # Only Secrets in the watched namespace with the credential label count as present.
+        return False
+    presence = await labelled_secret_presence(watcher.config, namespace, secret_name)
+    if presence is SecretPresence.PRESENT:
+        return True
+    if presence is SecretPresence.ABSENT:
+        return False
+    if presence is SecretPresence.FORBIDDEN:
+        return _cache_says_present(source)
+    raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=_API_UNREACHABLE)
 
 
 @router.get("", response_model=K8sCredentialsResponse)
@@ -70,7 +108,9 @@ async def remove_unavailable_k8s_credential(
     """Remove the row of a Secret that is gone. Rows are never removed automatically.
 
     Refused while the Secret exists: the row would come straight back on the next sync,
-    and removing it would drop shares and break workflows for nothing.
+    and removing it would drop shares and break workflows for nothing. When the feature
+    is on, presence is confirmed with a GET against the API server (matching the watch),
+    not only this process's cache.
     """
     require_instance_admin(current_user)
     credential = (
@@ -80,11 +120,8 @@ async def remove_unavailable_k8s_credential(
     ).scalar_one_or_none()
     if credential is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Credential not found")
-    if not store.synced or store.get(credential.source or "") is not None:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail="Its Secret still exists, or this process has not synced yet",
-        )
+    if await _secret_blocks_removal(credential.source or ""):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=_SECRET_STILL_THERE)
     await db.delete(credential)
     await db.commit()
     audit(

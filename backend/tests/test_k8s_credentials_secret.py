@@ -75,6 +75,28 @@ class ParseSecretTests(unittest.TestCase):
 
         self.assertEqual(item.problem, "missing annotation heym.run/type, heym.run/owner")
 
+    def test_a_pointer_of_320_characters_is_accepted(self) -> None:
+        """credentials.source is String(320); the longest fit must still become a row."""
+        secret = _secret()
+        secret["metadata"]["namespace"] = "n" * 63
+        secret["metadata"]["name"] = "s" * 252
+
+        item = parse_secret(secret)
+
+        self.assertIsNone(item.problem)
+        self.assertEqual(len(item.pointer), 320)
+
+    def test_a_pointer_of_321_characters_is_invalid(self) -> None:
+        """A 63-char namespace and 253-char name make k8s:<ns>/<name> one over the column."""
+        secret = _secret()
+        secret["metadata"]["namespace"] = "n" * 63
+        secret["metadata"]["name"] = "s" * 253
+
+        item = parse_secret(secret)
+
+        self.assertEqual(item.problem, "Secret pointer is longer than 320 characters")
+        self.assertEqual(item.config, {})
+
     def test_unknown_type_is_refused(self) -> None:
         self.assertIn("not a credential type", parse_secret(_secret(type="nope")).problem or "")
 

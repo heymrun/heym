@@ -7,6 +7,7 @@ Each test owns and removes only its random fixture rows.
 from __future__ import annotations
 
 import asyncio
+import base64
 import uuid
 from unittest import IsolatedAsyncioTestCase
 
@@ -25,6 +26,7 @@ from app.db.models import (
 from app.db.session import async_session_maker, engine
 from app.services.encryption import encrypt_config
 from app.services.k8s_credentials import rows
+from app.services.k8s_credentials.secret import parse_secret
 from app.services.k8s_credentials.store import SecretCredential
 
 
@@ -202,6 +204,36 @@ class ReconcilePostgresTests(IsolatedAsyncioTestCase):
 
         self.assertEqual((status.status, status.detail), (rows.STATUS_INVALID, item.problem))
         self.assertIsNone(await self._row(item.credential_id))
+
+    async def test_an_oversized_pointer_does_not_block_other_secrets(self) -> None:
+        """Without the parse check, inserting a 321-char pointer failed the whole pass."""
+        oversized = parse_secret(
+            {
+                "metadata": {
+                    "name": "s" * 253,
+                    "namespace": "n" * 63,
+                    "annotations": {
+                        "heym.run/name": f"too-long-{self.suffix}",
+                        "heym.run/type": "openai",
+                        "heym.run/owner": self.owner_email,
+                    },
+                },
+                "data": {
+                    "api_key": base64.b64encode(b"sk-never-stored").decode(),
+                },
+            }
+        )
+        valid = self._item()
+        self.assertEqual(oversized.problem, "Secret pointer is longer than 320 characters")
+
+        async with async_session_maker() as db:
+            statuses = await rows.reconcile(db, [oversized, valid])
+
+        self.assertIsNone(await self._row(oversized.credential_id))
+        self.assertIsNotNone(await self._row(valid.credential_id))
+        by_id = {s.credential_id: s for s in statuses}
+        self.assertEqual(by_id[oversized.credential_id].status, rows.STATUS_INVALID)
+        self.assertEqual(by_id[valid.credential_id].status, rows.STATUS_AVAILABLE)
 
     async def test_unknown_share_targets_are_warnings_not_failures(self) -> None:
         item = self._item(
