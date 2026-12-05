@@ -26,6 +26,7 @@ from app.api.deps import get_current_user
 from app.db.models import LLM_CREDENTIAL_TYPES, User
 from app.db.session import get_db
 from app.services.encryption import decrypt_config
+from app.services.llm_provider import is_reasoning_model
 from app.services.llm_trace import LLMTraceContext, record_llm_trace
 
 logger = logging.getLogger(__name__)
@@ -955,8 +956,8 @@ async def run_skill_builder(
                 model=request.model,
                 messages=all_messages,
                 tools=SKILL_BUILDER_TOOLS,
-                temperature=0.3,
                 stream=False,
+                **({} if is_reasoning_model(request.model) else {"temperature": 0.3}),
             )
 
             choice = response.choices[0] if response.choices else None
