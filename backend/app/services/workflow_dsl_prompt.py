@@ -4029,12 +4029,27 @@ Access the saved file downstream: `$saveAudio.id`, `$saveAudio.download_url`
 ```
 
 **Output access**:
-- `$nodeLabel.files` - Array of file metadata objects (getAll only)
-- `$nodeLabel.count` - Number of returned files (getAll only)
-- `$nodeLabel.status` - `"success"`
-- `$nodeLabel.file_id` - UUID of the managed file
-- `$nodeLabel.download_url` - New access token URL (setPassword, setTtl, setMaxDownloads only)
-- `$nodeLabel.shared_team_count` - Number of teams the file is shared with (shareWithMyTeams/unshareWithMyTeams)
+`status` is always `"success"`. A failed operation stops the node with an error (`$nodeLabel.error` on the error handle), so failure branches should use `$nodeLabel.error` on the error handle instead of `status`.
+- All operations:
+  - `$nodeLabel.status` - `"success"`
+  - `$nodeLabel.operation` - Operation name (`"get"`, `"getAll"`, `"downloadUrl"`, `"save"`, `"delete"`, `"setPassword"`, `"setTtl"`, `"setMaxDownloads"`, `"shareWithMyTeams"`, `"unshareWithMyTeams"`)
+- `save`, `get`, `downloadUrl`:
+  - `$nodeLabel.id` - UUID of the file (use this as `driveFileId` in downstream Drive steps)
+  - `$nodeLabel.filename` - File name
+  - `$nodeLabel.mime_type` - MIME type
+  - `$nodeLabel.size_bytes` - File size in bytes
+  - `$nodeLabel.download_url` - Drive download URL
+  - `$nodeLabel.file_base64` - Base64-encoded file content (`get` only, when `driveIncludeBinary` is enabled)
+- `getAll`:
+  - `$nodeLabel.files` - Array of file metadata objects (`id`, `filename`, `mime_type`, `size_bytes`, `download_url`, `metadata`, `created_at`)
+  - `$nodeLabel.count` - Number of returned files
+  - `$nodeLabel.files[0].id` - UUID of the first returned file
+  - `$nodeLabel.files[0].filename` - File name of the first returned file
+- `delete`, `setPassword`, `setTtl`, `setMaxDownloads`, `shareWithMyTeams`, `unshareWithMyTeams`:
+  - `$nodeLabel.file_id` - UUID of the managed file
+  - `$nodeLabel.filename` - File name
+  - `$nodeLabel.download_url` - New access token URL (`setPassword`, `setTtl`, `setMaxDownloads` only)
+  - `$nodeLabel.shared_team_count` - Number of teams the file is shared with (`shareWithMyTeams`, `unshareWithMyTeams` only; `0` after `unshareWithMyTeams`)
 
 **Accessing _generated_files from an Agent node**:
 - `$agentLabel._generated_files` - Array of all generated files

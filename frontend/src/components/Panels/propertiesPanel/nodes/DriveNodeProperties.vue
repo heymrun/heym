@@ -363,53 +363,39 @@ const {
         Output
       </p>
       <div class="text-xs text-muted-foreground space-y-0.5 font-mono">
-        <template v-if="selectedNode.data.driveOperation === 'get'">
-          <div>${{ selectedNode.data.label }}.id - file UUID</div>
+        <template v-if="selectedNode.data.driveOperation === 'get' || selectedNode.data.driveOperation === 'downloadUrl' || selectedNode.data.driveOperation === 'save'">
+          <div>${{ selectedNode.data.label }}.status - "success"</div>
+          <div>${{ selectedNode.data.label }}.operation - "{{ selectedNode.data.driveOperation }}"</div>
+          <div>${{ selectedNode.data.label }}.id - {{ selectedNode.data.driveOperation === 'get' ? 'file UUID' : 'new file UUID' }}</div>
           <div>${{ selectedNode.data.label }}.filename - file name</div>
           <div>${{ selectedNode.data.label }}.mime_type - MIME type</div>
           <div>${{ selectedNode.data.label }}.size_bytes - file size</div>
-          <div>${{ selectedNode.data.label }}.download_url - public download URL</div>
-          <div>${{ selectedNode.data.label }}.file_base64 - base64 content (if enabled)</div>
+          <div>${{ selectedNode.data.label }}.download_url - {{ selectedNode.data.driveOperation === 'get' ? 'public download URL' : 'Drive download URL' }}</div>
+          <div v-if="selectedNode.data.driveOperation === 'get'">
+            ${{ selectedNode.data.label }}.file_base64 - base64 content (if enabled)
+          </div>
         </template>
         <template v-else-if="selectedNode.data.driveOperation === 'getAll'">
+          <div>${{ selectedNode.data.label }}.status - "success"</div>
+          <div>${{ selectedNode.data.label }}.operation - "getAll"</div>
           <div>${{ selectedNode.data.label }}.files - file metadata array</div>
           <div>${{ selectedNode.data.label }}.count - number of files</div>
+          <div>${{ selectedNode.data.label }}.files[0].id - file UUID</div>
           <div>${{ selectedNode.data.label }}.files[0].filename - file name</div>
           <div>${{ selectedNode.data.label }}.files[0].size_bytes - file size</div>
           <div>${{ selectedNode.data.label }}.files[0].download_url - public download URL</div>
         </template>
-        <template v-else-if="selectedNode.data.driveOperation === 'downloadUrl'">
-          <div>${{ selectedNode.data.label }}.id - new file UUID</div>
+        <template v-else-if="['delete', 'setPassword', 'setTtl', 'setMaxDownloads', 'shareWithMyTeams', 'unshareWithMyTeams'].includes(selectedNode.data.driveOperation || '')">
+          <div>${{ selectedNode.data.label }}.status - "success"</div>
+          <div>${{ selectedNode.data.label }}.operation - "{{ selectedNode.data.driveOperation }}"</div>
+          <div>${{ selectedNode.data.label }}.file_id - {{ selectedNode.data.driveOperation === 'delete' ? 'deleted file ID' : 'file ID' }}</div>
           <div>${{ selectedNode.data.label }}.filename - file name</div>
-          <div>${{ selectedNode.data.label }}.mime_type - MIME type</div>
-          <div>${{ selectedNode.data.label }}.size_bytes - file size</div>
-          <div>${{ selectedNode.data.label }}.download_url - Drive download URL</div>
-        </template>
-        <template v-else-if="selectedNode.data.driveOperation === 'save'">
-          <div>${{ selectedNode.data.label }}.id - new file UUID</div>
-          <div>${{ selectedNode.data.label }}.filename - file name</div>
-          <div>${{ selectedNode.data.label }}.mime_type - MIME type</div>
-          <div>${{ selectedNode.data.label }}.size_bytes - file size</div>
-          <div>${{ selectedNode.data.label }}.download_url - Drive download URL</div>
-        </template>
-        <template v-else-if="selectedNode.data.driveOperation === 'delete'">
-          <div>${{ selectedNode.data.label }}.status - "success"</div>
-          <div>${{ selectedNode.data.label }}.file_id - deleted file ID</div>
-        </template>
-        <template v-else-if="selectedNode.data.driveOperation === 'shareWithMyTeams'">
-          <div>${{ selectedNode.data.label }}.status - "success"</div>
-          <div>${{ selectedNode.data.label }}.file_id - file ID</div>
-          <div>${{ selectedNode.data.label }}.shared_team_count - number of teams shared with</div>
-        </template>
-        <template v-else-if="selectedNode.data.driveOperation === 'unshareWithMyTeams'">
-          <div>${{ selectedNode.data.label }}.status - "success"</div>
-          <div>${{ selectedNode.data.label }}.file_id - file ID</div>
-          <div>${{ selectedNode.data.label }}.shared_team_count - 0 after unsharing</div>
-        </template>
-        <template v-else-if="selectedNode.data.driveOperation === 'setPassword' || selectedNode.data.driveOperation === 'setTtl' || selectedNode.data.driveOperation === 'setMaxDownloads'">
-          <div>${{ selectedNode.data.label }}.status - "success"</div>
-          <div>${{ selectedNode.data.label }}.file_id - file ID</div>
-          <div>${{ selectedNode.data.label }}.download_url - new access URL</div>
+          <div v-if="selectedNode.data.driveOperation === 'shareWithMyTeams' || selectedNode.data.driveOperation === 'unshareWithMyTeams'">
+            ${{ selectedNode.data.label }}.shared_team_count - {{ selectedNode.data.driveOperation === 'unshareWithMyTeams' ? '0 after unsharing' : 'number of teams shared with' }}
+          </div>
+          <div v-else-if="selectedNode.data.driveOperation !== 'delete'">
+            ${{ selectedNode.data.label }}.download_url - new access URL
+          </div>
         </template>
         <template v-else>
           <div>Select an operation to see output fields</div>
