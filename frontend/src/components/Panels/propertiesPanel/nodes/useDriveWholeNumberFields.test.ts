@@ -120,4 +120,53 @@ describe("useDriveWholeNumberFields", () => {
     expect(driveMaxDownloadsError.value).toBeNull();
     expect(updateMock).toHaveBeenCalledWith("driveMaxDownloads", 3);
   });
+
+  it("keeps driveTtlHours and driveMaxDownloads error-free when empty until the user types", () => {
+    const node = ref<WorkflowNode>({
+      id: "drive-new-node",
+      type: "drive",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "drive",
+        driveOperation: "setTtl",
+      },
+    });
+    const updateMock = vi.fn((key: string, val: unknown) => {
+      (node.value.data as Record<string, unknown>)[key] = val;
+    });
+
+    const {
+      driveTtlHoursDraft,
+      driveTtlHoursError,
+      handleDriveTtlHoursInput,
+      handleDriveTtlHoursBlur,
+      handleDriveTtlHoursFocus,
+      driveMaxDownloadsDraft,
+      driveMaxDownloadsError,
+      handleDriveMaxDownloadsInput,
+      handleDriveMaxDownloadsBlur,
+      handleDriveMaxDownloadsFocus,
+    } = useDriveWholeNumberFields(node, updateMock);
+
+    expect(driveTtlHoursDraft.value).toBe("");
+    expect(driveTtlHoursError.value).toBeNull();
+    expect(driveMaxDownloadsDraft.value).toBe("");
+    expect(driveMaxDownloadsError.value).toBeNull();
+
+    handleDriveTtlHoursFocus();
+    handleDriveTtlHoursBlur();
+    handleDriveMaxDownloadsFocus();
+    handleDriveMaxDownloadsBlur();
+    expect(driveTtlHoursError.value).toBeNull();
+    expect(driveMaxDownloadsError.value).toBeNull();
+    expect(updateMock).not.toHaveBeenCalled();
+
+    handleDriveTtlHoursFocus();
+    handleDriveTtlHoursInput("0");
+    expect(driveTtlHoursError.value).toBe("TTL (Hours) must be a whole number of 1 or more");
+
+    handleDriveMaxDownloadsFocus();
+    handleDriveMaxDownloadsInput("0");
+    expect(driveMaxDownloadsError.value).toBe("Max Downloads must be a whole number of 1 or more");
+  });
 });

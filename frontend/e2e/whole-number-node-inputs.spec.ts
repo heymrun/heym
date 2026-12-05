@@ -626,3 +626,84 @@ test("Drive whole-number inputs reject decimals and out-of-range values while pr
     await deleteWorkflow(page, workflow.id);
   }
 });
+
+test("Untouched empty Drive Set TTL and Set Max Downloads fields show no error until the user types", async ({
+  page,
+}) => {
+  const workflow = await createWorkflow(
+    page,
+    `Drive Empty Whole Number Inputs Test ${Date.now()}`,
+    [
+      {
+        id: "drive-ttl-empty-node",
+        type: "drive",
+        position: { x: 100, y: 150 },
+        data: {
+          label: "Drive TTL Empty",
+          driveOperation: "setTtl",
+        },
+      },
+      {
+        id: "drive-max-empty-node",
+        type: "drive",
+        position: { x: 350, y: 150 },
+        data: {
+          label: "Drive Max Empty",
+          driveOperation: "setMaxDownloads",
+        },
+      },
+    ],
+  );
+
+  try {
+    await page.goto(`/workflows/${workflow.id}`);
+    await expect(page.locator(".vue-flow__node")).toHaveCount(2);
+
+    const saveButton = page.getByTestId("save-workflow-button");
+    await expect(saveButton).toBeDisabled();
+
+    await page.getByRole("button", { name: "Properties", exact: true }).click();
+
+    // 1. Set TTL with driveTtlHours unset: no error on open or focus + Tab; error appears only after typing
+    await page.locator('.vue-flow__node[data-id="drive-ttl-empty-node"]').click();
+    const driveTtl = page.locator("#drive-ttl-hours");
+    await expect(driveTtl).toBeVisible();
+    await expect(driveTtl).toHaveValue("");
+    await expect(page.getByTestId("drive-ttl-hours-error")).toHaveCount(0);
+
+    await driveTtl.focus();
+    await page.keyboard.press("Tab");
+    await expect(saveButton).toBeDisabled();
+    await expect(page.getByTestId("drive-ttl-hours-error")).toHaveCount(0);
+
+    await driveTtl.click();
+    await driveTtl.pressSequentially("0");
+    await expect(page.getByTestId("drive-ttl-hours-error")).toContainText(
+      "TTL (Hours) must be a whole number of 1 or more",
+    );
+
+    await driveTtl.blur();
+    await expect(driveTtl).toHaveValue("");
+    await expect(page.getByTestId("drive-ttl-hours-error")).toHaveCount(0);
+
+    // 2. Set Max Downloads with driveMaxDownloads unset: no error on open or focus + Tab; error appears only after typing
+    await page.locator('.vue-flow__node[data-id="drive-max-empty-node"]').click();
+    const driveMaxDownloads = page.locator("#drive-max-downloads");
+    await expect(driveMaxDownloads).toBeVisible();
+    await expect(driveMaxDownloads).toHaveValue("");
+    await expect(page.getByTestId("drive-max-downloads-error")).toHaveCount(0);
+
+    await driveMaxDownloads.focus();
+    await page.keyboard.press("Tab");
+    await expect(saveButton).toBeDisabled();
+    await expect(page.getByTestId("drive-max-downloads-error")).toHaveCount(0);
+
+    await driveMaxDownloads.click();
+    await driveMaxDownloads.pressSequentially("0");
+    await expect(page.getByTestId("drive-max-downloads-error")).toContainText(
+      "Max Downloads must be a whole number of 1 or more",
+    );
+  } finally {
+    await deleteWorkflow(page, workflow.id);
+  }
+});
