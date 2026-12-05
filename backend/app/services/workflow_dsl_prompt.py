@@ -3881,14 +3881,14 @@ If `playwrightAuthEnabled` is true, the first item in `playwrightSteps` must be 
   - `label`: Node identifier
   - `driveOperation`: Operation — `"get"` | `"getAll"` | `"downloadUrl"` | `"save"` | `"delete"` | `"setPassword"` | `"setTtl"` | `"setMaxDownloads"` | `"shareWithMyTeams"` | `"unshareWithMyTeams"`
   - `driveFileId`: UUID of the Drive file (supports expressions, e.g. `$agentLabel._generated_files[0].id`; all operations except getAll/downloadUrl/save)
-  - `driveLimit`: Optional max number of files to return (getAll only; omit for no limit)
+  - `driveLimit`: Optional max number of files to return (getAll only; whole number, 0 or more — omit or 0 for no limit)
   - `driveSourceUrl`: URL to fetch and store as a Drive file (downloadUrl only, supports expressions)
   - `driveFilename`: Full filename including extension (save only, supports expressions, e.g. `"1.mp3"` or `$userInput.body.filename`)
   - `driveBase64Content`: Base64 string or data URL to decode and store (save only, supports expressions)
   - `driveIncludeBinary`: Boolean to include base64 file contents in `file_base64` (get only)
   - `drivePassword`: Password string (setPassword only, supports expressions)
-  - `driveTtlHours`: Hours until expiry as integer (setTtl only)
-  - `driveMaxDownloads`: Max download count as integer (setMaxDownloads only)
+  - `driveTtlHours`: Hours until expiry (setTtl only; whole number, 1 or more)
+  - `driveMaxDownloads`: Max download count (setMaxDownloads only; whole number, 1 or more)
 
 **⚠️ FILE FORMAT CONVERSION MOVED**: The `drive` node no longer converts files. Use a `converter` node with `"conversion": "fileConvert"` (section 13b) and pass the Drive file id in `converterFileId`.
 
@@ -4027,12 +4027,27 @@ Access the saved file downstream: `$saveAudio.id`, `$saveAudio.download_url`
 ```
 
 **Output access**:
-- `$nodeLabel.files` - Array of file metadata objects (getAll only)
-- `$nodeLabel.count` - Number of returned files (getAll only)
-- `$nodeLabel.status` - `"deleted"` (delete), `"updated"` (set* operations), or `"success"` (shareWithMyTeams/unshareWithMyTeams)
-- `$nodeLabel.file_id` - UUID of the managed file
-- `$nodeLabel.download_url` - New access token URL (setPassword, setTtl, setMaxDownloads only)
-- `$nodeLabel.shared_team_count` - Number of teams the file is shared with (shareWithMyTeams/unshareWithMyTeams)
+`status` is always `"success"`. A failed operation stops the node with an error (`$nodeLabel.error` on the error handle), so failure branches should use `$nodeLabel.error` on the error handle instead of `status`.
+- All operations:
+  - `$nodeLabel.status` - `"success"`
+  - `$nodeLabel.operation` - Operation name (`"get"`, `"getAll"`, `"downloadUrl"`, `"save"`, `"delete"`, `"setPassword"`, `"setTtl"`, `"setMaxDownloads"`, `"shareWithMyTeams"`, `"unshareWithMyTeams"`)
+- `save`, `get`, `downloadUrl`:
+  - `$nodeLabel.id` - UUID of the file (use this as `driveFileId` in downstream Drive steps)
+  - `$nodeLabel.filename` - File name
+  - `$nodeLabel.mime_type` - MIME type
+  - `$nodeLabel.size_bytes` - File size in bytes
+  - `$nodeLabel.download_url` - Drive download URL
+  - `$nodeLabel.file_base64` - Base64-encoded file content (`get` only, when `driveIncludeBinary` is enabled)
+- `getAll`:
+  - `$nodeLabel.files` - Array of file metadata objects (`id`, `filename`, `mime_type`, `size_bytes`, `download_url`, `metadata`, `created_at`)
+  - `$nodeLabel.count` - Number of returned files
+  - `$nodeLabel.files[0].id` - UUID of the first returned file
+  - `$nodeLabel.files[0].filename` - File name of the first returned file
+- `delete`, `setPassword`, `setTtl`, `setMaxDownloads`, `shareWithMyTeams`, `unshareWithMyTeams`:
+  - `$nodeLabel.file_id` - UUID of the managed file
+  - `$nodeLabel.filename` - File name
+  - `$nodeLabel.download_url` - New access token URL (`setPassword`, `setTtl`, `setMaxDownloads` only)
+  - `$nodeLabel.shared_team_count` - Number of teams the file is shared with (`shareWithMyTeams`, `unshareWithMyTeams` only; `0` after `unshareWithMyTeams`)
 
 **Accessing _generated_files from an Agent node**:
 - `$agentLabel._generated_files` - Array of all generated files

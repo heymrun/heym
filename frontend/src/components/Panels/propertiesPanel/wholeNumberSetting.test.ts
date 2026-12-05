@@ -565,6 +565,51 @@ describe("useWholeNumberSetting composable", () => {
     mcpSetting.handleBlur();
     expect(mcpUpdate).not.toHaveBeenCalled();
   });
+
+  it("does not show an error on untouched empty required fields before typing, but still validates non-empty saved values", () => {
+    const updateMock = vi.fn();
+    const emptyNode = ref<WorkflowNode>({
+      id: "drive-empty",
+      type: "drive",
+      position: { x: 0, y: 0 },
+      data: { label: "Drive", driveOperation: "setTtl" },
+    });
+
+    const setting = useWholeNumberSetting({
+      selectedNode: emptyNode,
+      updateNodeData: updateMock,
+      fieldKey: "driveTtlHours",
+      min: 1,
+      fieldName: "TTL (Hours)",
+    });
+
+    expect(setting.draft.value).toBe("");
+    expect(setting.error.value).toBeNull();
+    expect(updateMock).not.toHaveBeenCalled();
+
+    setting.handleFocus();
+    setting.handleBlur();
+    expect(setting.error.value).toBeNull();
+    expect(updateMock).not.toHaveBeenCalled();
+
+    setting.handleFocus();
+    setting.handleInput("0");
+    expect(setting.error.value).toBe("TTL (Hours) must be a whole number of 1 or more");
+
+    setting.handleBlur();
+    expect(setting.draft.value).toBe("");
+    expect(setting.error.value).toBeNull();
+
+    // Non-empty invalid saved value still surfaces an error on open
+    emptyNode.value = {
+      id: "drive-invalid",
+      type: "drive",
+      position: { x: 0, y: 0 },
+      data: { label: "Drive", driveOperation: "setTtl", driveTtlHours: 0.5 },
+    };
+    expect(setting.draft.value).toBe("0.5");
+    expect(setting.error.value).toBe("TTL (Hours) must be a whole number of 1 or more");
+  });
 });
 
 describe("useIndexedWholeNumberSetting composable", () => {

@@ -187,6 +187,15 @@ export function useWholeNumberSetting<T = number | null>(
     }
   };
 
+  const getInitialError = (formatted: string): string | null => {
+    // Untouched empty fields should not show a red validation error before user input.
+    if (formatted === "") {
+      return null;
+    }
+    const validation = validateWholeNumber(formatted, options);
+    return validation.isValid ? null : validation.error;
+  };
+
   watch(
     [getNodeId, getter],
     ([newId, newSaved], [oldId, oldSaved]) => {
@@ -194,8 +203,7 @@ export function useWholeNumberSetting<T = number | null>(
         baselineValue = newSaved;
         const initialStr = formatSavedValue(newSaved);
         draft.value = initialStr;
-        const validation = validateWholeNumber(initialStr, options);
-        error.value = validation.isValid ? null : validation.error;
+        error.value = getInitialError(initialStr);
         return;
       }
 
@@ -209,8 +217,7 @@ export function useWholeNumberSetting<T = number | null>(
         if (draft.value !== formatted) {
           draft.value = formatted;
         }
-        const validation = validateWholeNumber(formatted, options);
-        error.value = validation.isValid ? null : validation.error;
+        error.value = getInitialError(formatted);
       }
     },
     { immediate: true, flush: "sync" },
