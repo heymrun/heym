@@ -28,9 +28,9 @@ describe("resolveSupabaseSchemaPlaceholder", () => {
     expect(resolveSupabaseSchemaPlaceholder(credentials, undefined)).toBe("public");
   });
 
-  it("falls back to public when the selected credential is not in the list", () => {
+  it('returns "credential default" when the selected credential is not in the list', () => {
     const credentials = [makeSupabaseCredential("cred-1", "analytics")];
-    expect(resolveSupabaseSchemaPlaceholder(credentials, "cred-missing")).toBe("public");
+    expect(resolveSupabaseSchemaPlaceholder(credentials, "cred-missing")).toBe("credential default");
   });
 
   it("returns the selected credential's configured supabase_schema", () => {

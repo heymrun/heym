@@ -12,6 +12,9 @@ export function resolveSupabaseSchemaPlaceholder(
     return "public";
   }
   const matched = credentials.find((cred) => cred.id === trimmedId);
-  const configuredSchema = String(matched?.public_fields?.supabase_schema || "").trim();
+  if (!matched) {
+    return "credential default";
+  }
+  const configuredSchema = String(matched.public_fields?.supabase_schema || "").trim();
   return configuredSchema || "public";
 }
