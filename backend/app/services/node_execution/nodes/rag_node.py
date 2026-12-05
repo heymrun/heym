@@ -313,7 +313,11 @@ def execute(ctx: NodeExecutionContext) -> object:
         reranker_trace_id: str | None = None
         if enable_reranker and reranker_credential_id and results:
             from app.db.models import CredentialType
-            from app.services.reranker import DocumentToRerank, create_reranker_service
+            from app.services.reranker import (
+                CohereRerankError,
+                DocumentToRerank,
+                create_reranker_service,
+            )
 
             reranker_config: dict = {}
             reranker_type = None
@@ -345,12 +349,22 @@ def execute(ctx: NodeExecutionContext) -> object:
                 )
                 reranked = True
             elif reranker_config.get("api_key"):
-                reranker_service = create_reranker_service(reranker_config["api_key"])
-                reranked_results = reranker_service.rerank(
-                    query=query_text,
-                    documents=docs_to_rerank,
-                    top_n=reranker_top_n,
-                )
+                # Only what the credential sets is passed, so one without a base URL or
+                # model builds the service exactly as before.
+                optional = {
+                    key: str(reranker_config[key]).strip()
+                    for key in ("base_url", "model")
+                    if str(reranker_config.get(key) or "").strip()
+                }
+                reranker_service = create_reranker_service(reranker_config["api_key"], **optional)
+                try:
+                    reranked_results = reranker_service.rerank(
+                        query=query_text,
+                        documents=docs_to_rerank,
+                        top_n=reranker_top_n,
+                    )
+                except CohereRerankError as exc:
+                    raise ValueError(f"Reranker failed: {exc}") from exc
                 results = reranked_results
                 reranked = True
 

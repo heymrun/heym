@@ -145,7 +145,9 @@ CREDENTIAL_TYPE_PURPOSE: dict[CredentialType, str] = {
     CredentialType.pgvector: "Embedding key for vectors stored in Heym's Postgres; vector stores",
     CredentialType.grist: "Grist API key and server URL; Grist node",
     CredentialType.rabbitmq: "RabbitMQ connection; RabbitMQ node",
-    CredentialType.cohere: "Cohere API key; RAG reranking, Cohere API over http",
+    CredentialType.cohere: (
+        "Cohere or Cohere-compatible reranker key; RAG reranking, Cohere API over http"
+    ),
     CredentialType.flaresolverr: "FlareSolverr URL; Crawler node",
     CredentialType.google_sheets: (
         "Google OAuth client for Google Sheets; Google Sheets and Google Sheets Trigger nodes, "

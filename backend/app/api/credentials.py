@@ -303,6 +303,15 @@ def merge_credential_config_for_update(
         incoming_api_key = str(incoming_config.get("api_key", "") or "").strip()
         if incoming_api_key:
             merged_config["api_key"] = incoming_api_key
+        # base_url and model are public fields the dialog prefills and resends; a blank
+        # value clears them, an absent one (a key-only rotation) keeps what is stored.
+        for key in ("base_url", "model"):
+            if key in incoming_config:
+                value = str(incoming_config.get(key) or "").strip()
+                if value:
+                    merged_config[key] = value
+                else:
+                    merged_config.pop(key, None)
         return merged_config
 
     if credential_type == CredentialType.opencode:
@@ -758,6 +767,11 @@ def get_public_credential_fields(
         }
     if credential_type == CredentialType.decision:
         return {"base_url": str(config.get("base_url", "")).strip() or None}
+    if credential_type == CredentialType.cohere:
+        return {
+            "base_url": str(config.get("base_url", "") or "").strip() or None,
+            "model": str(config.get("model", "") or "").strip() or None,
+        }
     if credential_type == CredentialType.model_router:
         options = config.get("options")
         option_count = len(options) if isinstance(options, list) else 0
@@ -2723,6 +2737,12 @@ def validate_credential_config(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Cohere credential requires api_key",
+            )
+        base_url = str(config.get("base_url", "") or "").strip()
+        if base_url and not base_url.startswith(("http://", "https://")):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cohere credential base_url must start with http:// or https://",
             )
     elif credential_type == CredentialType.opencode:
         if "api_key" not in config or not str(config["api_key"]).strip():

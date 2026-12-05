@@ -1297,6 +1297,8 @@ class CheckDuplicatesResponse(BaseModel):
 
 class CredentialConfigCohere(BaseModel):
     api_key: str
+    base_url: str | None = None
+    model: str | None = None
 
 
 class VectorStoreItem(BaseModel):

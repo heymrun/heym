@@ -322,6 +322,8 @@ export interface CredentialConfigRabbitmq {
 
 export interface CredentialConfigCohere {
   api_key: string;
+  base_url?: string;
+  model?: string;
 }
 
 export interface CredentialConfigFlaresolverr {
@@ -551,7 +553,7 @@ export const CREDENTIAL_TYPE_LABELS: Record<CredentialType, string> = {
   model_router: "Model Router (Auto Model)",
   grist: "Grist",
   rabbitmq: "RabbitMQ",
-  cohere: "Cohere Reranker",
+  cohere: "Cohere or Custom Reranker",
   flaresolverr: "FlareSolverr",
   google_sheets: "Google Sheets (OAuth2)",
   google_drive: "Google Drive (OAuth2)",
@@ -600,7 +602,7 @@ export const CREDENTIAL_TYPE_DESCRIPTIONS: Record<CredentialType, string> = {
   rag: "Use any OpenAI-compatible embedding endpoint by URL, and pick Qdrant or Postgres (pgvector) as the vector store",
   grist: "Connect to Grist spreadsheet for data operations",
   rabbitmq: "Connect to RabbitMQ for message queue operations",
-  cohere: "Connect to Cohere API for reranking search results",
+  cohere: "Connect to Cohere or a Cohere-compatible endpoint for reranking search results",
   flaresolverr: "Connect to FlareSolverr for web scraping with browser automation",
   google_sheets: "Connect to Google Sheets via OAuth2 — read, write, append, and query spreadsheets",
   google_drive: "Connect to Google Drive via OAuth2 — list, download, update, and delete files",

@@ -15,6 +15,7 @@ from app.services.decision_models import (
     read_decision_usage,
 )
 from app.services.llm_trace import LLMTraceContext, record_llm_trace
+from app.services.ssrf_guard import SsrfBlockedError, build_guarded_http_client, guard_http_url
 
 
 @dataclass
@@ -34,20 +35,29 @@ class DocumentToRerank:
     metadata: dict = field(default_factory=dict)
 
 
+class CohereRerankError(ValueError):
+    """Raised when a Cohere-compatible reranker cannot be reached or answers in another shape."""
+
+
 class CohereRerankerService:
-    def __init__(self, api_key: str):
+    def __init__(self, api_key: str, base_url: str | None = None, model: str | None = None):
         self.api_key = api_key
-        self.base_url = "https://api.cohere.ai/v1"
+        # A custom base URL comes from a credential the user typed, so only it is guarded
+        # and dialled through the pinned client; the default stays on the plain client.
+        self.custom_base_url = (base_url or "").strip().rstrip("/") or None
+        self.base_url = self.custom_base_url or "https://api.cohere.ai/v1"
+        self.model = (model or "").strip() or None
 
     def rerank(
         self,
         query: str,
         documents: list[DocumentToRerank],
         top_n: int | None = None,
-        model: str = "rerank-v3.5",
+        model: str | None = None,
     ) -> list[RerankResult]:
         if not documents:
             return []
+        model = model or self.model or "rerank-v3.5"
 
         if top_n is None:
             top_n = len(documents)
@@ -69,17 +79,26 @@ class CohereRerankerService:
             "return_documents": False,
         }
 
-        with httpx.Client(timeout=30.0) as client:
-            response = client.post(
-                f"{self.base_url}/rerank",
-                headers=headers,
-                json=payload,
-            )
-            response.raise_for_status()
-            data = response.json()
+        url = f"{self.base_url}/rerank"
+        if self.custom_base_url is None:
+            with httpx.Client(timeout=30.0) as client:
+                response = client.post(url, headers=headers, json=payload)
+                response.raise_for_status()
+                data = response.json()
+        else:
+            data = self._post_custom(url, headers, payload)
+
+        if self.custom_base_url is None:
+            raw_results = data.get("results", [])
+        else:
+            # A custom endpoint may ignore top_n or return unsorted results.
+            raw_results = sorted(
+                self._read_custom_results(data, len(documents)),
+                key=lambda item: -item["relevance_score"],
+            )[: max(min(top_n, len(documents)), 0)]
 
         results = []
-        for result in data.get("results", []):
+        for result in raw_results:
             idx = result["index"]
             original_doc = documents[idx]
             results.append(
@@ -94,9 +113,51 @@ class CohereRerankerService:
 
         return results
 
+    def _post_custom(self, url: str, headers: dict, payload: dict) -> Any:
+        try:
+            guard_http_url(url, "reranker endpoint")
+            with build_guarded_http_client(timeout=30.0, follow_redirects=True) as client:
+                response = client.post(url, headers=headers, json=payload)
+                response.raise_for_status()
+                return response.json()
+        except SsrfBlockedError as exc:
+            raise CohereRerankError(str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise CohereRerankError(f"request failed: {exc}") from exc
+        except ValueError as exc:
+            raise CohereRerankError("the endpoint did not return JSON") from exc
 
-def create_reranker_service(api_key: str) -> CohereRerankerService:
-    return CohereRerankerService(api_key=api_key)
+    @staticmethod
+    def _read_custom_results(data: Any, document_count: int) -> list[dict]:
+        """The `results` of a Cohere-shaped answer, or a CohereRerankError naming what is off."""
+        results = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(results, list):
+            raise CohereRerankError("the endpoint answered without a `results` list")
+        seen: set[int] = set()
+        for item in results:
+            index = item.get("index") if isinstance(item, dict) else None
+            if (
+                isinstance(index, bool)
+                or not isinstance(index, int)
+                or not 0 <= index < document_count
+                or index in seen
+            ):
+                raise CohereRerankError(f"the endpoint returned an invalid result index: {index!r}")
+            seen.add(index)
+            score = item.get("relevance_score")
+            if (
+                isinstance(score, bool)
+                or not isinstance(score, (int, float))
+                or not math.isfinite(score)
+            ):
+                raise CohereRerankError(f"the endpoint returned a non-numeric score: {score!r}")
+        return results
+
+
+def create_reranker_service(
+    api_key: str, base_url: str | None = None, model: str | None = None
+) -> CohereRerankerService:
+    return CohereRerankerService(api_key=api_key, base_url=base_url, model=model)
 
 
 DECISION_RERANK_TIMEOUT_SECONDS = 60.0

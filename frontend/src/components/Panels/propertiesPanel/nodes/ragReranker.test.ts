@@ -23,7 +23,7 @@ describe("buildRerankerCredentialOptions", () => {
   it("lists both providers, each labelled", () => {
     expect(buildRerankerCredentialOptions(cohere, decision, undefined)).toEqual([
       { value: "", label: "Select reranker credential..." },
-      { value: "co", label: "CO (Cohere)" },
+      { value: "co", label: "CO (Cohere or Custom)" },
       { value: "dm", label: "DM (Decision Model)" },
       { value: "dm2", label: "DM2 (Decision Model) - shared" },
     ]);
