@@ -81,6 +81,7 @@ Heym Work's Spaces give a team one shared conversation with one AI agent. The co
 - **Each message runs as its author.** A message, sent at once or queued, runs with the access of the person who wrote it: their credentials, workflows, tables and files. Stopping a reply keeps everyone's queued messages and pauses the queue until someone sends again.
 - **Editing continues in a copy.** Editing an earlier message copies the conversation up to that message and continues there. The original conversation stays as it was.
 - **Spend is counted per conversation.** Every model call stores its chat session, so Heym Work adds up a Space's spend from its conversation and the runs it started.
+- **Files remember their conversation.** A file a workflow saves during a run a chat turn started stores that conversation, so a Space lists the files its conversation made.
 
 ## Security Model
 
