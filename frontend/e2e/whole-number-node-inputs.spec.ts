@@ -707,3 +707,90 @@ test("Untouched empty Drive Set TTL and Set Max Downloads fields show no error u
     await deleteWorkflow(page, workflow.id);
   }
 });
+
+test("ClickHouse Limit validates whole numbers >= 0, preserves 0, and keeps focus+Tab clean", async ({
+  page,
+}) => {
+  const workflow = await createWorkflow(
+    page,
+    `ClickHouse Limit Test ${Date.now()}`,
+    [
+      {
+        id: "ch-valid",
+        type: "clickhouse",
+        position: { x: 100, y: 150 },
+        data: {
+          label: "ClickHouse Valid",
+          clickhouseOperation: "getAll",
+          clickhouseLimit: "100",
+        },
+      },
+      {
+        id: "ch-legacy-neg",
+        type: "clickhouse",
+        position: { x: 350, y: 150 },
+        data: {
+          label: "ClickHouse Legacy Neg",
+          clickhouseOperation: "find",
+          clickhouseLimit: "-5",
+        },
+      },
+    ],
+  );
+
+  try {
+    await page.goto(`/workflows/${workflow.id}`);
+    await expect(page.locator(".vue-flow__node")).toHaveCount(2);
+
+    const saveButton = page.getByTestId("save-workflow-button");
+    await expect(saveButton).toBeDisabled();
+    await page.getByRole("button", { name: "Properties", exact: true }).click();
+
+    const panel = page.locator(".properties-panel");
+
+    // 1. Saved legacy negative value opens unchanged with inline error, without enabling Save
+    await page.locator('.vue-flow__node[data-id="ch-legacy-neg"]').click();
+    const limitInput = page.locator("#clickhouse-limit");
+    await expect(limitInput).toBeVisible();
+    await expect(limitInput).toHaveValue("-5");
+    await expect(
+      panel.locator("text=Limit must be empty or a whole number of 0 or more"),
+    ).toBeVisible();
+    await expect(saveButton).toBeDisabled();
+
+    // Focus + Tab does not mark workflow unsaved
+    await limitInput.focus();
+    await page.keyboard.press("Tab");
+    await expect(saveButton).toBeDisabled();
+
+    // 2. Valid node: rejects -5 and 2.9, reverts on blur, accepts 0 and keeps it visible
+    await page.locator('.vue-flow__node[data-id="ch-valid"]').click();
+    await expect(limitInput).toHaveValue("100");
+    await expect(saveButton).toBeDisabled();
+
+    await limitInput.focus();
+    await page.keyboard.press("Tab");
+    await expect(saveButton).toBeDisabled();
+
+    for (const invalid of ["-5", "2.9"]) {
+      await limitInput.click();
+      await limitInput.selectText();
+      await limitInput.pressSequentially(invalid);
+      await expect(
+        panel.locator("text=Limit must be empty or a whole number of 0 or more"),
+      ).toBeVisible();
+      await limitInput.blur();
+      await expect(limitInput).toHaveValue("100");
+    }
+
+    await limitInput.fill("");
+    await limitInput.pressSequentially("0");
+    await expect(limitInput).toHaveValue("0");
+    await expect(
+      panel.locator("text=Limit must be empty or a whole number of 0 or more"),
+    ).toHaveCount(0);
+    await expect(saveButton).toBeEnabled();
+  } finally {
+    await deleteWorkflow(page, workflow.id);
+  }
+});

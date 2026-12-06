@@ -50,9 +50,14 @@ def execute(ctx: NodeExecutionContext) -> object:
         return parsed
 
     def _resolve_limit(default: int = 100) -> int:
-        raw = _resolve("clickhouseLimit", str(default))
+        raw_value = node_data.get("clickhouseLimit")
+        if raw_value is None or (isinstance(raw_value, str) and not raw_value.strip()):
+            return default
+        evaluated = self.evaluate_nonempty_message_template(str(raw_value), inputs, node_id).strip()
+        if not evaluated:
+            return default
         try:
-            return int(float(raw or default))
+            return int(float(evaluated))
         except (TypeError, ValueError):
             return default
 
