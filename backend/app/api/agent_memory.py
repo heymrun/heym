@@ -40,6 +40,7 @@ from app.services.agent_memory_service import (
     remove_conflicting_outgoing_edges_sync,
     run_memory_extraction_llm,
 )
+from app.services.audit_log import audit
 from app.services.credential_access import get_accessible_credential
 from app.services.encryption import decrypt_config
 from app.services.llm_trace import LLMTraceContext
@@ -155,6 +156,14 @@ async def add_memory_node(
     db.add(row)
     await db.flush()
     await db.refresh(row)
+    audit(
+        action="agent_memory.node_create",
+        actor=current_user,
+        target_type="workflow",
+        target_id=workflow_id,
+        canvas_node_id=row.canvas_node_id,
+        memory_node_id=row.id,
+    )
     return _node_to_response(row)
 
 
@@ -194,6 +203,14 @@ async def update_memory_node(
         row.confidence = float(body.confidence)
     await db.flush()
     await db.refresh(row)
+    audit(
+        action="agent_memory.node_update",
+        actor=current_user,
+        target_type="workflow",
+        target_id=workflow_id,
+        canvas_node_id=row.canvas_node_id,
+        memory_node_id=row.id,
+    )
     return _node_to_response(row)
 
 
@@ -219,6 +236,14 @@ async def delete_memory_node(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory node not found")
 
+    audit(
+        action="agent_memory.node_delete",
+        actor=current_user,
+        target_type="workflow",
+        target_id=workflow_id,
+        canvas_node_id=row.canvas_node_id,
+        memory_node_id=memory_node_id,
+    )
     await db.execute(delete(AgentMemoryNode).where(AgentMemoryNode.id == memory_node_id))
     return {"status": "deleted"}
 
@@ -296,6 +321,14 @@ async def add_memory_edge(
 
     await db.run_sync(_after_edge_write)
     await db.refresh(row)
+    audit(
+        action="agent_memory.edge_create",
+        actor=current_user,
+        target_type="workflow",
+        target_id=workflow_id,
+        canvas_node_id=canvas_key,
+        memory_edge_id=row.id,
+    )
     return _edge_to_response(row)
 
 
@@ -352,6 +385,14 @@ async def update_memory_edge(
 
     await db.run_sync(_after_edge_update)
     await db.refresh(row)
+    audit(
+        action="agent_memory.edge_update",
+        actor=current_user,
+        target_type="workflow",
+        target_id=workflow_id,
+        canvas_node_id=row.canvas_node_id,
+        memory_edge_id=row.id,
+    )
     return _edge_to_response(row)
 
 
@@ -377,6 +418,14 @@ async def delete_memory_edge(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory edge not found")
 
+    audit(
+        action="agent_memory.edge_delete",
+        actor=current_user,
+        target_type="workflow",
+        target_id=workflow_id,
+        canvas_node_id=row.canvas_node_id,
+        memory_edge_id=memory_edge_id,
+    )
     # No pruning here: Undo re-creates the edge by looking up its endpoints by
     # entity name, so a manual delete must never also remove a now-isolated
     # endpoint, or Undo gets a 400 ("Source or target entity not found").
@@ -407,7 +456,7 @@ async def ai_insert_memory(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
     await require_workflow_write(db, wf, current_user.id)
 
-    return await insert_memory_text(
+    result = await insert_memory_text(
         db,
         user_id=current_user.id,
         workflow_id=workflow_id,
@@ -418,6 +467,17 @@ async def ai_insert_memory(
         # One insert is one conversation: a fresh, nonempty OpenCode session per request.
         session_id=str(uuid.uuid4()),
     )
+    audit(
+        action="agent_memory.ai_insert",
+        actor=current_user,
+        target_type="workflow",
+        target_id=workflow_id,
+        canvas_node_id=node_id[:128],
+        model=body.model,
+        entities_applied=result.entities_applied,
+        relationships_applied=result.relationships_applied,
+    )
+    return result
 
 
 async def insert_memory_text(
@@ -547,7 +607,17 @@ async def clear_memory_graph(
         )
     )
     await db.flush()
-    return MemoryClearResponse(
+    cleared = MemoryClearResponse(
         deleted_nodes=int(node_result.rowcount or 0),
         deleted_edges=int(edge_result.rowcount or 0),
     )
+    audit(
+        action="agent_memory.clear",
+        actor=current_user,
+        target_type="workflow",
+        target_id=workflow_id,
+        canvas_node_id=canvas_key,
+        deleted_nodes=cleared.deleted_nodes,
+        deleted_edges=cleared.deleted_edges,
+    )
+    return cleared

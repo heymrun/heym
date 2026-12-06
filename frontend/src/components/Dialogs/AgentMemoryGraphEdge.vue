@@ -13,9 +13,26 @@ export const REVEAL_DURATION_MS = 450;
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
 import { BaseEdge, EdgeLabelRenderer, useVueFlow } from "@vue-flow/core";
-import type { EdgeProps } from "@vue-flow/core";
 
-const props = defineProps<EdgeProps>();
+/**
+ * The Vue Flow edge props this edge reads, written out instead of `EdgeProps` so the SFC
+ * compiler needs no package types: Heym Work compiles this dialog from Heym's sources, which have
+ * no node_modules of their own. Vue Flow passes the rest as attributes, which are not used.
+ */
+interface MemoryEdgeProps {
+  id: string;
+  source: string;
+  target: string;
+  sourceX: number;
+  sourceY: number;
+  data?: unknown;
+  style?: unknown;
+  label?: unknown;
+  markerEnd?: string;
+}
+
+defineOptions({ inheritAttrs: false });
+const props = defineProps<MemoryEdgeProps>();
 
 const { findNode } = useVueFlow();
 

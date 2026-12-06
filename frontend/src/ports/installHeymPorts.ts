@@ -6,6 +6,7 @@ import { useClarifyDataTables } from "@/composables/useClarifyDataTables";
 import { useInteractiveVoice } from "@/composables/useInteractiveVoice";
 import { useTextToSpeech } from "@/composables/useTextToSpeech";
 import {
+  agentMemoryPortKey,
   chatFilesPortKey,
   clarifyPortKey,
   credentialsPortKey,
@@ -13,7 +14,7 @@ import {
   voicePortKey,
   type ChatUploadedFile,
 } from "@/ports";
-import { credentialsApi, filesApi, hitlApi } from "@/services/api";
+import { credentialsApi, filesApi, getErrorDetail, hitlApi, workflowApi } from "@/services/api";
 
 async function uploadChatFile(file: File): Promise<ChatUploadedFile> {
   try {
@@ -47,4 +48,5 @@ export function installHeymPorts(app: App, router: Router): void {
   app.provide(clarifyPortKey, { useClarifyDataTables });
   app.provide(credentialsPortKey, credentialsApi);
   app.provide(chatFilesPortKey, { upload: uploadChatFile });
+  app.provide(agentMemoryPortKey, { workflowApi, getErrorDetail });
 }

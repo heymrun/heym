@@ -34,6 +34,8 @@ _DRIVE_FILE_ID = re.compile(
 
 EDIT_WHILE_RUNNING = "Wait for the reply to finish, or stop it, before editing a message."
 EDIT_NOT_FOUND = "Message not found"
+# A fork copies through a question or an answer; only a user message can then be edited.
+FORK_POINT_ROLES = ("user", "assistant")
 
 
 class StoredMessage(Protocol):

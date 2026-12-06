@@ -55,6 +55,8 @@ from app.models.chat_schemas import (
     ConversationResponse,
     ConversationTitleGenerate,
     ConversationUpdate,
+    InstructionsDraftRequest,
+    InstructionsDraftResponse,
     MessageCreate,
     MessageResponse,
     QueuedMessageResponse,
@@ -69,9 +71,11 @@ from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS, stored_attachmen
 from app.services.chat_build_mode import BuildRequest
 from app.services.chat_eval_mode import EVAL_SUITE_SAVED_EVENT
 from app.services.chat_history import INTERRUPTED_TURN_INSTRUCTIONS, messages_for_chat_turn
+from app.services.chat_instructions_draft import draft_instructions, draft_prompt
 from app.services.chat_message_edit import (
     EDIT_NOT_FOUND,
     EDIT_WHILE_RUNNING,
+    FORK_POINT_ROLES,
     carried_attachments,
     messages_from_edit,
 )
@@ -1391,6 +1395,35 @@ async def save_quick_prompts(
     return QuickPromptsResponse(prompts=cleaned)
 
 
+@router.post("/instructions/draft", response_model=InstructionsDraftResponse)
+async def draft_conversation_instructions(
+    body: InstructionsDraftRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> InstructionsDraftResponse:
+    """Write instructions for a team conversation with a model the caller may use.
+
+    Nothing is stored; the answer goes into the caller's form, and Traces keeps the call.
+    """
+    credential = await get_accessible_credential(db, body.credential_id, current_user.id)
+    if credential is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Credential not found")
+    if credential.type not in LLM_CREDENTIAL_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Credential must be an LLM type (OpenAI, Google, or Custom)",
+        )
+    draft = await draft_instructions(
+        credential,
+        current_user.id,
+        body.model,
+        draft_prompt(body.title, body.description, body.team_name, body.current),
+        body.max_chars,
+        str(body.session_id or uuid.uuid4()),
+    )
+    return InstructionsDraftResponse(instructions=draft.instructions, trace_id=draft.trace_id)
+
+
 @router.get("/{conversation_id}", response_model=ConversationDetailResponse)
 async def get_conversation(
     conversation_id: uuid.UUID,
@@ -1478,10 +1511,11 @@ async def fork_conversation(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ConversationForkResponse:
-    """Copy the conversation through one of its user messages into a new conversation.
+    """Copy the conversation through one of its messages into a new conversation.
 
-    The copy keeps the owner, team, source, title and instructions, so an edit can continue
-    there with `edit_message_id` while the original stays as it was.
+    The copy keeps the owner, team, source, title and instructions, so an edit of a user
+    message can continue there with `edit_message_id`, or the conversation can go on from a
+    reply, while the original stays as it was.
     """
     source = await _get_conversation_or_404(conversation_id, current_user.id, db)
     rows = (
@@ -1498,7 +1532,7 @@ async def fork_conversation(
     through = next(
         (index for index, row in enumerate(rows) if row.id == body.through_message_id), None
     )
-    if through is None or rows[through].role != "user":
+    if through is None or rows[through].role not in FORK_POINT_ROLES:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=EDIT_NOT_FOUND)
     fork = DashboardConversation(
         id=uuid.uuid4(),

@@ -5,12 +5,21 @@ import { describe, expect, it, vi } from "vitest";
 import { useClarifyDataTables } from "@/composables/useClarifyDataTables";
 import { useInteractiveVoice } from "@/composables/useInteractiveVoice";
 import { useTextToSpeech } from "@/composables/useTextToSpeech";
-import { clarifyPortKey, credentialsPortKey, hitlPortKey, usePort, voicePortKey } from "@/ports";
+import {
+  agentMemoryPortKey,
+  clarifyPortKey,
+  credentialsPortKey,
+  hitlPortKey,
+  usePort,
+  voicePortKey,
+} from "@/ports";
 import { installHeymPorts } from "@/ports/installHeymPorts";
-import { credentialsApi, hitlApi } from "@/services/api";
+import { credentialsApi, getErrorDetail, hitlApi, workflowApi } from "@/services/api";
 
 vi.mock("@/services/api", () => ({
   credentialsApi: { get: vi.fn(), create: vi.fn(), update: vi.fn() },
+  workflowApi: { getAgentMemoryGraph: vi.fn() },
+  getErrorDetail: vi.fn(),
   hitlApi: {
     inbox: vi.fn(async () => ({ items: [], pending_total: 0 })),
     inboxDecide: vi.fn(async () => ({ request_id: "r-1", status: "accepted" })),
@@ -72,5 +81,11 @@ describe("installHeymPorts", () => {
     const { app } = heymApp();
 
     expect(app.runWithContext(() => usePort(credentialsPortKey))).toBe(credentialsApi);
+  });
+
+  it("gives the agent memory dialog Heym's workflow API", () => {
+    const { app } = heymApp();
+
+    expect(app.runWithContext(() => usePort(agentMemoryPortKey))).toEqual({ workflowApi, getErrorDetail });
   });
 });
