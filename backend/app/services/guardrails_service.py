@@ -261,10 +261,8 @@ def _check_llm_classification(
         # 200-token cap would be spent on reasoning before any JSON is produced.
         # `-chat` variants (e.g. gpt-5-chat-latest) reject reasoning_effort too, so
         # send no sampling or effort parameters for them.
-        if "-chat" in model.lower():
-            sampling_kwargs: dict = {}
-        elif is_reasoning_model(model):
-            sampling_kwargs = {"reasoning_effort": "low"}
+        if is_reasoning_model(model):
+            sampling_kwargs: dict = {} if "-chat" in model.lower() else {"reasoning_effort": "low"}
         else:
             sampling_kwargs = {"temperature": 0, "max_tokens": 200}
         response = client.chat.completions.create(

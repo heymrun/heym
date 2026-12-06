@@ -131,6 +131,16 @@ class CheckGuardrailsTests(unittest.TestCase):
         for name in ("temperature", "max_tokens", "reasoning_effort"):
             self.assertNotIn(name, kwargs)
 
+    def test_non_reasoning_chat_model_keeps_deterministic_sampling(self) -> None:
+        config = GuardrailConfig(enabled=True, categories=[GuardrailCategory.NSFW])
+        client = _mock_client('{"violated": []}')
+        with patch("app.services.guardrails_service.create_openai_client", return_value=client):
+            check_guardrails("hello", config, "openai", "key", model="deepseek-chat")
+        kwargs = client.chat.completions.create.call_args.kwargs
+        self.assertEqual(kwargs["temperature"], 0)
+        self.assertEqual(kwargs["max_tokens"], 200)
+        self.assertNotIn("reasoning_effort", kwargs)
+
     def test_non_reasoning_model_keeps_deterministic_sampling(self) -> None:
         config = GuardrailConfig(enabled=True, categories=[GuardrailCategory.NSFW])
         client = _mock_client('{"violated": []}')
