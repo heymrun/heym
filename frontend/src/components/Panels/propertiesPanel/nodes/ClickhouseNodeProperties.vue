@@ -5,6 +5,7 @@ import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import { useClickhouseLimitField } from "./useClickhouseLimitField";
 
 const {
   workflowStore,
@@ -31,6 +32,14 @@ const {
   clickhouseOperationGroups,
   updateNodeData,
 } = usePropertiesPanelContext();
+
+const {
+  clickhouseLimitDraft,
+  clickhouseLimitError,
+  handleClickhouseLimitInput,
+  handleClickhouseLimitBlur,
+  handleClickhouseLimitFocus,
+} = useClickhouseLimitField(selectedNode, updateNodeData);
 </script>
 
 <template>
@@ -210,15 +219,27 @@ const {
         v-if="['find', 'getAll'].includes(String(selectedNode.data.clickhouseOperation))"
         class="space-y-2"
       >
-        <Label>Limit <span class="text-muted-foreground font-normal">(0 = unlimited)</span></Label>
+        <Label for="clickhouse-limit">Limit <span class="text-muted-foreground font-normal">(0 = unlimited)</span></Label>
         <input
+          id="clickhouse-limit"
           type="number"
           min="0"
-          :value="selectedNode.data.clickhouseLimit ?? '100'"
+          :value="clickhouseLimitDraft"
           placeholder="100"
-          class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          @input="updateNodeData('clickhouseLimit', String(($event.target as HTMLInputElement).value))"
+          :class="[
+            'flex h-9 w-full rounded-md border bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+            clickhouseLimitError ? 'border-destructive focus-visible:ring-destructive' : 'border-input',
+          ]"
+          @focus="handleClickhouseLimitFocus"
+          @input="handleClickhouseLimitInput(($event.target as HTMLInputElement).value)"
+          @blur="handleClickhouseLimitBlur"
         >
+        <p
+          v-if="clickhouseLimitError"
+          class="text-xs text-destructive"
+        >
+          {{ clickhouseLimitError }}
+        </p>
       </div>
 
       <template v-if="selectedNode.data.clickhouseOperation === 'update'">
