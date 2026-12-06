@@ -41,6 +41,7 @@ from app.db.models import (
     DashboardChatQuickPrompts,
     DashboardConversation,
     DashboardMessage,
+    TeamMember,
     User,
 )
 from app.db.session import async_session_maker
@@ -48,6 +49,8 @@ from app.models.chat_schemas import (
     ContextSummaryResponse,
     ConversationCreate,
     ConversationDetailResponse,
+    ConversationFork,
+    ConversationForkResponse,
     ConversationListResponse,
     ConversationResponse,
     ConversationTitleGenerate,
@@ -61,6 +64,7 @@ from app.models.chat_schemas import (
     SendMessageResponse,
 )
 from app.services import chat_task_registry as registry
+from app.services.chat_access import SPACE_CONVERSATION_SOURCE, conversation_access_clause
 from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS, stored_attachments
 from app.services.chat_build_mode import BuildRequest
 from app.services.chat_eval_mode import EVAL_SUITE_SAVED_EVENT
@@ -137,6 +141,8 @@ class ChatTurn:
     # A2A turns: tags this turn's messages with their task, for the task's history.
     a2a_task_id: uuid.UUID | None = None
     interrupted: bool = False
+    # Who wrote the message; the turn runs as this person (None: the worker's user).
+    author_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -230,6 +236,7 @@ def _queued_message_response(item: DashboardChatQueueItem) -> QueuedMessageRespo
         model=item.model,
         attachment_name=names[0] if names else None,
         attachment_names=names,
+        author_user_id=item.author_user_id,
         created_at=item.created_at,
         updated_at=item.updated_at,
     )
@@ -278,6 +285,21 @@ async def _clear_queue_items(
     )
 
 
+async def _stop_queue(db: AsyncSession, conversation: DashboardConversation) -> str:
+    """Clear a solo queue; keep a team's and pause it. Returns the event to publish."""
+    if conversation.team_id is None:
+        await _clear_queue_items(db, conversation.id)
+        return "queue_cleared"
+    latest = await db.execute(
+        select(DashboardMessage.id)
+        .where(DashboardMessage.conversation_id == conversation.id)
+        .order_by(DashboardMessage.created_at.desc())
+        .limit(1)
+    )
+    conversation.queue_paused_by_message_id = latest.scalar_one_or_none()
+    return "queue_paused"
+
+
 @dataclass(frozen=True)
 class SystemPromptParts:
     full_system_prompt: str
@@ -299,6 +321,7 @@ async def _assemble_system_prompt_parts(
     credential_mode: CredentialPromptMode = CredentialPromptMode.ASK_AND_CREATE,
     build_reference: str = "",
     file_rules: str = "",
+    conversation_instructions: str = "",
 ) -> SystemPromptParts:
     """The turn's system prompt, fixed parts first so providers can cache the longest prefix."""
     workflows = await get_workflows_for_user_with_inputs(db, user.id)
@@ -327,6 +350,13 @@ async def _assemble_system_prompt_parts(
             + "\n\nUser preferences / custom instructions (follow these when relevant):\n"
             + user_rules
         )
+    conversation_block = conversation_instructions.strip()
+    if conversation_block:
+        system_prompt += (
+            "\n\nInstructions for this conversation (set for a team that shares it):\n"
+            + conversation_block
+        )
+        user_rules = f"{user_rules}\n\n{conversation_block}".strip()
     if include_attachment_instructions:
         system_prompt = system_prompt + "\n\n" + _ATTACHMENT_ROUTING_INSTRUCTIONS
 
@@ -348,10 +378,14 @@ async def _get_conversation_or_404(
     db: AsyncSession,
     *,
     for_update: bool = False,
+    owner_only: bool = False,
 ) -> DashboardConversation:
+    """A conversation the user may open; `owner_only` for deleting it."""
     query = select(DashboardConversation).where(
         DashboardConversation.id == conversation_id,
-        DashboardConversation.user_id == user_id,
+        DashboardConversation.user_id == user_id
+        if owner_only
+        else conversation_access_clause(user_id),
     )
     if for_update:
         query = query.with_for_update()
@@ -360,6 +394,16 @@ async def _get_conversation_or_404(
     if conversation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
     return conversation
+
+
+async def _require_team_member(db: AsyncSession, team_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    found = await db.execute(
+        select(TeamMember.id).where(TeamMember.team_id == team_id, TeamMember.user_id == user_id)
+    )
+    if found.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="You are not a member of this team"
+        )
 
 
 # Maps an in-progress conversation id to the cancel Event and asyncio task of its
@@ -446,7 +490,18 @@ async def _run_chat_turn(
                 .order_by(DashboardMessage.created_at)
             )
             all_messages = msg_result.scalars().all()
-            history = messages_for_chat_turn(all_messages, interrupted=turn.interrupted)
+            conversation_row = await db.get(DashboardConversation, conv_uuid)
+            author_names: dict[uuid.UUID, str] | None = None
+            if conversation_row is not None and conversation_row.team_id is not None:
+                author_ids = {m.author_user_id for m in all_messages if m.author_user_id}
+                if author_ids:
+                    named = await db.execute(
+                        select(User.id, User.name, User.email).where(User.id.in_(author_ids))
+                    )
+                    author_names = {row.id: row.name or row.email for row in named}
+            history = messages_for_chat_turn(
+                all_messages, interrupted=turn.interrupted, author_names=author_names
+            )
             if len(history) > MAX_DASHBOARD_CHAT_HISTORY:
                 history = history[-MAX_DASHBOARD_CHAT_HISTORY:]
 
@@ -497,6 +552,9 @@ async def _run_chat_turn(
                 credential_mode=turn.credential_mode,
                 build_reference=build.reference() if build is not None else "",
                 file_rules=files.instructions(),
+                conversation_instructions=(
+                    (conversation_row.instructions or "") if conversation_row else ""
+                ),
             )
             if build is not None:
                 build_block = await build.prompt(list(parts.workflows))
@@ -513,7 +571,7 @@ async def _run_chat_turn(
                 parts = replace(
                     parts, full_system_prompt=parts.full_system_prompt + workspace_block
                 )
-            work = await ChatWorkTools.load(db, user)
+            work = await ChatWorkTools.load(db, user, conversation_id=conv_uuid)
             if work is not None:
                 parts = replace(
                     parts, full_system_prompt=parts.full_system_prompt + work.prompt_block()
@@ -696,14 +754,17 @@ async def _run_chat_turn(
             )
             conversation = conv_result.scalar_one_or_none()
             owns_worker = _worker_has_ownership(conv_id)
+            stop_event = "queue_cleared"
             if conversation is not None and owns_worker:
                 conversation.is_running = False
                 conversation.queue_paused_by_message_id = None
-            if owns_worker:
+                await cancel_db.flush()
+                stop_event = await _stop_queue(cancel_db, conversation)
+            elif owns_worker:
                 await _clear_queue_items(cancel_db, conv_uuid)
             await cancel_db.commit()
         if owns_worker:
-            await registry.publish(conv_id, {"type": "queue_cleared"})
+            await registry.publish(conv_id, {"type": stop_event})
         await registry.publish(
             conv_id,
             {
@@ -759,6 +820,7 @@ async def _dequeue_next_turn(conv_id: str, item_id: uuid.UUID | None = None) -> 
             role="user",
             content=user_message_data["content"],
             created_at=message_created_at,
+            author_user_id=item.author_user_id,
         )
         db.add(user_message)
         await db.flush()
@@ -779,6 +841,7 @@ async def _dequeue_next_turn(conv_id: str, item_id: uuid.UUID | None = None) -> 
             attachments=queued_attachments,
             should_generate_title=False,
             build=queued_build,
+            author_id=item.author_user_id,
         )
         queued_item_id = item.id
         await db.delete(item)
@@ -850,7 +913,7 @@ async def _process_chat(
 
     try:
         while turn is not None:
-            result = await _run_chat_turn(conv_id, user_id, turn, public_base_url)
+            result = await _run_chat_turn(conv_id, turn.author_id or user_id, turn, public_base_url)
             if result.stop_worker or result.paused_for_clarification:
                 break
             turn = await _dequeue_next_turn(conv_id)
@@ -925,7 +988,7 @@ async def _process_chat_queue(
         _queue_interrupt_tasks.discard(asyncio.current_task())
         while turn is not None:
             turn_started = True
-            result = await _run_chat_turn(conv_id, user_id, turn, public_base_url)
+            result = await _run_chat_turn(conv_id, turn.author_id or user_id, turn, public_base_url)
             turn_started = False
             if result.stop_worker or result.paused_for_clarification:
                 break
@@ -938,14 +1001,16 @@ async def _process_chat_queue(
             if not turn_started:
                 # Stop can arrive while the previous worker is persisting its partial reply.
                 async with async_session_maker() as cancel_db:
-                    await cancel_db.execute(
-                        sa.update(DashboardConversation)
-                        .where(DashboardConversation.id == uuid.UUID(conv_id))
-                        .values(is_running=False, queue_paused_by_message_id=None)
+                    conversation = await cancel_db.get(
+                        DashboardConversation, uuid.UUID(conv_id), with_for_update=True
                     )
-                    await _clear_queue_items(cancel_db, uuid.UUID(conv_id))
+                    stop_event = "queue_cleared"
+                    if conversation is not None:
+                        conversation.is_running = False
+                        conversation.queue_paused_by_message_id = None
+                        stop_event = await _stop_queue(cancel_db, conversation)
                     await cancel_db.commit()
-                await registry.publish(conv_id, {"type": "queue_cleared"})
+                await registry.publish(conv_id, {"type": stop_event})
             await registry.finish(conv_id)
         return
     except Exception:
@@ -1210,8 +1275,12 @@ async def list_conversations(
     result = await db.execute(
         select(DashboardConversation)
         .where(DashboardConversation.user_id == current_user.id)
-        # A Heym node's chat without history is deleted when its turn ends; never list it.
-        .where(DashboardConversation.source != TEMPORARY_CONVERSATION_SOURCE)
+        # Never list a Heym node's chat without history, nor a Space's shared conversation.
+        .where(
+            DashboardConversation.source.notin_(
+                [TEMPORARY_CONVERSATION_SOURCE, SPACE_CONVERSATION_SOURCE]
+            )
+        )
         .order_by(
             DashboardConversation.is_pinned.desc(),
             DashboardConversation.updated_at.desc(),
@@ -1229,11 +1298,25 @@ async def create_conversation(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ConversationResponse:
-    """Create a new conversation."""
+    """Create a conversation; a Space's is shared with a team its creator belongs to."""
+    shared = body.source == SPACE_CONVERSATION_SOURCE
+    if not shared and (body.team_id is not None or body.instructions is not None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="team_id and instructions need source space",
+        )
+    if shared:
+        if body.team_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="team_id is required"
+            )
+        await _require_team_member(db, body.team_id, current_user.id)
     conversation = DashboardConversation(
         user_id=current_user.id,
         title=body.title or DEFAULT_CONVERSATION_TITLE,
-        source="chat",
+        source=body.source,
+        team_id=body.team_id,
+        instructions=(body.instructions or "").strip() or None,
     )
     db.add(conversation)
     await db.commit()
@@ -1246,9 +1329,12 @@ async def clear_conversations(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Delete all conversations for the current user."""
+    """Delete the current user's conversations; a Space's shared ones stay with the Space."""
     await db.execute(
-        delete(DashboardConversation).where(DashboardConversation.user_id == current_user.id)
+        delete(DashboardConversation).where(
+            DashboardConversation.user_id == current_user.id,
+            DashboardConversation.source != SPACE_CONVERSATION_SOURCE,
+        )
     )
     await db.commit()
     await asyncio.to_thread(delete_all_chat_workspaces, current_user.id)
@@ -1316,7 +1402,7 @@ async def get_conversation(
         select(DashboardConversation)
         .where(
             DashboardConversation.id == conversation_id,
-            DashboardConversation.user_id == current_user.id,
+            conversation_access_clause(current_user.id),
         )
         .options(
             selectinload(DashboardConversation.messages),
@@ -1332,6 +1418,7 @@ async def get_conversation(
         id=conversation.id,
         title=conversation.title,
         source=conversation.source,
+        team_id=conversation.team_id,
         is_pinned=conversation.is_pinned,
         is_running=conversation.is_running,
         has_unread=conversation.has_unread,
@@ -1351,15 +1438,98 @@ async def update_conversation(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ConversationResponse:
-    """Rename a conversation and/or toggle its pin state."""
+    """Rename, pin, or change instructions or team.
+
+    In a team conversation the members may change the title and instructions (a Space's name
+    and settings); pinning and the team stay with the owner.
+    """
     conversation = await _get_conversation_or_404(conversation_id, current_user.id, db)
+    if conversation.user_id != current_user.id and (
+        body.is_pinned is not None or body.team_id is not None
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
     if body.title is not None:
         conversation.title = body.title
     if body.is_pinned is not None:
         conversation.is_pinned = body.is_pinned
+    if body.instructions is not None:
+        conversation.instructions = body.instructions.strip() or None
+    if body.team_id is not None:
+        if conversation.source != SPACE_CONVERSATION_SOURCE:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Only a Space conversation has a team",
+            )
+        await _require_team_member(db, body.team_id, current_user.id)
+        conversation.team_id = body.team_id
     await db.commit()
     await db.refresh(conversation)
     return ConversationResponse.model_validate(conversation)
+
+
+@router.post(
+    "/{conversation_id}/fork",
+    response_model=ConversationForkResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def fork_conversation(
+    conversation_id: uuid.UUID,
+    body: ConversationFork,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ConversationForkResponse:
+    """Copy the conversation through one of its user messages into a new conversation.
+
+    The copy keeps the owner, team, source, title and instructions, so an edit can continue
+    there with `edit_message_id` while the original stays as it was.
+    """
+    source = await _get_conversation_or_404(conversation_id, current_user.id, db)
+    rows = (
+        (
+            await db.execute(
+                select(DashboardMessage)
+                .where(DashboardMessage.conversation_id == conversation_id)
+                .order_by(DashboardMessage.created_at, DashboardMessage.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    through = next(
+        (index for index, row in enumerate(rows) if row.id == body.through_message_id), None
+    )
+    if through is None or rows[through].role != "user":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=EDIT_NOT_FOUND)
+    fork = DashboardConversation(
+        id=uuid.uuid4(),
+        user_id=source.user_id,
+        title=source.title,
+        source=source.source,
+        team_id=source.team_id,
+        instructions=source.instructions,
+        last_credential_id=source.last_credential_id,
+        last_model=source.last_model,
+    )
+    db.add(fork)
+    await db.flush()
+    edited_copy_id = uuid.uuid4()
+    for row in rows[: through + 1]:
+        db.add(
+            DashboardMessage(
+                id=edited_copy_id if row.id == body.through_message_id else uuid.uuid4(),
+                conversation_id=fork.id,
+                role=row.role,
+                content=row.content,
+                created_at=row.created_at,
+                tool_calls=row.tool_calls,
+                author_user_id=row.author_user_id,
+            )
+        )
+    await db.commit()
+    await db.refresh(fork)
+    return ConversationForkResponse(
+        conversation=ConversationResponse.model_validate(fork), edited_message_id=edited_copy_id
+    )
 
 
 @router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -1368,11 +1538,23 @@ async def delete_conversation(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Delete a conversation and all its messages."""
-    conversation = await _get_conversation_or_404(conversation_id, current_user.id, db)
+    """Delete a conversation, its messages and the chat workspace of everyone who wrote in it."""
+    conversation = await _get_conversation_or_404(
+        conversation_id, current_user.id, db, owner_only=True
+    )
+    authors = await db.execute(
+        select(DashboardMessage.author_user_id)
+        .where(
+            DashboardMessage.conversation_id == conversation_id,
+            DashboardMessage.author_user_id.is_not(None),
+        )
+        .distinct()
+    )
+    workspace_owners = {current_user.id, *authors.scalars()}
     await db.delete(conversation)
     await db.commit()
-    await asyncio.to_thread(delete_chat_workspace, current_user.id, conversation_id)
+    for owner_id in workspace_owners:
+        await asyncio.to_thread(delete_chat_workspace, owner_id, conversation_id)
 
 
 def _fallback_title_from_content(content: str) -> str:
@@ -1431,16 +1613,16 @@ async def cancel_conversation_stream(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Signal the in-progress background chat task to stop and clear queued messages."""
+    """Stop the running reply. A solo queue is cleared; a team's is kept and paused."""
     conversation = await _get_conversation_or_404(
         conversation_id, current_user.id, db, for_update=True
     )
     request_chat_cancel(str(conversation_id))
-    await _clear_queue_items(db, conversation_id)
+    event = await _stop_queue(db, conversation)
     if conversation.is_running:
         conversation.is_running = False
     await db.commit()
-    await registry.publish(str(conversation_id), {"type": "queue_cleared"})
+    await registry.publish(str(conversation_id), {"type": event})
 
 
 async def _resolve_build_request(
@@ -1602,6 +1784,7 @@ async def send_message(
             allow_build=build is not None and not build.skill_only,
             allow_skill_write=build is not None and build.skill_only,
             build_target_workflow_id=build.target_workflow_id if build is not None else None,
+            author_user_id=current_user.id,
             created_at=queued_at,
             updated_at=queued_at,
         )
@@ -1616,7 +1799,7 @@ async def send_message(
             select(DashboardConversation)
             .where(
                 DashboardConversation.id == conversation_id,
-                DashboardConversation.user_id == current_user.id,
+                conversation_access_clause(current_user.id),
             )
             .with_for_update()
             .execution_options(populate_existing=True)
@@ -1659,6 +1842,7 @@ async def send_message(
         role="user",
         content=user_message["content"],
         created_at=message_created_at,
+        author_user_id=current_user.id,
     )
     db.add(message)
     conversation.is_running = True
@@ -1719,7 +1903,7 @@ async def _get_queue_item_or_404(
         .where(
             DashboardChatQueueItem.id == item_id,
             DashboardChatQueueItem.conversation_id == conversation_id,
-            DashboardConversation.user_id == user_id,
+            conversation_access_clause(user_id),
         )
     )
     item = result.scalar_one_or_none()
@@ -1744,6 +1928,11 @@ async def update_queued_message(
     """Update a queued message before it starts running."""
     conversation = await _get_conversation_or_404(conversation_id, current_user.id, db)
     item = await _get_queue_item_or_404(conversation_id, item_id, current_user.id, db)
+    if item.author_user_id is not None and item.author_user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the person who sent this message can change it",
+        )
     cleaned = body.content.strip()
     if not cleaned:
         raise HTTPException(
@@ -1940,7 +2129,10 @@ async def get_context_summary(
     )
 
     parts = await _assemble_system_prompt_parts(
-        current_user, db, include_attachment_instructions=False
+        current_user,
+        db,
+        include_attachment_instructions=False,
+        conversation_instructions=conversation.instructions or "",
     )
     breakdown = _context_breakdown(
         base_system_prompt=parts.base_system_prompt

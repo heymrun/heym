@@ -1581,10 +1581,11 @@ class RealPostgresExecutionRecoveryOwnershipTests(unittest.IsolatedAsyncioTestCa
         ):
             await svc._rerun(orphan, workflow)
 
-        # Allow the background registry task to process the finish command enqueued by clear_execution
+        # One drainer at a time, as in production: a drain beside the loop could apply the
+        # finish before the loop commits the start upsert that waited on _rerun's row lock.
+        active_execution_registry._running = False
         active_execution_registry._wake()
-        await asyncio.sleep(0.05)
-        # Drain any residual commands deterministically
+        await asyncio.wait_for(drain_task, timeout=5)
         await active_execution_registry._drain_commands()
 
         async with async_session_maker() as session:

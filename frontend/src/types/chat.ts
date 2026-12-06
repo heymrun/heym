@@ -77,7 +77,9 @@ export interface Conversation {
    * Where the conversation started: the Chat tab, the heym_chat MCP tool, an A2A client, or a
    * workflow's Heym node (Send Chat Message). A Heym node's chat without history is never listed.
    */
-  source: 'chat' | 'mcp' | 'a2a' | 'workflow'
+  source: 'chat' | 'mcp' | 'a2a' | 'workflow' | 'space'
+  /** Set when the conversation is shared with a team (Heym Work's Spaces). */
+  team_id?: string | null
   is_pinned: boolean
   is_running: boolean
   has_unread: boolean
@@ -93,6 +95,8 @@ export interface QueuedMessage {
   attachment_name: string | null
   /** Every attached file's name, in order. */
   attachment_names?: string[]
+  /** Who queued it; in a team conversation the turn runs as this person. */
+  author_user_id?: string | null
   created_at: string
   updated_at: string
 }
@@ -107,6 +111,8 @@ export interface Message {
   workflowPreview?: WorkflowPreview
   evalSuites?: EvalSuitePreview[]
   tool_calls?: ToolCall[]
+  /** Who sent a user message. */
+  author_user_id?: string | null
   created_at: string
 }
 
@@ -119,11 +125,16 @@ export interface ConversationDetail extends Conversation {
 
 export interface ConversationCreate {
   title?: string
+  source?: 'chat' | 'space'
+  team_id?: string
+  instructions?: string
 }
 
 export interface ConversationUpdate {
   title?: string
   is_pinned?: boolean
+  instructions?: string
+  team_id?: string
 }
 
 export interface MessageCreate {

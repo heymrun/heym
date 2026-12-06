@@ -1,0 +1,144 @@
+"""A fork copies the conversation through one user message and leaves the original as it was."""
+
+import unittest
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from fastapi import HTTPException
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from app.api import chats
+from app.config import settings
+from app.db.models import DashboardConversation, DashboardMessage, Team, TeamMember, User
+from app.models.chat_schemas import ConversationFork
+
+
+class ForkTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.engine = create_async_engine(settings.database_url, poolclass=NullPool)
+        try:
+            async with self.engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+        except Exception:
+            await self.engine.dispose()
+            self.skipTest("PostgreSQL database is not reachable")
+        self.db = AsyncSession(self.engine, expire_on_commit=False)
+        self.owner = User(email=f"o-{uuid.uuid4()}@example.com", hashed_password="x", name="O")
+        self.member = User(email=f"m-{uuid.uuid4()}@example.com", hashed_password="x", name="M")
+        self.db.add_all([self.owner, self.member])
+        await self.db.flush()
+        self.team = Team(name="Sales", creator_id=self.owner.id)
+        self.db.add(self.team)
+        await self.db.flush()
+        self.db.add(TeamMember(team_id=self.team.id, user_id=self.member.id))
+        self.conversation = DashboardConversation(
+            user_id=self.owner.id,
+            title="Sales",
+            source="space",
+            team_id=self.team.id,
+            instructions="Space rules",
+        )
+        self.db.add(self.conversation)
+        await self.db.flush()
+        start = datetime.now(timezone.utc) - timedelta(minutes=10)
+        self.messages = [
+            DashboardMessage(
+                id=uuid.uuid4(),
+                conversation_id=self.conversation.id,
+                role=role,
+                content=content,
+                created_at=start + timedelta(minutes=index),
+                author_user_id=author,
+            )
+            for index, (role, content, author) in enumerate(
+                [
+                    ("user", "First", self.owner.id),
+                    ("assistant", "Answer one", None),
+                    ("user", "Second", self.member.id),
+                    ("assistant", "Answer two", None),
+                ]
+            )
+        ]
+        self.db.add_all(self.messages)
+        await self.db.commit()
+
+    async def asyncTearDown(self) -> None:
+        await self.db.execute(
+            DashboardConversation.__table__.delete().where(
+                DashboardConversation.user_id == self.owner.id
+            )
+        )
+        await self.db.delete(self.team)
+        await self.db.delete(self.owner)
+        await self.db.delete(self.member)
+        await self.db.commit()
+        await self.db.close()
+        await self.engine.dispose()
+
+    async def test_member_forks_through_their_message(self) -> None:
+        result = await chats.fork_conversation(
+            self.conversation.id,
+            ConversationFork(through_message_id=self.messages[2].id),
+            self.member,
+            self.db,
+        )
+        fork = await self.db.get(DashboardConversation, result.conversation.id)
+        self.assertEqual(
+            (fork.user_id, fork.team_id, fork.source, fork.instructions, fork.title),
+            (self.owner.id, self.team.id, "space", "Space rules", "Sales"),
+        )
+        copied = (
+            (
+                await self.db.execute(
+                    select(DashboardMessage)
+                    .where(DashboardMessage.conversation_id == fork.id)
+                    .order_by(DashboardMessage.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        self.assertEqual([m.content for m in copied], ["First", "Answer one", "Second"])
+        self.assertEqual(copied[2].id, result.edited_message_id)
+        self.assertEqual(copied[2].author_user_id, self.member.id)
+        original = (
+            (
+                await self.db.execute(
+                    select(DashboardMessage.id).where(
+                        DashboardMessage.conversation_id == self.conversation.id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        self.assertEqual(len(original), 4)
+
+    async def test_an_assistant_message_cannot_be_a_fork_point(self) -> None:
+        with self.assertRaises(HTTPException) as raised:
+            await chats.fork_conversation(
+                self.conversation.id,
+                ConversationFork(through_message_id=self.messages[1].id),
+                self.member,
+                self.db,
+            )
+        self.assertEqual(raised.exception.status_code, 404)
+
+    async def test_outsider_gets_404(self) -> None:
+        outsider = User(email=f"x-{uuid.uuid4()}@example.com", hashed_password="x", name="X")
+        self.db.add(outsider)
+        await self.db.commit()
+        try:
+            with self.assertRaises(HTTPException) as raised:
+                await chats.fork_conversation(
+                    self.conversation.id,
+                    ConversationFork(through_message_id=self.messages[0].id),
+                    outsider,
+                    self.db,
+                )
+            self.assertEqual(raised.exception.status_code, 404)
+        finally:
+            await self.db.delete(outsider)
+            await self.db.commit()

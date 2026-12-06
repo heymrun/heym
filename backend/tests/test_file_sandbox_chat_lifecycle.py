@@ -349,12 +349,31 @@ class DeleteHookTests(IsolatedAsyncioTestCase):
         db = MagicMock()
         db.delete = AsyncMock()
         db.commit = AsyncMock()
+        db.execute = AsyncMock(return_value=MagicMock(scalars=lambda: iter([])))
         with (
             patch.object(chats, "_get_conversation_or_404", AsyncMock(return_value=object())),
             patch.object(chats, "delete_chat_workspace") as remove,
         ):
             await chats.delete_conversation(conversation_id, current_user=user, db=db)
         remove.assert_called_once_with(user.id, conversation_id)
+
+    async def test_deleting_a_shared_conversation_deletes_every_authors_workspace(self) -> None:
+        user = SimpleNamespace(id=uuid.uuid4())
+        member = uuid.uuid4()
+        conversation_id = uuid.uuid4()
+        db = MagicMock()
+        db.delete = AsyncMock()
+        db.commit = AsyncMock()
+        db.execute = AsyncMock(return_value=MagicMock(scalars=lambda: iter([member, user.id])))
+        with (
+            patch.object(chats, "_get_conversation_or_404", AsyncMock(return_value=object())),
+            patch.object(chats, "delete_chat_workspace") as remove,
+        ):
+            await chats.delete_conversation(conversation_id, current_user=user, db=db)
+        self.assertEqual(
+            {call.args for call in remove.call_args_list},
+            {(user.id, conversation_id), (member, conversation_id)},
+        )
 
     async def test_clearing_conversations_deletes_all_workspaces(self) -> None:
         user = SimpleNamespace(id=uuid.uuid4())

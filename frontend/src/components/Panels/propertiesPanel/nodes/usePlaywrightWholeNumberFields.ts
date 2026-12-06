@@ -140,21 +140,24 @@ export function usePlaywrightWholeNumberFields(
 
   function moveStepUp(stepListKey: PlaywrightStepListKey, index: number): void {
     if (index <= 0) return;
-    options.movePlaywrightStepUp(stepListKey, index);
-    aiStepTimeoutByList[stepListKey].moveItem(index, index - 1);
+    aiStepTimeoutByList[stepListKey].moveItem(index, index - 1, () => {
+      options.movePlaywrightStepUp(stepListKey, index);
+    });
   }
 
   function moveStepDown(stepListKey: PlaywrightStepListKey, index: number): void {
     const steps =
       (options.selectedNode.value?.data?.[stepListKey] as PlaywrightStep[] | undefined) ?? [];
     if (index >= steps.length - 1) return;
-    options.movePlaywrightStepDown(stepListKey, index);
-    aiStepTimeoutByList[stepListKey].moveItem(index, index + 1);
+    aiStepTimeoutByList[stepListKey].moveItem(index, index + 1, () => {
+      options.movePlaywrightStepDown(stepListKey, index);
+    });
   }
 
   function removeStep(stepListKey: PlaywrightStepListKey, index: number): void {
-    options.removePlaywrightStep(stepListKey, index);
-    aiStepTimeoutByList[stepListKey].removeItem(index);
+    aiStepTimeoutByList[stepListKey].removeItem(index, () => {
+      options.removePlaywrightStep(stepListKey, index);
+    });
   }
 
   return {

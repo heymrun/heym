@@ -283,8 +283,8 @@ export interface UseIndexedWholeNumberSettingResult {
   handleInput: (index: number, raw: string) => void;
   handleBlur: (index: number) => void;
   handleFocus: (index: number) => void;
-  moveItem: (fromIndex: number, toIndex: number) => void;
-  removeItem: (index: number) => void;
+  moveItem: (fromIndex: number, toIndex: number, mutate?: () => void) => void;
+  removeItem: (index: number, mutate?: () => void) => void;
 }
 
 /**
@@ -296,6 +296,7 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
   const drafts = ref<Record<number, string>>({});
   const errors = ref<Record<number, string | null>>({});
   const baselines: Record<number, unknown> = {};
+  let isInternalUpdate = false;
 
   const getItemRawValue = (index: number): unknown => {
     const items = options.getItems();
@@ -320,15 +321,63 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
     return "";
   };
 
+  const applyItemValue = (index: number, value: T): void => {
+    isInternalUpdate = true;
+    try {
+      options.updateItemValue(index, value);
+    } finally {
+      isInternalUpdate = false;
+    }
+  };
+
   watch(
-    () => options.nodeId?.(),
-    () => {
-      drafts.value = {};
-      errors.value = {};
-      for (const k of Object.keys(baselines)) {
-        delete baselines[Number(k)];
+    () => [
+      options.nodeId?.(),
+      (options.getItems() ?? []).map((item, index) => options.getItemValue(item, index)),
+    ] as const,
+    ([newId, newValues], [oldId, oldValues]) => {
+      if (newId !== oldId) {
+        drafts.value = {};
+        errors.value = {};
+        for (const k of Object.keys(baselines)) {
+          delete baselines[Number(k)];
+        }
+        return;
+      }
+
+      if (isInternalUpdate) {
+        return;
+      }
+
+      const prevValues = oldValues ?? [];
+      const maxLen = Math.max(newValues.length, prevValues.length);
+      const nextDrafts = { ...drafts.value };
+      const nextErrors = { ...errors.value };
+      let changed = false;
+
+      for (let i = 0; i < maxLen; i += 1) {
+        if (newValues[i] !== prevValues[i]) {
+          if (i < newValues.length) {
+            baselines[i] = newValues[i];
+            const formatted = formatItem(i, newValues[i]);
+            nextDrafts[i] = formatted;
+            const validation = validateWholeNumber(formatted, options);
+            nextErrors[i] = formatted === "" || validation.isValid ? null : validation.error;
+          } else {
+            delete nextDrafts[i];
+            delete nextErrors[i];
+            delete baselines[i];
+          }
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        drafts.value = nextDrafts;
+        errors.value = nextErrors;
       }
     },
+    { flush: "sync" },
   );
 
   function getDraft(index: number): string {
@@ -361,12 +410,12 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
       errors.value = { ...errors.value, [index]: validation.error };
       const current = getItemRawValue(index);
       if (current !== baselines[index]) {
-        options.updateItemValue(index, baselines[index] as T);
+        applyItemValue(index, baselines[index] as T);
       }
       return;
     }
     errors.value = { ...errors.value, [index]: null };
-    options.updateItemValue(index, validation.value);
+    applyItemValue(index, validation.value);
   }
 
   function handleBlur(index: number): void {
@@ -381,7 +430,7 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
       drafts.value = { ...drafts.value, [index]: restored };
       const current = getItemRawValue(index);
       if (current !== baseline) {
-        options.updateItemValue(index, baseline as T);
+        applyItemValue(index, baseline as T);
       }
       errors.value = { ...errors.value, [index]: null };
     }
@@ -425,7 +474,15 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
     return next;
   }
 
-  function moveItem(fromIndex: number, toIndex: number): void {
+  function moveItem(fromIndex: number, toIndex: number, mutate?: () => void): void {
+    if (mutate) {
+      isInternalUpdate = true;
+      try {
+        mutate();
+      } finally {
+        isInternalUpdate = false;
+      }
+    }
     drafts.value = swapRecordEntries(drafts.value, fromIndex, toIndex);
     errors.value = swapRecordEntries(errors.value, fromIndex, toIndex);
     const nextBaselines = swapRecordEntries(baselines, fromIndex, toIndex);
@@ -435,7 +492,15 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
     Object.assign(baselines, nextBaselines);
   }
 
-  function removeItem(index: number): void {
+  function removeItem(index: number, mutate?: () => void): void {
+    if (mutate) {
+      isInternalUpdate = true;
+      try {
+        mutate();
+      } finally {
+        isInternalUpdate = false;
+      }
+    }
     drafts.value = removeRecordEntry(drafts.value, index);
     errors.value = removeRecordEntry(errors.value, index);
     const nextBaselines = removeRecordEntry(baselines, index);

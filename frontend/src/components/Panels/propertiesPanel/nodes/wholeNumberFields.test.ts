@@ -261,13 +261,43 @@ describe("usePlaywrightWholeNumberFields", () => {
     setting.handleInput(0, "abc");
     expect(setting.getError(0)).not.toBeNull();
 
-    [items.value[0], items.value[1]] = [items.value[1], items.value[0]];
-    setting.moveItem(0, 1);
+    setting.moveItem(0, 1, () => {
+      [items.value[0], items.value[1]] = [items.value[1], items.value[0]];
+    });
     expect(setting.getDraft(0)).toBe("20");
     expect(setting.getDraft(1)).toBe("abc");
 
-    items.value.splice(0, 1);
-    setting.removeItem(0);
+    setting.removeItem(0, () => {
+      items.value.splice(0, 1);
+    });
     expect(setting.getDraft(0)).toBe("abc");
+  });
+
+  it("syncs aiStepTimeout draft when stored value changes externally (Undo/Redo/collab)", () => {
+    const { node, fields } = setupPlaywright({
+      playwrightSteps: [{ action: "aiStep", aiStepTimeout: 45000 }],
+    });
+
+    expect(fields.getAiStepTimeoutDraft("playwrightSteps", 0)).toBe("45000");
+
+    // Edit to 60000
+    fields.handleAiStepTimeoutFocus("playwrightSteps", 0);
+    fields.handleAiStepTimeoutInput("playwrightSteps", 0, "60000");
+    fields.handleAiStepTimeoutBlur("playwrightSteps", 0);
+    expect(fields.getAiStepTimeoutDraft("playwrightSteps", 0)).toBe("60000");
+
+    // External Undo restores 45000
+    node.value = makeNode("playwright", {
+      playwrightSteps: [{ action: "aiStep", aiStepTimeout: 45000 }],
+    });
+    expect(fields.getAiStepTimeoutDraft("playwrightSteps", 0)).toBe("45000");
+    expect(fields.getAiStepTimeoutError("playwrightSteps", 0)).toBeNull();
+
+    // External Redo restores 60000
+    node.value = makeNode("playwright", {
+      playwrightSteps: [{ action: "aiStep", aiStepTimeout: 60000 }],
+    });
+    expect(fields.getAiStepTimeoutDraft("playwrightSteps", 0)).toBe("60000");
+    expect(fields.getAiStepTimeoutError("playwrightSteps", 0)).toBeNull();
   });
 });

@@ -122,7 +122,7 @@ class WidgetCreateRequest(BaseModel):
     description: str | None = None
     chart_type: str = "bar"
     layout: WidgetLayout = Field(default_factory=WidgetLayout)
-    cache_ttl_seconds: int = Field(default=300, le=CACHE_TTL_MAX_SECONDS)
+    cache_ttl_seconds: int = Field(default=300, ge=0, le=CACHE_TTL_MAX_SECONDS)
     workflow_id: uuid.UUID | None = Field(
         default=None,
         description="For a fileRun widget: the workflow with a File Upload trigger it runs.",
@@ -164,7 +164,7 @@ class WidgetUpdateRequest(BaseModel):
     description: str | None = None
     chart_type: str | None = None
     layout: WidgetLayout | None = None
-    cache_ttl_seconds: int | None = Field(default=None, le=CACHE_TTL_MAX_SECONDS)
+    cache_ttl_seconds: int | None = Field(default=None, ge=0, le=CACHE_TTL_MAX_SECONDS)
     link_dashboard_id: uuid.UUID | None = Field(
         default=None,
         description=(

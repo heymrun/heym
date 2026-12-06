@@ -2,6 +2,7 @@ import ast
 import asyncio
 import base64
 import binascii
+import contextvars
 import copy
 import gc
 import hashlib
@@ -68,6 +69,7 @@ from app.services.expression_evaluator import (
 from app.services.expression_evaluator import (
     is_top_level_ternary_expression as _is_top_level_ternary_expression,
 )
+from app.services.file_origin import files_from_session
 from app.services.file_sandbox.scope import RunFileScope
 from app.services.file_sandbox.tools import FileToolbox
 from app.services.highlight.highlight_builder import build_highlight_payload
@@ -303,11 +305,15 @@ def run_async(coro):
             import concurrent.futures
 
             # Preserve the active Agent/workflow span when we must hop to a worker
-            # thread to host a fresh asyncio.run() loop.
+            # thread to host a fresh asyncio.run() loop, and the caller's context
+            # variables (the chat session generated files are saved under).
             otel_ctx = tracing.capture_context()
+            caller_context = contextvars.copy_context()
 
             def _run_with_otel() -> object:
-                return tracing.run_with_context(otel_ctx, lambda: asyncio.run(coro))
+                return caller_context.run(
+                    tracing.run_with_context, otel_ctx, lambda: asyncio.run(coro)
+                )
 
             with concurrent.futures.ThreadPoolExecutor() as pool:
                 future = pool.submit(_run_with_otel)
@@ -2052,6 +2058,8 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         self.workflow_description = workflow_description
         self.execution_id = execution_id
         self.llm_session_id = llm_session_id or execution_id or str(uuid.uuid4())
+        # Only a session given by the caller (a chat turn) marks the files this run saves.
+        self.file_session_id = llm_session_id
         self.trace_user_id = trace_user_id
         self.actor_user_id = actor_user_id
         self.conversation_history = conversation_history
@@ -7172,7 +7180,18 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         allow_branch_skip: bool = True,
         on_retry: Callable[[NodeResult, int, int], None] | None = None,
     ) -> NodeResult:
-        """Public entry: wrap node execution in an OTel span (no-op when disabled)."""
+        """Public entry: files the node saves carry the run's chat session, if it has one."""
+        with files_from_session(self.file_session_id):
+            return self._execute_node_traced(node_id, inputs, allow_branch_skip, on_retry)
+
+    def _execute_node_traced(
+        self,
+        node_id: str,
+        inputs: dict,
+        allow_branch_skip: bool = True,
+        on_retry: Callable[[NodeResult, int, int], None] | None = None,
+    ) -> NodeResult:
+        """Wrap node execution in an OTel span (no-op when disabled)."""
         if not tracing.is_enabled():
             return self._execute_node_inner(node_id, inputs, allow_branch_skip, on_retry)
 

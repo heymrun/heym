@@ -3217,7 +3217,7 @@ Example:
     "clickhouseOperation": "insert",
     "clickhouseTable": "events",
     "clickhouseInputMode": "raw",
-    "clickhouseData": "[{\\"id\\": \\"{{$json.id}}\\", \\"event\\": \\"signup\\"}]"
+    "clickhouseData": "[{\\"id\\": \\"$input.id\\", \\"event\\": \\"signup\\"}]"
   }
 }
 ```

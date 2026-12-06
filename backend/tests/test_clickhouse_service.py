@@ -266,6 +266,8 @@ class TestClickHouseDslPrompt(unittest.TestCase):
         self.assertIn('"type": "clickhouse"', WORKFLOW_DSL_SYSTEM_PROMPT)
         self.assertIn("clickhouseOperation", WORKFLOW_DSL_SYSTEM_PROMPT)
         self.assertIn("clickhouseQuery", WORKFLOW_DSL_SYSTEM_PROMPT)
+        self.assertIn("$input.id", WORKFLOW_DSL_SYSTEM_PROMPT)
+        self.assertNotIn("{{$json", WORKFLOW_DSL_SYSTEM_PROMPT)
 
 
 class TestClickHouseExecutorBranch(unittest.TestCase):
@@ -512,3 +514,85 @@ class ClickHouseKeyValueTypesTests(unittest.TestCase):
         )
         self.assertEqual(coerced["local"].utcoffset(), dt.timedelta(hours=9))
         self.assertEqual(coerced["kept"].utcoffset(), dt.timedelta(hours=2))
+
+
+class TestClickHouseLimitSql(unittest.TestCase):
+    def _run_and_capture_sql(
+        self, operation: str, limit_value: object, *, omit: bool = False
+    ) -> str:
+        from app.services.clickhouse_service import ClickHouseService
+        from app.services.node_execution.base import NodeExecutionContext
+        from app.services.node_execution.nodes import clickhouse_node
+        from app.services.workflow_executor import WorkflowExecutor
+
+        node_data: dict[str, object] = {
+            "credentialId": "cred-1",
+            "clickhouseOperation": operation,
+            "clickhouseTable": "events",
+            "clickhouseFilter": "{}",
+            "clickhouseSort": "",
+        }
+        if not omit:
+            node_data["clickhouseLimit"] = limit_value
+
+        executor = WorkflowExecutor.__new__(WorkflowExecutor)
+        executor.evaluate_message_template = lambda tpl, inputs, node_id: tpl
+        executor.evaluate_nonempty_message_template = lambda tpl, inputs, node_id: (
+            "0" if tpl == "$input.limit" else tpl
+        )
+
+        mock_client = MagicMock()
+        mock_client.query.return_value = MagicMock(column_names=[], result_rows=[])
+
+        with (
+            patch.object(
+                WorkflowExecutor,
+                "_get_accessible_credential",
+                return_value=MagicMock(encrypted_config="x"),
+            ),
+            patch(
+                "app.services.encryption.decrypt_config",
+                return_value={"host": "h", "database": "d"},
+            ),
+            patch.object(ClickHouseService, "_client", return_value=mock_client),
+        ):
+            clickhouse_node.execute(
+                NodeExecutionContext(
+                    executor=executor,
+                    node_id="node-1",
+                    inputs={},
+                    allow_branch_skip=False,
+                    start_time=0,
+                    node={"id": "node-1", "type": "clickhouse", "data": node_data},
+                    node_type="clickhouse",
+                    node_data=node_data,
+                    node_label="clickhouseNode",
+                )
+            )
+
+        mock_client.query.assert_called_once()
+        return str(mock_client.query.call_args.args[0])
+
+    def test_limit_sql_for_get_all_and_find(self) -> None:
+        cases: list[tuple[str, object, bool, str | None]] = [
+            ("int 0", 0, False, None),
+            ("str 0", "0", False, None),
+            ("expr 0", "$input.limit", False, None),
+            ("missing", None, True, "LIMIT 100"),
+            ("empty str", "", False, "LIMIT 100"),
+            ("null", None, False, "LIMIT 100"),
+            ("int 5", 5, False, "LIMIT 5"),
+            ("str 5", "5", False, "LIMIT 5"),
+            ("neg -1", "-1", False, None),
+            ("float 2.5", "2.5", False, "LIMIT 2"),
+            ("sci 1e2", "1e2", False, "LIMIT 100"),
+            ("alpha abc", "abc", False, "LIMIT 100"),
+        ]
+        for operation in ("getAll", "find"):
+            for label, value, omit, expected_limit in cases:
+                with self.subTest(operation=operation, label=label):
+                    sql = self._run_and_capture_sql(operation, value, omit=omit)
+                    if expected_limit is None:
+                        self.assertNotIn("LIMIT", sql)
+                    else:
+                        self.assertTrue(sql.endswith(expected_limit), msg=f"Unexpected SQL: {sql}")
