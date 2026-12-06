@@ -283,6 +283,8 @@ export interface UseIndexedWholeNumberSettingResult {
   handleInput: (index: number, raw: string) => void;
   handleBlur: (index: number) => void;
   handleFocus: (index: number) => void;
+  moveItem: (fromIndex: number, toIndex: number) => void;
+  removeItem: (index: number) => void;
 }
 
 /**
@@ -385,11 +387,71 @@ export function useIndexedWholeNumberSetting<T = number | null, TItem = unknown>
     }
   }
 
+  function swapRecordEntries<V>(
+    record: Record<number, V>,
+    indexA: number,
+    indexB: number,
+  ): Record<number, V> {
+    if (indexA === indexB) return record;
+    const next: Record<number, V> = { ...record };
+    const hasA = Object.prototype.hasOwnProperty.call(record, indexA);
+    const hasB = Object.prototype.hasOwnProperty.call(record, indexB);
+    if (hasA) {
+      next[indexB] = record[indexA];
+    } else {
+      delete next[indexB];
+    }
+    if (hasB) {
+      next[indexA] = record[indexB];
+    } else {
+      delete next[indexA];
+    }
+    return next;
+  }
+
+  function removeRecordEntry<V>(
+    record: Record<number, V>,
+    removedIndex: number,
+  ): Record<number, V> {
+    const next: Record<number, V> = {};
+    for (const [keyStr, value] of Object.entries(record)) {
+      const key = Number(keyStr);
+      if (key < removedIndex) {
+        next[key] = value;
+      } else if (key > removedIndex) {
+        next[key - 1] = value;
+      }
+    }
+    return next;
+  }
+
+  function moveItem(fromIndex: number, toIndex: number): void {
+    drafts.value = swapRecordEntries(drafts.value, fromIndex, toIndex);
+    errors.value = swapRecordEntries(errors.value, fromIndex, toIndex);
+    const nextBaselines = swapRecordEntries(baselines, fromIndex, toIndex);
+    for (const k of Object.keys(baselines)) {
+      delete baselines[Number(k)];
+    }
+    Object.assign(baselines, nextBaselines);
+  }
+
+  function removeItem(index: number): void {
+    drafts.value = removeRecordEntry(drafts.value, index);
+    errors.value = removeRecordEntry(errors.value, index);
+    const nextBaselines = removeRecordEntry(baselines, index);
+    for (const k of Object.keys(baselines)) {
+      delete baselines[Number(k)];
+    }
+    Object.assign(baselines, nextBaselines);
+  }
+
   return {
     getDraft,
     getError,
     handleInput,
     handleBlur,
     handleFocus,
+    moveItem,
+    removeItem,
   };
 }

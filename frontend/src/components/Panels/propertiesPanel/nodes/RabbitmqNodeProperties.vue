@@ -6,6 +6,7 @@ import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import { useWholeNumberSetting } from "../wholeNumberSetting";
 
 const {
   workflowStore,
@@ -22,6 +23,22 @@ const {
   rabbitmqOperationOptions,
   updateNodeData,
 } = usePropertiesPanelContext();
+
+const {
+  draft: rabbitmqDelayDraft,
+  error: rabbitmqDelayError,
+  handleInput: handleRabbitmqDelayInput,
+  handleBlur: handleRabbitmqDelayBlur,
+  handleFocus: handleRabbitmqDelayFocus,
+} = useWholeNumberSetting<number | null>({
+  selectedNode,
+  updateNodeData,
+  fieldKey: "rabbitmqDelayMs",
+  min: 0,
+  allowEmpty: true,
+  emptyValue: null,
+  fieldName: "Delay (ms)",
+});
 </script>
 
 <template>
@@ -181,14 +198,24 @@ const {
       </div>
 
       <div class="space-y-2">
-        <Label>Delay (ms)</Label>
+        <Label for="rabbitmq-delay-ms">Delay (ms)</Label>
         <Input
+          id="rabbitmq-delay-ms"
           type="number"
-          :model-value="selectedNode.data.rabbitmqDelayMs || ''"
+          :model-value="rabbitmqDelayDraft"
           placeholder="0 (optional)"
           min="0"
-          @update:model-value="updateNodeData('rabbitmqDelayMs', $event ? parseInt($event as string) : undefined)"
+          :error="Boolean(rabbitmqDelayError)"
+          @focus="handleRabbitmqDelayFocus"
+          @update:model-value="handleRabbitmqDelayInput($event)"
+          @blur="handleRabbitmqDelayBlur"
         />
+        <p
+          v-if="rabbitmqDelayError"
+          class="text-xs text-destructive"
+        >
+          {{ rabbitmqDelayError }}
+        </p>
         <p class="text-xs text-muted-foreground">
           x-delay header in milliseconds for delayed message exchange plugin
         </p>
