@@ -990,6 +990,7 @@ class LLMTrace(Base):
         Index("ix_llm_traces_workflow_node_created", "workflow_id", "node_id", "created_at"),
         # Created by migration 023; declared so the retention delete's index is visible here.
         Index("ix_llm_traces_created_at", "created_at"),
+        Index("ix_llm_traces_session_created", "session_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -1019,6 +1020,8 @@ class LLMTrace(Base):
         index=True,
     )
     source: Mapped[str] = mapped_column(String(50), nullable=False)
+    # The chat or run session, so a conversation's spend can be summed (Heym Work Spaces).
+    session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     request_type: Mapped[str] = mapped_column(String(100), nullable=False)
     provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
     model: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -2392,6 +2395,11 @@ class DashboardConversation(Base):
     # tool), "a2a" (an A2A client), "workflow" (a Heym node's Send Chat Message) or
     # "workflow_temp" (the same without chat history: never listed, deleted after its turn).
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="chat")
+    # Set for a conversation shared with a team (Heym Work's Spaces): its members may open it.
+    team_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("teams.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_running: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     has_unread: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -2434,6 +2442,10 @@ class DashboardMessage(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     tool_calls: Mapped[list | None] = mapped_column(JSONB, nullable=True, default=None)
+    # Who sent a user message; a team conversation runs each turn as its author.
+    author_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     # Set on the messages of the turns an A2A task ran, so the task can return its history.
     a2a_task_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -2515,6 +2527,9 @@ class DashboardChatQueueItem(Base):
     )
     build_target_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True, default=None
+    )
+    author_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

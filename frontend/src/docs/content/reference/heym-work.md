@@ -73,6 +73,16 @@ Heym's [Chat tab](../tabs/chat-tab.md#asking-about-heym-work), [`heym_chat` over
 - **Heym Work's skills can read Drive.** A skill Heym Work sends with a Chat message, or puts on an agent with **Use in Workflow**, gets **Drive files** turned on, so its Python can read the person's Drive files, such as the ones attached in Heym Work's Chat. It reads only what that person can open.
 - **Every call is audited.** Heym writes a `work.assistant_call` line to its [audit log](./audit.md) for each call, and Heym Work records the call in its own log.
 
+## Spaces
+
+Heym Work's Spaces give a team one shared conversation with one AI agent. The conversation is a Heym Chat conversation shared with the Space's Heym team.
+
+- **Team members open it.** Members of the team read the conversation, send messages, stop a reply and manage the queue. Only the person who created it deletes it or moves it to another team. Space conversations do not appear in the [Chat tab](../tabs/chat-tab.md).
+- **Each message runs as its author.** A message, sent at once or queued, runs with the access of the person who wrote it: their credentials, workflows, tables and files. Stopping a reply keeps everyone's queued messages and pauses the queue until someone sends again.
+- **Editing continues in a copy.** Editing an earlier message copies the conversation up to that message and continues there. The original conversation stays as it was.
+- **Spend is counted per conversation.** Every model call stores its chat session, so Heym Work adds up a Space's spend from its conversation and the runs it started.
+- **Files remember their conversation.** A file a workflow saves during a run a chat turn started stores that conversation, so a Space lists the files its conversation made.
+
 ## Security Model
 
 - **Every change goes through Heym.** Heym Work reads what it shows from Heym's database, and sends every action to Heym over the key-protected channel, where Heym applies its own access rules. Heym Work keeps its own data in a separate `heym_work` schema.

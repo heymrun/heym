@@ -1844,6 +1844,8 @@ class GeneratedFileResponse(BaseModel):
 
 class FileTeamSharingRequest(BaseModel):
     enabled: bool
+    # Only these teams, each one the owner belongs to; None means every team of the owner.
+    team_ids: list[uuid.UUID] | None = Field(default=None, max_length=50)
 
 
 class FileTeamSharingResponse(BaseModel):

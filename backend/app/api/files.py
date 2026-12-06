@@ -155,13 +155,32 @@ async def _set_file_team_sharing(
     file_id: uuid.UUID,
     owner_id: uuid.UUID,
     enabled: bool,
+    team_ids: list[uuid.UUID] | None = None,
 ) -> int:
+    """Share with every team of the owner, or only `team_ids`; disabling may name teams too."""
     if not enabled:
-        await db.execute(delete(FileTeamShare).where(FileTeamShare.file_id == file_id))
+        statement = delete(FileTeamShare).where(FileTeamShare.file_id == file_id)
+        if team_ids is not None:
+            statement = statement.where(FileTeamShare.team_id.in_(team_ids))
+        await db.execute(statement)
         await db.flush()
-        return 0
+        if team_ids is None:
+            return 0
+        remaining = await db.execute(
+            select(func.count(FileTeamShare.id)).where(FileTeamShare.file_id == file_id)
+        )
+        return int(remaining.scalar() or 0)
 
-    team_ids = await _current_user_team_ids(db, owner_id)
+    owner_team_ids = await _current_user_team_ids(db, owner_id)
+    if team_ids is not None:
+        wanted = set(team_ids)
+        if not wanted <= set(owner_team_ids):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can share a file only with your own teams",
+            )
+        owner_team_ids = [team for team in owner_team_ids if team in wanted]
+    team_ids = owner_team_ids
     if not team_ids:
         count_result = await db.execute(
             select(func.count(FileTeamShare.id)).where(FileTeamShare.file_id == file_id)
@@ -391,6 +410,7 @@ async def update_file_team_sharing(
         file_id=file_id,
         owner_id=user.id,
         enabled=payload.enabled,
+        team_ids=payload.team_ids,
     )
     await db.commit()
     audit(

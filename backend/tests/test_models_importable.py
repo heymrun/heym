@@ -23,6 +23,7 @@ _MODULES = (
     "app.services.global_variable_access",
     "app.services.analytics_metrics",
     "app.services.trace_metrics",
+    "app.services.llm_pricing",
     "app.services.schedule_events",
     "app.services.run_history_list",
     "app.services.run_history_meta",

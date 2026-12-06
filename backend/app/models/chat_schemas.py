@@ -8,9 +8,15 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS
 
+CONVERSATION_INSTRUCTIONS_MAX = 8000
+
 
 class ConversationCreate(BaseModel):
     title: str = "New Chat"
+    # "space": a conversation shared with `team_id` (Heym Work's Spaces).
+    source: Literal["chat", "space"] = "chat"
+    team_id: uuid.UUID | None = None
+    instructions: str | None = Field(default=None, max_length=CONVERSATION_INSTRUCTIONS_MAX)
 
 
 # dashboard_conversations.title is String(255).
@@ -22,6 +28,12 @@ ConversationTitle = Annotated[
 class ConversationUpdate(BaseModel):
     title: ConversationTitle | None = None
     is_pinned: bool | None = None
+    instructions: str | None = Field(default=None, max_length=CONVERSATION_INSTRUCTIONS_MAX)
+    team_id: uuid.UUID | None = None
+
+
+class ConversationFork(BaseModel):
+    through_message_id: uuid.UUID
 
 
 def _coerce_source(value: object) -> object:
@@ -33,6 +45,7 @@ class ConversationResponse(BaseModel):
     id: uuid.UUID
     title: str
     source: str = "chat"
+    team_id: uuid.UUID | None = None
     is_pinned: bool
     is_running: bool
     has_unread: bool
@@ -46,6 +59,12 @@ class ConversationResponse(BaseModel):
 
 class ConversationListResponse(BaseModel):
     conversations: list[ConversationResponse]
+
+
+class ConversationForkResponse(BaseModel):
+    conversation: ConversationResponse
+    # The copy of the message the fork went through, for the edit that follows.
+    edited_message_id: uuid.UUID
 
 
 ToolCallStatus = Literal[
@@ -71,6 +90,7 @@ class MessageResponse(BaseModel):
     content: str
     created_at: datetime
     tool_calls: list[ToolCallRecord] | None = None
+    author_user_id: uuid.UUID | None = None
 
     model_config = {"from_attributes": True}
 
@@ -82,6 +102,7 @@ class QueuedMessageResponse(BaseModel):
     model: str
     attachment_name: str | None = None
     attachment_names: list[str] = Field(default_factory=list)
+    author_user_id: uuid.UUID | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -92,6 +113,7 @@ class ConversationDetailResponse(BaseModel):
     id: uuid.UUID
     title: str
     source: str = "chat"
+    team_id: uuid.UUID | None = None
     is_pinned: bool
     is_running: bool
     has_unread: bool
