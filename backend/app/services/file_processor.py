@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from app.services.csv_utils import dedupe_headers
+from app.services.csv_utils import dedupe_headers, strip_leading_blank_lines
 
 
 def _is_struck_glyph(token: str) -> bool:
@@ -438,6 +438,7 @@ class FileProcessor:
     ) -> list[TextChunk]:
         actual_size = file_size if file_size is not None else len(file_content)
         text = _decode_text(file_content)
+        text = strip_leading_blank_lines(text)
         reader = csv.DictReader(io.StringIO(text, newline=""))
         if reader.fieldnames is not None:
             reader.fieldnames = dedupe_headers(reader.fieldnames)
