@@ -438,6 +438,9 @@ class FileProcessor:
     ) -> list[TextChunk]:
         actual_size = file_size if file_size is not None else len(file_content)
         text = _decode_text(file_content)
+        # DictReader takes the first record as the header, even when it is blank.
+        # Drop whole blank lines only, so a header may still start with a space.
+        text = re.sub(r"\A(?:[ \t]*(?:\r\n|\r|\n))+", "", text)
         reader = csv.DictReader(io.StringIO(text, newline=""))
         if reader.fieldnames is not None:
             reader.fieldnames = dedupe_headers(reader.fieldnames)
