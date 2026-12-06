@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 WORK_TOOL_PREFIX = "work_"
 TOOLS_PATH = "/api/assistant/tools"
 ASSISTANT_TOKEN_HEADER = "X-Heym-Assistant-Token"
+CONVERSATION_HEADER = "X-Heym-Conversation-Id"
 MANIFEST_TIMEOUT_SECONDS = 3.0
 CALL_TIMEOUT_SECONDS = 20.0
 MANIFEST_CACHE_SECONDS = 60.0
@@ -220,16 +221,28 @@ def _error_detail(response: httpx.Response) -> str:
 
 
 async def call_tool(
-    link: WorkLink, user: User, tool: WorkTool, args: dict[str, Any]
+    link: WorkLink,
+    user: User,
+    tool: WorkTool,
+    args: dict[str, Any],
+    *,
+    conversation_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    """Relay one call; Work's refusals and failures come back as `{"error": ...}`."""
+    """Relay one call; Work's refusals and failures come back as `{"error": ...}`.
+
+    `conversation_id` names the chat conversation the call comes from, so Work can tell a
+    call made inside one of its Space conversations.
+    """
     token = mint_assistant_token(user, link.key_hash, long_running=tool.long_running)
     if token is None:
         return {"error": "Heym Work is not available for this account."}
+    headers = _headers(token)
+    if conversation_id is not None:
+        headers[CONVERSATION_HEADER] = str(conversation_id)
     try:
         async with _client(CALL_TIMEOUT_SECONDS) as client:
             response = await client.post(
-                f"{link.work_url}{TOOLS_PATH}/{tool.name}", json=args, headers=_headers(token)
+                f"{link.work_url}{TOOLS_PATH}/{tool.name}", json=args, headers=headers
             )
     except httpx.HTTPError:
         return {"error": DID_NOT_ANSWER}

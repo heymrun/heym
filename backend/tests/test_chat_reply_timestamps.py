@@ -69,7 +69,7 @@ class ChatReplyTimestampTests(IsolatedAsyncioTestCase):
     ) -> tuple[object | None, list[dict], datetime, datetime]:
         conv_id = str(uuid.uuid4())
         user_id = uuid.uuid4()
-        conversation = MagicMock(is_running=True)
+        conversation = MagicMock(is_running=True, team_id=None)
         credential = MagicMock(id=uuid.uuid4())
         db = AsyncMock()
         db.add = MagicMock()

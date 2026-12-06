@@ -1,6 +1,7 @@
 """Keep interrupted requests as context without treating them as pending work."""
 
-from collections.abc import Sequence
+import uuid
+from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 INTERRUPTED_TURN_INSTRUCTIONS = """
@@ -26,10 +27,22 @@ class HistoryMessage(Protocol):
 
 
 def messages_for_chat_turn(
-    messages: Sequence[HistoryMessage], *, interrupted: bool = False
+    messages: Sequence[HistoryMessage],
+    *,
+    interrupted: bool = False,
+    author_names: Mapping[uuid.UUID, str] | None = None,
 ) -> list[dict[str, str]]:
-    """Demote the interrupted user request to context while preserving earlier history."""
-    history = [{"role": message.role, "content": message.content} for message in messages]
+    """Demote the interrupted user request to context while preserving earlier history.
+
+    `author_names` is given for a team conversation: each user message then says who wrote it.
+    """
+    history: list[dict[str, str]] = []
+    for message in messages:
+        content = message.content
+        author = getattr(message, "author_user_id", None)
+        if author_names and message.role == "user" and author in author_names:
+            content = f"{author_names[author]} wrote:\n{content}"
+        history.append({"role": message.role, "content": content})
     user_indices = [index for index, message in enumerate(history) if message["role"] == "user"]
     if interrupted and len(user_indices) >= 2:
         index = user_indices[-2]

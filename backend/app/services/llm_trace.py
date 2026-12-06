@@ -21,7 +21,7 @@ class LLMTraceContext:
     node_id: str | None = None
     node_label: str | None = None
     source: str = "workflow"
-    # Provider request correlation only; this is not a credential or a persisted trace ID.
+    # Provider request correlation, also stored on the trace; never a credential.
     session_id: str | None = None
     # Set when a Model Router chose the model. `credential_id` above stays the
     # credential that actually served the request.
@@ -66,6 +66,7 @@ def record_llm_trace(
                 router_label=context.router_label,
                 workflow_id=context.workflow_id,
                 source=context.source,
+                session_id=(context.session_id or "")[:64] or None,
                 request_type=request_type,
                 provider=provider,
                 model=model,
