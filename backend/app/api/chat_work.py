@@ -8,6 +8,7 @@ Heym issued a token to Work for it.
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,17 +48,27 @@ _UNREACHABLE = (
 class ChatWorkTools:
     """The `work_*` tools of one turn, or only a note that Work did not answer."""
 
-    def __init__(self, *, user: User, link: WorkLink, manifest: WorkManifest | None) -> None:
+    def __init__(
+        self,
+        *,
+        user: User,
+        link: WorkLink,
+        manifest: WorkManifest | None,
+        conversation_id: uuid.UUID | None = None,
+    ) -> None:
         self.user = user
         self.link = link
         self.manifest = manifest
+        self.conversation_id = conversation_id
         tools = manifest.tools if manifest is not None else ()
         self._by_name: dict[str, WorkTool] = {
             f"{WORK_TOOL_PREFIX}{tool.name}": tool for tool in tools
         }
 
     @classmethod
-    async def load(cls, db: AsyncSession, user: User) -> ChatWorkTools | None:
+    async def load(
+        cls, db: AsyncSession, user: User, conversation_id: uuid.UUID | None = None
+    ) -> ChatWorkTools | None:
         """The turn's Work tools; None when Work is not linked or offers this user nothing.
 
         An optional integration never breaks a chat turn: a failure here leaves the turn
@@ -75,7 +86,7 @@ class ChatWorkTools:
             return None
         if state.manifest is None and not state.unreachable:
             return None
-        return cls(user=user, link=link, manifest=state.manifest)
+        return cls(user=user, link=link, manifest=state.manifest, conversation_id=conversation_id)
 
     def prompt_block(self) -> str:
         """Work's guidance for the model, or the note that Work did not answer."""
@@ -112,7 +123,9 @@ class ChatWorkTools:
     ) -> BuildToolOutcome:
         """Relay one call to Work and audit it."""
         tool = self._by_name[name]
-        result = await call_tool(self.link, self.user, tool, args)
+        result = await call_tool(
+            self.link, self.user, tool, args, conversation_id=self.conversation_id
+        )
         error = result.get("error")
         audit(
             action="work.assistant_call",

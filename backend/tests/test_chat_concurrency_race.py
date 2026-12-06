@@ -392,9 +392,14 @@ class DashboardChatConcurrencyRaceTests(unittest.IsolatedAsyncioTestCase):
                 old_cancelled.set()
                 await allow_old_finish.wait()
                 async with async_session_maker() as db:
+                    # Stamped by the app clock, as the real cancel path does; the database
+                    # clock can run ahead of it and would sort this after the next message.
                     db.add(
                         DashboardMessage(
-                            conversation_id=self.conv_id, role="assistant", content="Partial reply"
+                            conversation_id=self.conv_id,
+                            role="assistant",
+                            content="Partial reply",
+                            created_at=datetime.now(timezone.utc),
                         )
                     )
                     await db.commit()
