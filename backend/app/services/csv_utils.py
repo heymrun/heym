@@ -1,3 +1,18 @@
+import re
+
+_LEADING_BLANK_LINES = re.compile(r"\A(?:[ \t]*(?:\r\n|\r|\n))+")
+
+
+def strip_leading_blank_lines(text: str) -> str:
+    """Drop whole blank lines before the CSV header.
+
+    ``csv.DictReader`` takes the first record as the header even when it is
+    blank. Only whole blank lines are removed, so a header may still start
+    with a space.
+    """
+    return _LEADING_BLANK_LINES.sub("", text)
+
+
 def dedupe_headers(header: list[str]) -> list[str]:
     """Make duplicate header names unique (``a, a`` -> ``a, a_2``).
 

@@ -266,11 +266,16 @@ class ProcessCsvTests(unittest.TestCase):
         self.assertEqual(chunks[0].text, "name: Bob | age: 25")
 
     def test_leading_blank_lines_before_header_are_ignored(self) -> None:
-        for prefix in (b"\n", b"\r\n", b"  \n\n"):
+        for prefix in (b"\n", b"\r\n", b"\r", b"  \n\n", b"\t\n"):
             with self.subTest(prefix=prefix):
                 chunks = FileProcessor().process_csv(prefix + b"name,age\nBob,3", "people.csv")
 
                 self.assertEqual([chunk.text for chunk in chunks], ["name: Bob | age: 3"])
+
+    def test_header_starting_with_space_is_kept(self) -> None:
+        chunks = FileProcessor().process_csv(b" name,age\nBob,3", "people.csv")
+
+        self.assertEqual([chunk.text for chunk in chunks], [" name: Bob | age: 3"])
 
 
 class ProcessJsonTests(unittest.TestCase):

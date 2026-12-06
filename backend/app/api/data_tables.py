@@ -45,6 +45,7 @@ from app.models.schemas import (
     DataTableUpdate,
 )
 from app.services.audit_log import audit
+from app.services.csv_utils import strip_leading_blank_lines
 from app.services.data_table_access import (
     PERMISSION_READ,
     get_data_table_with_permission,
@@ -1190,9 +1191,7 @@ async def import_csv(
     except UnicodeDecodeError:
         text = content.decode("latin-1")
 
-    # DictReader takes the first record as the header, even when it is blank.
-    # Drop whole blank lines only, so a header may still start with a space.
-    text = re.sub(r"\A(?:[ \t]*(?:\r\n|\r|\n))+", "", text)
+    text = strip_leading_blank_lines(text)
     reader = csv.DictReader(io.StringIO(text, newline=""))
     imported = 0
     errors: list[dict] = []
