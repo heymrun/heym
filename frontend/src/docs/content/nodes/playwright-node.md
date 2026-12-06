@@ -19,7 +19,7 @@ The **Playwright** node automates browser interactions with configurable steps. 
 | `playwrightCode` | string | Custom Playwright Python used when Mode is Run Code. Runs in the hardened sandbox and is **disabled by default** — see the security note below |
 | `playwrightHeadless` | boolean | Run headless (default: true) |
 | `playwrightStealth` | boolean | Opt-in Steps-mode setting that reduces common Playwright automation signals (default: false). Properties Panel label: Reduce automation flags |
-| `playwrightTimeout` | number | Timeout in ms (default: 30000) |
+| `playwrightTimeout` | number | Timeout in ms, from 5000 to 120000 (default: 30000) |
 | `playwrightCaptureNetwork` | boolean | Capture JSON responses, headers, cookies, and browser storage |
 | `playwrightAuthEnabled` | boolean | Restore browser auth from cookies/storageState before running steps |
 | `playwrightAuthStateExpression` | string | Expression or JSON that resolves to Playwright `storageState` or raw `cookies[]` |
@@ -62,7 +62,7 @@ The **aiStep** action uses an LLM to analyze the page HTML (and optionally a scr
 | `model` | Searchable list of models from the selected LLM credential |
 | `saveStepsForFuture` | Cache generated steps for next runs (avoids LLM call) |
 | `sendScreenshot` | Send screenshot to LLM for visual elements |
-| `aiStepTimeout` | Timeout for LLM call in ms (default 30000) |
+| `aiStepTimeout` | Timeout for LLM call in ms, from 5000 to 300000 (default 30000) |
 
 ### AI Auto Heal
 
