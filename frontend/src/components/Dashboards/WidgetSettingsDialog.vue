@@ -1,20 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { onMounted, onUnmounted } from "vue";
 import { X } from "lucide-vue-next";
 
-import type {
-  DashboardSummary,
-  DashboardWidget,
-  HitlFilter,
-  WidgetUpdateRequest,
-} from "@/types/dashboard";
+import type { DashboardSummary, DashboardWidget } from "@/types/dashboard";
 import HitlFilterFields from "@/components/Dashboards/HitlFilterFields.vue";
-import { sameFilter } from "@/components/Dashboards/hitlFilter";
+import {
+  CACHE_TTL_MAX_SECONDS,
+  useWidgetSettingsForm,
+} from "@/components/Dashboards/useWidgetSettingsForm";
 import Button from "@/components/ui/Button.vue";
 import Input from "@/components/ui/Input.vue";
 import Select from "@/components/ui/Select.vue";
-import { responseDetail } from "@/lib/responseDetail";
-import { dashboardApi } from "@/services/api";
 
 const props = defineProps<{
   widget: DashboardWidget;
@@ -39,68 +35,27 @@ function onKeydown(event: KeyboardEvent): void {
 onMounted(() => window.addEventListener("keydown", onKeydown, true));
 onUnmounted(() => window.removeEventListener("keydown", onKeydown, true));
 
-const title = ref(props.widget.title);
-const description = ref(props.widget.description ?? "");
-const cacheTtlSeconds = ref(props.widget.cache_ttl_seconds);
-
-const isTable = computed<boolean>(() => props.widget.chart_type === "table");
-const isHitl = computed<boolean>(() => props.widget.chart_type === "hitl");
-const hitlFilter = ref<HitlFilter | null>(props.widget.hitl_filter ?? null);
-const saving = ref(false);
-const saveError = ref<string | null>(null);
-const linkDashboardId = ref<string | undefined>(props.widget.link_dashboard_id ?? undefined);
-const linkRecordField = ref(props.widget.link_record_field ?? "");
-const linkLabelField = ref(props.widget.link_label_field ?? "");
-const linkOptions = computed(() => {
-  const options = props.dashboards.map((dashboard) => ({ value: dashboard.id, label: dashboard.name }));
-  const current = props.widget.link_dashboard_id;
-  // Keep a link to a dashboard the editor can no longer open visible, so it can be removed.
-  if (current && !options.some((option) => option.value === current)) {
-    options.push({ value: current, label: "A dashboard you cannot open" });
-  }
-  return options;
+const {
+  title,
+  description,
+  cacheTtlSeconds,
+  cacheTtlError,
+  isTable,
+  isHitl,
+  hitlFilter,
+  saving,
+  saveError,
+  linkDashboardId,
+  linkRecordField,
+  linkLabelField,
+  linkOptions,
+  canSave,
+  save,
+} = useWidgetSettingsForm({
+  widget: props.widget,
+  dashboards: props.dashboards,
+  onSaved: (saved) => emit("saved", saved),
 });
-const canSave = computed<boolean>(
-  () => !isTable.value || !linkDashboardId.value || Boolean(linkRecordField.value.trim()),
-);
-
-function linkUpdate(): WidgetUpdateRequest {
-  if (!isTable.value) return {};
-  if (!linkDashboardId.value) {
-    return props.widget.link_dashboard_id ? { link_dashboard_id: null } : {};
-  }
-  return {
-    link_dashboard_id: linkDashboardId.value,
-    link_record_field: linkRecordField.value.trim(),
-    link_label_field: linkLabelField.value.trim() || null,
-  };
-}
-
-// Sent only when it changed, so an editor who cannot see the chosen workflow can save the rest.
-function hitlUpdate(): WidgetUpdateRequest {
-  if (!isHitl.value || sameFilter(hitlFilter.value, props.widget.hitl_filter ?? null)) return {};
-  return { hitl_filter: hitlFilter.value };
-}
-
-async function save(): Promise<void> {
-  if (!canSave.value || saving.value) return;
-  saving.value = true;
-  saveError.value = null;
-  try {
-    const saved = await dashboardApi.updateWidget(props.widget.id, {
-      title: title.value.trim() || "Untitled",
-      description: description.value.trim() ? description.value.trim() : null,
-      cache_ttl_seconds: Number(cacheTtlSeconds.value) || 0,
-      ...linkUpdate(),
-      ...hitlUpdate(),
-    });
-    emit("saved", saved);
-  } catch (error: unknown) {
-    saveError.value = responseDetail(error) ?? "The widget settings could not be saved.";
-  } finally {
-    saving.value = false;
-  }
-}
 </script>
 
 <template>
@@ -142,11 +97,21 @@ async function save(): Promise<void> {
           <div class="space-y-1">
             <label class="text-sm font-medium">Cache duration (seconds)</label>
             <Input
-              v-model.number="cacheTtlSeconds"
+              v-model="cacheTtlSeconds"
               type="number"
               min="0"
-              max="2147483647"
+              :max="CACHE_TTL_MAX_SECONDS"
+              step="1"
+              aria-label="Cache duration (seconds)"
+              :error="Boolean(cacheTtlError)"
             />
+            <p
+              v-if="cacheTtlError"
+              role="alert"
+              class="text-xs text-destructive"
+            >
+              {{ cacheTtlError }}
+            </p>
             <p class="text-xs text-muted-foreground">
               How long a computed result is reused before the workflow runs again. Use the widget's
               Refresh button to bypass the cache.
