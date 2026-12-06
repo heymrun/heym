@@ -6,6 +6,7 @@ import { Loader2, Plus, Sparkles } from "lucide-vue-next";
 
 import AddWidgetDialog from "@/components/Dashboards/AddWidgetDialog.vue";
 import AiWidgetDialog from "@/components/Dashboards/AiWidgetDialog.vue";
+import { withBusy } from "@/components/Dashboards/aiWidgetBusy";
 import DashboardCreateDialog from "@/components/Dashboards/DashboardCreateDialog.vue";
 import DashboardGrid from "@/components/Dashboards/DashboardGrid.vue";
 import DashboardHeader from "@/components/Dashboards/DashboardHeader.vue";
@@ -36,6 +37,7 @@ const { revertibleIds, revertingId, offerFromRefine, revert: revertWidget } = us
 const editMode = ref(false);
 const showAdd = ref(false);
 const showAi = ref(false);
+const aiBusy = ref(false);
 const showCreate = ref(false);
 const showSettings = ref(false);
 const refineWidget = ref<DashboardWidget | null>(null);
@@ -75,7 +77,7 @@ async function handleGenerate(payload: {
 }): Promise<void> {
   const dashboard = dashboardStore.activeDashboard;
   if (!dashboard) return;
-  try {
+  await withBusy(aiBusy, async () => {
     const widget = await dashboardApi.aiGenerateWidget(
       dashboard.id,
       payload.prompt,
@@ -85,9 +87,7 @@ async function handleGenerate(payload: {
     dashboardStore.addWidget(widget);
     showAi.value = false;
     playSuccessSound();
-  } catch {
-    // keep the dialog open on failure so the user can retry
-  }
+  });
 }
 
 async function handleDelete(widgetId: string): Promise<void> {
@@ -121,7 +121,7 @@ async function handleRefine(payload: {
 }): Promise<void> {
   const target = refineWidget.value;
   if (!target) return;
-  try {
+  await withBusy(aiBusy, async () => {
     const updated = await dashboardApi.aiRefineWidget(
       target.id,
       payload.prompt,
@@ -132,9 +132,7 @@ async function handleRefine(payload: {
     offerFromRefine(updated);
     refineWidget.value = null;
     playSuccessSound();
-  } catch {
-    // keep the dialog open on failure so the user can retry
-  }
+  });
 }
 
 function handleSettingsSaved(widget: DashboardWidget): void {
@@ -268,11 +266,13 @@ onMounted(() => {
     />
     <AiWidgetDialog
       v-if="showAi"
+      :busy="aiBusy"
       @close="showAi = false"
       @generate="handleGenerate"
     />
     <AiWidgetDialog
       v-if="refineWidget"
+      :busy="aiBusy"
       heading="Fine-tune widget with AI"
       placeholder="e.g. Make it a horizontal bar chart and only show the top 5"
       submit-label="Apply"

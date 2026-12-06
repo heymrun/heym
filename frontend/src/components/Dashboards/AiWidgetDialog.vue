@@ -13,11 +13,13 @@ const props = withDefaults(
     heading?: string;
     placeholder?: string;
     submitLabel?: string;
+    busy?: boolean;
   }>(),
   {
     heading: "Generate widget with AI",
     placeholder: "e.g. Workflow success rate over the last 30 days as a bar chart",
     submitLabel: "Generate",
+    busy: false,
   },
 );
 
@@ -33,7 +35,6 @@ const credentials = ref<CredentialListItem[]>([]);
 const models = ref<LLMModel[]>([]);
 const selectedCredentialId = ref("");
 const selectedModel = ref("");
-const generating = ref(false);
 const loadError = ref<string | null>(null);
 
 const credentialOptions = computed(() =>
@@ -46,7 +47,7 @@ const canGenerate = computed(
     prompt.value.trim().length > 0 &&
     selectedCredentialId.value.length > 0 &&
     selectedModel.value.length > 0 &&
-    !generating.value,
+    !props.busy,
 );
 
 async function loadModels(): Promise<void> {
@@ -68,7 +69,6 @@ watch(selectedCredentialId, () => {
 
 function submit(): void {
   if (!canGenerate.value) return;
-  generating.value = true;
   emit("generate", {
     prompt: prompt.value.trim(),
     credentialId: selectedCredentialId.value,
@@ -184,7 +184,7 @@ onMounted(async () => {
             @click="submit"
           >
             <Loader2
-              v-if="generating"
+              v-if="props.busy"
               class="mr-1 h-4 w-4 animate-spin"
             />
             {{ props.submitLabel }}
