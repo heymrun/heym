@@ -844,6 +844,7 @@ test("Redis, RabbitMQ, Wait, S3, and Playwright whole-number inputs validate key
     await expect(
       panel.locator("text=Duration (ms) must be a whole number from 1 to 900000"),
     ).toHaveCount(0);
+    await waitDuration.blur();
 
     await waitDuration.click();
     await waitDuration.selectText();
