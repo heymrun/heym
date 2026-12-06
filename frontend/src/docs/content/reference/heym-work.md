@@ -79,7 +79,9 @@ Heym Work's Spaces give a team one shared conversation with one AI agent. The co
 
 - **Team members open it.** Members of the team read the conversation, send messages, stop a reply and manage the queue. Only the person who created it deletes it or moves it to another team. Space conversations do not appear in the [Chat tab](../tabs/chat-tab.md).
 - **Each message runs as its author.** A message, sent at once or queued, runs with the access of the person who wrote it: their credentials, workflows, tables and files. Stopping a reply keeps everyone's queued messages and pauses the queue until someone sends again.
-- **Editing continues in a copy.** Editing an earlier message copies the conversation up to that message and continues there. The original conversation stays as it was.
+- **Editing continues in a copy.** Editing an earlier message copies the conversation up to that message and continues there. Forking from an agent reply copies it up to that reply the same way. The original conversation stays as it was.
+- **Agent memory opens from the Space.** Heym Work shows an agent's memory graph with the same dialog as Heym's editor, over Heym's memory API, so Heym checks access to the workflow and writes each change to the [audit log](./audit.md).
+- **The model can write the instructions.** While a Space is set up, the chosen model writes its instructions from the Space's name, description and team. The call shows in [Traces](../tabs/traces-tab.md) like any other model call.
 - **Spend is counted per conversation.** Every model call stores its chat session, so Heym Work adds up a Space's spend from its conversation and the runs it started.
 - **Files remember their conversation.** A file a workflow saves during a run a chat turn started stores that conversation, so a Space lists the files its conversation made.
 

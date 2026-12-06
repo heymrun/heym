@@ -22,14 +22,13 @@ import Input from "@/components/ui/Input.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
 import { useToast } from "@/composables/useToast";
-import { workflowApi } from "@/services/api";
-import { useWorkflowStore } from "@/stores/workflow";
+import { agentMemoryPortKey, usePort } from "@/ports";
 import type {
   AgentMemoryEdgeDTO,
   AgentMemoryGraphResponse,
   AgentMemoryNodeDTO,
 } from "@/types/agentMemory";
-import type { AgentMemoryShareEntry, WorkflowListItem } from "@/types/workflow";
+import type { AgentMemoryShareEntry } from "@/types/workflow";
 
 const AGENT_MEMORY_FLOW_ID = "agent-memory-flow";
 
@@ -129,16 +128,20 @@ interface Props {
   open: boolean;
   workflowId: string | undefined;
   canvasNodeId: string | undefined;
+  /** The agent node's data: its credential and model, and whom it shares memory with. */
+  agentNodeData?: Record<string, unknown>;
 }
 
 const props = defineProps<Props>();
 
 const emit = defineEmits<{
   (e: "close"): void;
+  /** A change to the agent node's data; the host saves it with the workflow. */
+  (e: "updateNodeData", patch: Record<string, unknown>): void;
 }>();
 
 const { showToast } = useToast();
-const workflowStore = useWorkflowStore();
+const { workflowApi, getErrorDetail } = usePort(agentMemoryPortKey);
 
 const flowPaneRef = ref<InstanceType<typeof AgentMemoryGraphFlowPane> | null>(null);
 const dialogContentRef = ref<HTMLElement | null>(null);
@@ -925,10 +928,9 @@ const {
 } = useAgentMemoryBulkActions({
   workflowId: () => props.workflowId,
   canvasNodeId: () => props.canvasNodeId,
-  agentNodeData: () => {
-    const data = workflowStore.nodes.find((n) => n.id === props.canvasNodeId)?.data;
-    return data && typeof data === "object" ? (data as Record<string, unknown>) : undefined;
-  },
+  agentNodeData: () => props.agentNodeData,
+  api: workflowApi,
+  getErrorDetail,
   graph,
   applyGraph: applyServerGraph,
   onInserted: revealGraphCanvas,
@@ -1314,10 +1316,10 @@ const entityNameOptions = computed(() =>
   entityNames.value.map((name) => ({ value: name, label: name })),
 );
 
-const workflowListForPicker = ref<WorkflowListItem[]>([]);
+const workflowListForPicker = ref<Array<{ id: string; name: string }>>([]);
 const agentsByWorkflowId = ref<Map<string, Array<{ id: string; label: string }>>>(new Map());
 
-const currentWorkflowId = computed(() => workflowStore.currentWorkflow?.id ?? "");
+const currentWorkflowId = computed(() => props.workflowId ?? "");
 
 const workflowOptionsForSelect = computed(() =>
   workflowListForPicker.value.map((w) => ({
@@ -1362,8 +1364,7 @@ const memorySharesForUi = computed((): AgentMemoryShareEntry[] => {
   if (!selfId) {
     return [];
   }
-  const node = workflowStore.nodes.find((n) => n.id === selfId);
-  const raw = node?.data?.memoryShares;
+  const raw = props.agentNodeData?.memoryShares;
   if (!Array.isArray(raw)) {
     return [];
   }
@@ -1434,7 +1435,7 @@ function persistMemoryShares(next: AgentMemoryShareEntry[]): void {
   if (!selfId) {
     return;
   }
-  workflowStore.updateNode(selfId, { memoryShares: next });
+  emit("updateNodeData", { memoryShares: next });
 }
 
 async function onShareWorkflowChange(index: number, peerWorkflowId: string): Promise<void> {

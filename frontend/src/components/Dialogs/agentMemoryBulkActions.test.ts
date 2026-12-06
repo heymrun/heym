@@ -17,10 +17,6 @@ const { aiInsertAgentMemory, clearAgentMemoryGraph, showToast } = vi.hoisted(() 
   showToast: vi.fn(),
 }));
 
-vi.mock("@/services/api", () => ({
-  workflowApi: { aiInsertAgentMemory, clearAgentMemoryGraph },
-  getErrorDetail: (_error: unknown, fallback: string): string => fallback,
-}));
 vi.mock("@/composables/useToast", () => ({ useToast: () => ({ showToast }) }));
 
 function memoryNode(name: string): AgentMemoryNodeDTO {
@@ -101,6 +97,8 @@ describe("useAgentMemoryBulkActions", () => {
       workflowId: () => "wf-1",
       canvasNodeId: () => "agent-1",
       agentNodeData: () => nodeData,
+      api: { aiInsertAgentMemory, clearAgentMemoryGraph },
+      getErrorDetail: (_error: unknown, fallback: string): string => fallback,
       graph,
       applyGraph,
       onInserted,

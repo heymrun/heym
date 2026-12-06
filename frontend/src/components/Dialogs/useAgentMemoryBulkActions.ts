@@ -8,7 +8,7 @@ import {
 } from "@/components/Dialogs/agentMemoryBulkActions";
 import type { AgentMemoryModelChoice } from "@/components/Dialogs/agentMemoryBulkActions";
 import { useToast } from "@/composables/useToast";
-import { getErrorDetail, workflowApi } from "@/services/api";
+import type { AgentMemoryPort } from "@/ports";
 import type { AgentMemoryGraphResponse } from "@/types/agentMemory";
 
 interface Options {
@@ -16,6 +16,9 @@ interface Options {
   canvasNodeId: () => string | undefined;
   /** The agent canvas node's data, where its credential and model live. */
   agentNodeData: () => Record<string, unknown> | undefined;
+  /** The host's memory calls, from the agent memory port. */
+  api: Pick<AgentMemoryPort["workflowApi"], "aiInsertAgentMemory" | "clearAgentMemoryGraph">;
+  getErrorDetail: AgentMemoryPort["getErrorDetail"];
   graph: Ref<AgentMemoryGraphResponse | null>;
   /** Called with the server's graph after an insert or clear; it replaces the dialog's graph. */
   applyGraph: (next: AgentMemoryGraphResponse) => Promise<void>;
@@ -38,6 +41,7 @@ interface AgentMemoryBulkActions {
 
 export function useAgentMemoryBulkActions(options: Options): AgentMemoryBulkActions {
   const { showToast } = useToast();
+  const { api: workflowApi, getErrorDetail } = options;
 
   const modelChoice = computed(() => agentModelChoice(options.agentNodeData()));
   const insertOpen = ref(false);

@@ -16,6 +16,7 @@ ACTION_PATTERN = re.compile(r"^[a-z_]+\.[a-z_]+$")
 # The areas this change was asked to cover. A resource losing every call site
 # should fail here rather than silently stop being audited.
 COVERED_RESOURCES = {
+    "agent_memory",
     "auth",
     "workflow",
     "credential",

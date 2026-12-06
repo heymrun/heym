@@ -124,6 +124,7 @@ Runs started by a schedule, a trigger node, a queue or an event are not audit li
 | Teams | `team.create` · `update` · `delete` · `member_add` · `member_remove` |
 | Users | `user.deactivate` (with `workflows_paused`; `outcome=denied` with `reason=last_break_glass_admin`) · `reactivate` (with `workflows_resumed`) · `sessions_revoke` · `mfa_reset`. The administrator is the actor, the account is the target. `user.memory_update` is logged when Chat or an MCP client saves to the user's [User Rules](./user-settings.md#user-rules-as-memory), with `source` (`chat` or `mcp`), `mode` (`append` or `replace`) and `length`; the user is both actor and target, and the text itself is never logged. |
 | Folders | `folder.create` · `update` · `delete` · `workflow_move` |
+| Agent memory | `agent_memory.node_create` · `node_update` · `node_delete` · `edge_create` · `edge_update` · `edge_delete` · `ai_insert` · `clear`. The workflow is the target and `canvas_node_id` names the agent. `ai_insert` records the model and how many entities and relationships it applied; `clear` records how many it deleted. Entity names and the inserted text are never logged. |
 
 `drive.chat_mount` is logged the first time a conversation opens a Drive file in the [file sandbox](./file-analysis.md), with the conversation id and whether the file was shared with the user.
 
@@ -148,6 +149,11 @@ route template, operation, UUID resource identifiers, HTTP status and duration. 
 covers Work-only actions such as flow changes, preferences, pins, widget layouts and
 demo content, as well as permission refusals, validation errors and server failures.
 Health checks and static assets are excluded.
+
+Every line a request writes carries the same `request_id`, which the response also
+returns in its `X-Request-ID` header, so a `work.request` line, the Work events it
+caused and its `work.heym_request` calls read as one action. A call that passes through
+to Heym is named by the Heym endpoint it reached, as `/api/heym/<Heym route template>`.
 
 Calls Work makes to Heym are recorded independently as `work.heym_request`. Streamed
 responses pass through immediately; an interrupted stream is a failure even if its

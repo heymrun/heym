@@ -15,6 +15,7 @@ const PRESENTATIONAL = [
   "components/Chat/ChatToolCall.vue",
   "components/Chat/InteractiveVoiceMode.vue",
   "components/Credentials/CredentialDialog.vue",
+  "components/Dialogs/AgentMemoryGraphDialog.vue",
   "components/Dashboards/ChartView.vue",
   "components/Dashboards/FileRunWidgetView.vue",
   "components/Dashboards/HitlCarousel.vue",

@@ -36,6 +36,27 @@ class ConversationFork(BaseModel):
     through_message_id: uuid.UUID
 
 
+class InstructionsDraftRequest(BaseModel):
+    """What a team conversation is for; the model writes its instructions from this."""
+
+    credential_id: uuid.UUID
+    model: str = Field(min_length=1, max_length=200)
+    title: str = Field(min_length=1, max_length=255)
+    description: str = Field(default="", max_length=2000)
+    team_name: str = Field(default="", max_length=255)
+    current: str = Field(default="", max_length=CONVERSATION_INSTRUCTIONS_MAX)
+    max_chars: int = Field(
+        default=CONVERSATION_INSTRUCTIONS_MAX, ge=200, le=CONVERSATION_INSTRUCTIONS_MAX
+    )
+    # One id per dialog, so repeated drafts share an OpenCode provider's prompt cache.
+    session_id: uuid.UUID | None = None
+
+
+class InstructionsDraftResponse(BaseModel):
+    instructions: str
+    trace_id: uuid.UUID | None = None
+
+
 def _coerce_source(value: object) -> object:
     """Treat a missing/NULL source as a Chat tab conversation."""
     return value or "chat"

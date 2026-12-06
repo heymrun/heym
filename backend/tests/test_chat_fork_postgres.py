@@ -1,4 +1,4 @@
-"""A fork copies the conversation through one user message and leaves the original as it was."""
+"""A fork copies the conversation through one message and leaves the original as it was."""
 
 import unittest
 import uuid
@@ -13,6 +13,7 @@ from app.api import chats
 from app.config import settings
 from app.db.models import DashboardConversation, DashboardMessage, Team, TeamMember, User
 from app.models.chat_schemas import ConversationFork
+from app.services.chat_message_edit import messages_from_edit
 
 
 class ForkTests(unittest.IsolatedAsyncioTestCase):
@@ -116,11 +117,36 @@ class ForkTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len(original), 4)
 
-    async def test_an_assistant_message_cannot_be_a_fork_point(self) -> None:
+    async def test_a_reply_is_a_fork_point_and_its_copy_is_not_editable(self) -> None:
+        result = await chats.fork_conversation(
+            self.conversation.id,
+            ConversationFork(through_message_id=self.messages[1].id),
+            self.member,
+            self.db,
+        )
+        copied = (
+            (
+                await self.db.execute(
+                    select(DashboardMessage)
+                    .where(DashboardMessage.conversation_id == result.conversation.id)
+                    .order_by(DashboardMessage.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        self.assertEqual(
+            [(m.role, m.content) for m in copied],
+            [("user", "First"), ("assistant", "Answer one")],
+        )
+        self.assertEqual(copied[1].id, result.edited_message_id)
+        self.assertIsNone(messages_from_edit(copied, result.edited_message_id))
+
+    async def test_an_unknown_message_is_no_fork_point(self) -> None:
         with self.assertRaises(HTTPException) as raised:
             await chats.fork_conversation(
                 self.conversation.id,
-                ConversationFork(through_message_id=self.messages[1].id),
+                ConversationFork(through_message_id=uuid.uuid4()),
                 self.member,
                 self.db,
             )

@@ -119,6 +119,16 @@ const contextMenuPosition = ref({ x: 0, y: 0 });
 const extractDialogOpen = ref(false);
 const agentMemoryDialogOpen = ref(false);
 const agentMemoryCanvasNodeId = ref<string | null>(null);
+const agentMemoryNodeData = computed((): Record<string, unknown> | undefined => {
+  const data = workflowStore.nodes.find((n) => n.id === agentMemoryCanvasNodeId.value)?.data;
+  return data && typeof data === "object" ? (data as Record<string, unknown>) : undefined;
+});
+
+function updateAgentMemoryNodeData(patch: Record<string, unknown>): void {
+  if (agentMemoryCanvasNodeId.value) {
+    workflowStore.updateNode(agentMemoryCanvasNodeId.value, patch);
+  }
+}
 
 const pendingEdgeRemovals = ref<Set<string>>(new Set());
 const pendingNodeRemovals = ref<Set<string>>(new Set());
@@ -2083,7 +2093,9 @@ watch(
       :open="agentMemoryDialogOpen"
       :workflow-id="workflowStore.currentWorkflow?.id"
       :canvas-node-id="agentMemoryCanvasNodeId ?? undefined"
+      :agent-node-data="agentMemoryNodeData"
       @close="closeAgentMemoryDialog"
+      @update-node-data="updateAgentMemoryNodeData"
     />
   </div>
 </template>

@@ -12,6 +12,14 @@ import type {
   ModelRouterConfigResponse,
   UpdateCredentialRequest,
 } from "@/types/credential";
+import type {
+  AgentMemoryAiInsertRequest,
+  AgentMemoryAiInsertResponse,
+  AgentMemoryClearResponse,
+  AgentMemoryEdgeDTO,
+  AgentMemoryGraphResponse,
+  AgentMemoryNodeDTO,
+} from "@/types/agentMemory";
 import type { HitlFilter } from "@/types/dashboard";
 import type { HITLDecisionPayload, HITLInbox } from "@/types/workflow";
 import type { ClarifyDataTables } from "@/composables/clarifyDataTables";
@@ -122,6 +130,55 @@ export interface ChatFilesPort {
 }
 
 export const chatFilesPortKey: InjectionKey<ChatFilesPort> = Symbol("chatFilesPort");
+
+/** A workflow as the memory dialog's share picker reads it: its agents and their labels. */
+export interface AgentMemoryWorkflow {
+  nodes: Array<{ id: string; type: string; data?: { label?: unknown } }>;
+}
+
+/**
+ * The calls the agent memory dialog makes: Heym's `workflowApi` memory calls, the workflow list
+ * and one workflow for sharing memory with another agent, and `getErrorDetail` for messages.
+ */
+export interface AgentMemoryPort {
+  workflowApi: {
+    getAgentMemoryGraph: (workflowId: string, canvasNodeId: string) => Promise<AgentMemoryGraphResponse>;
+    createAgentMemoryNode: (
+      workflowId: string,
+      canvasNodeId: string,
+      body: { entity_name: string; entity_type: string; properties?: Record<string, unknown>; confidence?: number },
+    ) => Promise<AgentMemoryNodeDTO>;
+    updateAgentMemoryNode: (
+      workflowId: string,
+      memoryNodeId: string,
+      body: { entity_name?: string; entity_type?: string; properties?: Record<string, unknown>; confidence?: number },
+    ) => Promise<AgentMemoryNodeDTO>;
+    deleteAgentMemoryNode: (workflowId: string, memoryNodeId: string) => Promise<void>;
+    createAgentMemoryEdge: (
+      workflowId: string,
+      canvasNodeId: string,
+      body: {
+        source_entity_name: string;
+        target_entity_name: string;
+        relationship_type: string;
+        properties?: Record<string, unknown>;
+        confidence?: number;
+      },
+    ) => Promise<AgentMemoryEdgeDTO>;
+    deleteAgentMemoryEdge: (workflowId: string, memoryEdgeId: string) => Promise<void>;
+    aiInsertAgentMemory: (
+      workflowId: string,
+      canvasNodeId: string,
+      body: AgentMemoryAiInsertRequest,
+    ) => Promise<AgentMemoryAiInsertResponse>;
+    clearAgentMemoryGraph: (workflowId: string, canvasNodeId: string) => Promise<AgentMemoryClearResponse>;
+    list: () => Promise<Array<{ id: string; name: string }>>;
+    get: (id: string) => Promise<AgentMemoryWorkflow>;
+  };
+  getErrorDetail: (error: unknown, fallback: string) => string;
+}
+
+export const agentMemoryPortKey: InjectionKey<AgentMemoryPort> = Symbol("agentMemoryPort");
 
 /** Returns the host's implementation of a port; throws when the host did not provide one. */
 export function usePort<T>(key: InjectionKey<T>): T {
