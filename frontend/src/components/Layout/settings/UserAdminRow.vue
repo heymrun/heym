@@ -41,7 +41,7 @@ const PRIMARY = `${BASE} bg-primary text-primary-foreground hover:bg-primary/90`
         <span class="truncate text-sm font-medium">{{ user.name }}</span>
         <span
           v-if="user.is_admin"
-          class="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] text-primary"
+          class="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] text-primary dark:bg-primary/20 dark:text-violet-300"
         >Admin</span>
         <span
           v-if="!user.is_active"
