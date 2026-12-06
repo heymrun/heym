@@ -227,6 +227,26 @@ class AddContextOverlapTests(unittest.TestCase):
 
 
 class ProcessCsvTests(unittest.TestCase):
+    def test_semicolon_delimited_csv_is_split_into_columns(self) -> None:
+        csv_bytes = "name;city\nAlice;Madrid\nBob;Berlin".encode()
+        chunks = FileProcessor().process_csv(csv_bytes, "people.csv")
+
+        self.assertEqual(
+            [c.text for c in chunks],
+            ["name: Alice | city: Madrid", "name: Bob | city: Berlin"],
+        )
+
+    def test_tab_and_pipe_delimited_csv_are_split_into_columns(self) -> None:
+        for sep in ("\t", "|"):
+            with self.subTest(sep=sep):
+                csv_bytes = f"name{sep}age\nAlice{sep}30\nBob{sep}25".encode()
+                chunks = FileProcessor().process_csv(csv_bytes, "people.csv")
+                self.assertEqual(chunks[0].text, "name: Alice | age: 30")
+
+    def test_single_column_csv_keeps_default_delimiter(self) -> None:
+        chunks = FileProcessor().process_csv(b"note\nhello world\nbye", "notes.csv")
+        self.assertEqual([c.text for c in chunks], ["note: hello world", "note: bye"])
+
     def test_parses_rows_into_chunks(self) -> None:
         csv_bytes = b"name,age\nAlice,30\nBob,25"
         chunks = FileProcessor().process_csv(csv_bytes, "people.csv")
