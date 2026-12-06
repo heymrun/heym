@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from app.services.llm_provider import is_reasoning_model
 from app.services.openai_client import create_guarded_openai_client, create_openai_client
 
 if TYPE_CHECKING:
@@ -256,14 +257,21 @@ def _check_llm_classification(
             client = create_openai_client(
                 api_key=api_key, session_id=trace_context.session_id if trace_context else None
             )
+        # Reasoning models (o-series, gpt-5*) reject temperature/max_tokens, and a
+        # 200-token cap would be spent on reasoning before any JSON is produced.
+        # `-chat` variants (e.g. gpt-5-chat-latest) reject reasoning_effort too, so
+        # send no sampling or effort parameters for them.
+        if is_reasoning_model(model):
+            sampling_kwargs: dict = {} if "-chat" in model.lower() else {"reasoning_effort": "low"}
+        else:
+            sampling_kwargs = {"temperature": 0, "max_tokens": 200}
         response = client.chat.completions.create(
             model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": f"Classify this message:\n{text[:2000]}"},
             ],
-            temperature=0,
-            max_tokens=200,
+            **sampling_kwargs,
         )
 
         content, prompt_tokens, completion_tokens = _extract_llm_content(response)

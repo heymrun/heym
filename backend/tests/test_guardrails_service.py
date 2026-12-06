@@ -110,6 +110,47 @@ class CheckGuardrailsTests(unittest.TestCase):
                 check_guardrails("hello", config, "openai", "key", model="gpt-4o-mini")
         self.assertEqual(ctx.exception.categories, [CATEGORY_LABELS[GuardrailCategory.NSFW]])
 
+    def test_reasoning_model_omits_temperature_and_max_tokens(self) -> None:
+        config = GuardrailConfig(enabled=True, categories=[GuardrailCategory.NSFW])
+        client = _mock_client('{"violated": []}')
+        with patch("app.services.guardrails_service.create_openai_client", return_value=client):
+            result = check_guardrails("hello", config, "openai", "key", model="gpt-5-mini")
+        self.assertIsNone(result)
+        kwargs = client.chat.completions.create.call_args.kwargs
+        self.assertNotIn("temperature", kwargs)
+        self.assertNotIn("max_tokens", kwargs)
+        self.assertEqual(kwargs["reasoning_effort"], "low")
+
+    def test_chat_latest_model_omits_all_sampling_and_effort_params(self) -> None:
+        config = GuardrailConfig(enabled=True, categories=[GuardrailCategory.NSFW])
+        client = _mock_client('{"violated": []}')
+        with patch("app.services.guardrails_service.create_openai_client", return_value=client):
+            result = check_guardrails("hello", config, "openai", "key", model="gpt-5-chat-latest")
+        self.assertIsNone(result)
+        kwargs = client.chat.completions.create.call_args.kwargs
+        for name in ("temperature", "max_tokens", "reasoning_effort"):
+            self.assertNotIn(name, kwargs)
+
+    def test_non_reasoning_chat_model_keeps_deterministic_sampling(self) -> None:
+        config = GuardrailConfig(enabled=True, categories=[GuardrailCategory.NSFW])
+        client = _mock_client('{"violated": []}')
+        with patch("app.services.guardrails_service.create_openai_client", return_value=client):
+            check_guardrails("hello", config, "openai", "key", model="deepseek-chat")
+        kwargs = client.chat.completions.create.call_args.kwargs
+        self.assertEqual(kwargs["temperature"], 0)
+        self.assertEqual(kwargs["max_tokens"], 200)
+        self.assertNotIn("reasoning_effort", kwargs)
+
+    def test_non_reasoning_model_keeps_deterministic_sampling(self) -> None:
+        config = GuardrailConfig(enabled=True, categories=[GuardrailCategory.NSFW])
+        client = _mock_client('{"violated": []}')
+        with patch("app.services.guardrails_service.create_openai_client", return_value=client):
+            check_guardrails("hello", config, "openai", "key", model="gpt-4o-mini")
+        kwargs = client.chat.completions.create.call_args.kwargs
+        self.assertEqual(kwargs["temperature"], 0)
+        self.assertEqual(kwargs["max_tokens"], 200)
+        self.assertNotIn("reasoning_effort", kwargs)
+
     def test_missing_model_raises_guardrail_violation_not_value_error(self) -> None:
         config = GuardrailConfig(enabled=True, categories=[GuardrailCategory.NSFW])
         with patch("app.services.guardrails_service.create_openai_client") as mock_create:

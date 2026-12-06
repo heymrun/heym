@@ -393,6 +393,24 @@ class RunSkillBuilderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second_call_messages[-1]["role"], "tool")
         self.assertIn("only accepts `.md` and `.py` files", second_call_messages[-1]["content"])
 
+    async def test_reasoning_model_omits_temperature(self) -> None:
+        response = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="Done.", tool_calls=None))],
+            usage=SimpleNamespace(prompt_tokens=5, completion_tokens=5, total_tokens=10),
+        )
+        for model, expect_temperature in (("gpt-5-mini", False), ("gpt-4o", True)):
+            fake_client = MagicMock()
+            fake_client.chat.completions.create.return_value = response
+            request = SkillBuilderRequest(
+                credential_id=uuid.uuid4(), model=model, message="Build a hello skill."
+            )
+            with patch("app.api.skill_builder.record_llm_trace"):
+                await self._collect_events(
+                    run_skill_builder(fake_client, request, self._make_trace_context(), "OpenAI")
+                )
+            kwargs = fake_client.chat.completions.create.call_args.kwargs
+            self.assertEqual("temperature" in kwargs, expect_temperature, model)
+
     async def test_ignores_macos_metadata_tool_files(self) -> None:
         files_payload = [
             {"path": "SKILL.md", "content": "---\nname: hello-skill\n---"},
