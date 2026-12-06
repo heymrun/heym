@@ -41,6 +41,13 @@ class DashboardWidgetLimitTests(unittest.TestCase):
         self.assertEqual((created.title, created.cache_ttl_seconds), ("Untitled", 300))
         self.assertEqual(WidgetUpdateRequest(cache_ttl_seconds=0).cache_ttl_seconds, 0)
 
+    def test_a_negative_ttl_is_refused_and_zero_accepted_on_create_and_update(self) -> None:
+        for model in (WidgetCreateRequest, WidgetUpdateRequest):
+            with self.subTest(model=model.__name__):
+                self.assertEqual(model(cache_ttl_seconds=0).cache_ttl_seconds, 0)
+                with self.assertRaises(ValidationError):
+                    model(cache_ttl_seconds=-1)
+
 
 if __name__ == "__main__":
     unittest.main()

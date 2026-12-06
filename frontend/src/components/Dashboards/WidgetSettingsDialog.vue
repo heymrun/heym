@@ -9,6 +9,7 @@ import type {
   WidgetUpdateRequest,
 } from "@/types/dashboard";
 import HitlFilterFields from "@/components/Dashboards/HitlFilterFields.vue";
+import { displayCacheTtl, parseCacheTtl } from "@/components/Dashboards/cacheTtl";
 import { sameFilter } from "@/components/Dashboards/hitlFilter";
 import Button from "@/components/ui/Button.vue";
 import Input from "@/components/ui/Input.vue";
@@ -41,7 +42,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown, true));
 
 const title = ref(props.widget.title);
 const description = ref(props.widget.description ?? "");
-const cacheTtlSeconds = ref(props.widget.cache_ttl_seconds);
+const cacheTtlSeconds = ref<number | string>(displayCacheTtl(props.widget.cache_ttl_seconds));
+const cacheTtlError = computed<string | null>(() => parseCacheTtl(cacheTtlSeconds.value).error);
 
 const isTable = computed<boolean>(() => props.widget.chart_type === "table");
 const isHitl = computed<boolean>(() => props.widget.chart_type === "hitl");
@@ -61,7 +63,9 @@ const linkOptions = computed(() => {
   return options;
 });
 const canSave = computed<boolean>(
-  () => !isTable.value || !linkDashboardId.value || Boolean(linkRecordField.value.trim()),
+  () =>
+    cacheTtlError.value === null &&
+    (!isTable.value || !linkDashboardId.value || Boolean(linkRecordField.value.trim())),
 );
 
 function linkUpdate(): WidgetUpdateRequest {
@@ -90,7 +94,7 @@ async function save(): Promise<void> {
     const saved = await dashboardApi.updateWidget(props.widget.id, {
       title: title.value.trim() || "Untitled",
       description: description.value.trim() ? description.value.trim() : null,
-      cache_ttl_seconds: Number(cacheTtlSeconds.value) || 0,
+      cache_ttl_seconds: parseCacheTtl(cacheTtlSeconds.value).value ?? 0,
       ...linkUpdate(),
       ...hitlUpdate(),
     });
@@ -146,7 +150,15 @@ async function save(): Promise<void> {
               type="number"
               min="0"
               max="2147483647"
+              step="1"
             />
+            <p
+              v-if="cacheTtlError"
+              class="text-xs text-destructive"
+              data-testid="cache-ttl-error"
+            >
+              {{ cacheTtlError }}
+            </p>
             <p class="text-xs text-muted-foreground">
               How long a computed result is reused before the workflow runs again. Use the widget's
               Refresh button to bypass the cache.
