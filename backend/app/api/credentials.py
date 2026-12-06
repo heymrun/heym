@@ -412,6 +412,73 @@ def merge_credential_config_for_update(
                 merged_config[key] = incoming_value
         return merged_config
 
+    if credential_type in (
+        CredentialType.openai,
+        CredentialType.google,
+        CredentialType.elevenlabs,
+    ):
+        # The dialog leaves the secret input blank unless the user retypes it, so a
+        # blank key means "keep the stored one" rather than "clear it" — the same
+        # rule bearer and custom already follow.
+        merged_config = dict(existing_config)
+        incoming_api_key = str(incoming_config.get("api_key", "") or "").strip()
+        if incoming_api_key:
+            merged_config["api_key"] = incoming_api_key
+        return merged_config
+
+    if credential_type in (CredentialType.discord, CredentialType.slack):
+        merged_config = dict(existing_config)
+        incoming_webhook_url = str(incoming_config.get("webhook_url", "") or "").strip()
+        if incoming_webhook_url:
+            merged_config["webhook_url"] = incoming_webhook_url
+        return merged_config
+
+    if credential_type == CredentialType.discord_trigger:
+        merged_config = dict(existing_config)
+        incoming_public_key = str(incoming_config.get("public_key", "") or "").strip()
+        if incoming_public_key:
+            merged_config["public_key"] = incoming_public_key
+        return merged_config
+
+    if credential_type == CredentialType.slack_trigger:
+        merged_config = dict(existing_config)
+        incoming_signing_secret = str(incoming_config.get("signing_secret", "") or "").strip()
+        if incoming_signing_secret:
+            merged_config["signing_secret"] = incoming_signing_secret
+        return merged_config
+
+    if credential_type == CredentialType.pgvector:
+        merged_config = dict(existing_config)
+        incoming_api_key = str(incoming_config.get("openai_api_key", "") or "").strip()
+        if incoming_api_key:
+            merged_config["openai_api_key"] = incoming_api_key
+        return merged_config
+
+    if credential_type == CredentialType.flaresolverr:
+        merged_config = dict(existing_config)
+        incoming_url = str(incoming_config.get("flaresolverr_url", "") or "").strip()
+        if incoming_url:
+            merged_config["flaresolverr_url"] = incoming_url
+        return merged_config
+
+    if credential_type == CredentialType.grist:
+        # A blank server_url keeps the stored one: the edit dialog does not prefill
+        # it. A changed server never inherits the stored key — the key belongs to
+        # the old server, the same rule _merge_exchange_config follows.
+        merged_config = dict(existing_config)
+        stored_server_url = str(existing_config.get("server_url", "") or "").strip()
+        incoming_server_url = str(incoming_config.get("server_url", "") or "").strip()
+        incoming_api_key = str(incoming_config.get("api_key", "") or "").strip()
+        server_changed = bool(incoming_server_url) and incoming_server_url != stored_server_url
+        if server_changed:
+            merged_config["server_url"] = incoming_server_url
+            merged_config.pop("api_key", None)
+        elif incoming_server_url:
+            merged_config["server_url"] = incoming_server_url
+        if incoming_api_key:
+            merged_config["api_key"] = incoming_api_key
+        return merged_config
+
     if credential_type != CredentialType.github:
         return incoming_config
 
