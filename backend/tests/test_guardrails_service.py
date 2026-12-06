@@ -121,6 +121,16 @@ class CheckGuardrailsTests(unittest.TestCase):
         self.assertNotIn("max_tokens", kwargs)
         self.assertEqual(kwargs["reasoning_effort"], "low")
 
+    def test_chat_latest_model_omits_all_sampling_and_effort_params(self) -> None:
+        config = GuardrailConfig(enabled=True, categories=[GuardrailCategory.NSFW])
+        client = _mock_client('{"violated": []}')
+        with patch("app.services.guardrails_service.create_openai_client", return_value=client):
+            result = check_guardrails("hello", config, "openai", "key", model="gpt-5-chat-latest")
+        self.assertIsNone(result)
+        kwargs = client.chat.completions.create.call_args.kwargs
+        for name in ("temperature", "max_tokens", "reasoning_effort"):
+            self.assertNotIn(name, kwargs)
+
     def test_non_reasoning_model_keeps_deterministic_sampling(self) -> None:
         config = GuardrailConfig(enabled=True, categories=[GuardrailCategory.NSFW])
         client = _mock_client('{"violated": []}')
