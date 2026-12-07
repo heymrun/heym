@@ -439,7 +439,15 @@ class FileProcessor:
         actual_size = file_size if file_size is not None else len(file_content)
         text = _decode_text(file_content)
         text = strip_leading_blank_lines(text)
-        reader = csv.DictReader(io.StringIO(text, newline=""))
+        sample = text[:65536]
+        try:
+            delimiter = csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
+        except csv.Error:
+            delimiter = ","
+        header = next(csv.reader(io.StringIO(sample, newline=""), delimiter=delimiter), [])
+        if len(header) < 2:
+            delimiter = ","
+        reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter)
         if reader.fieldnames is not None:
             reader.fieldnames = dedupe_headers(reader.fieldnames)
         chunks = []
