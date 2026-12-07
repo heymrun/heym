@@ -234,8 +234,9 @@ test("offers Revert previous after an AI fine-tune and restores the widget", asy
 });
 
 test("AI widget dialog recovers from 422 errors and close-and-reopen", async ({ page }) => {
+  await clearDashboardWidgets(page);
   const widgetTitle = `E2E AI Error Widget ${Date.now()}`;
-  const widget = await createDashboardWidget(page, { title: widgetTitle });
+  const widget = await createDashboardWidget(page, widgetTitle);
   const credentialId = "11111111-1111-1111-1111-111111111111";
 
   await page.route("**/api/credentials/llm", (route) =>
