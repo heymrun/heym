@@ -27,6 +27,7 @@ from app.models.dashboard_schemas import (
 from app.services import dashboard_data, file_intake_service
 from app.services.file_run_widget import FILE_RUN_WIDGET_TYPE, run_widget_payload
 from app.services.workflow_access import workflow_access_clause
+from tests.route_requests import json_request
 
 UPLOAD_NODE = {
     "id": "n1",
@@ -260,6 +261,7 @@ class FileRunWidgetActionsTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(dash_api, "dashboard_permission", AsyncMock(return_value="write")):
             with self.assertRaises(HTTPException) as caught:
                 await dash_api.ai_refine_widget(
+                    request=json_request(),
                     widget_id=self.widget.id,
                     body=AiRefineRequest(
                         prompt="Make it a bar chart", credential_id=uuid.uuid4(), model="m"

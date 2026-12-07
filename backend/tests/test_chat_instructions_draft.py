@@ -12,6 +12,7 @@ from app.api.chats import draft_conversation_instructions
 from app.db.models import CredentialType
 from app.models.chat_schemas import InstructionsDraftRequest
 from app.services.chat_instructions_draft import DRAFT_SOURCE, clean_draft, draft_prompt
+from tests.route_requests import json_request
 
 SERVICE = "app.services.chat_instructions_draft"
 
@@ -63,7 +64,7 @@ class DraftRouteTests(unittest.IsolatedAsyncioTestCase):
             patch(f"{SERVICE}.execute_llm", model_call),
         ):
             result = await draft_conversation_instructions(
-                body, SimpleNamespace(id=uuid.uuid4()), AsyncMock()
+                body, json_request(), SimpleNamespace(id=uuid.uuid4()), AsyncMock()
             )
         self.assertEqual(result.trace_id, trace_id)
         return result, model_call
@@ -103,7 +104,7 @@ class DraftRouteTests(unittest.IsolatedAsyncioTestCase):
                 self.assertRaises(HTTPException) as raised,
             ):
                 await draft_conversation_instructions(
-                    _request(), SimpleNamespace(id=uuid.uuid4()), AsyncMock()
+                    _request(), json_request(), SimpleNamespace(id=uuid.uuid4()), AsyncMock()
                 )
             self.assertEqual(raised.exception.status_code, code)
         model_call.assert_not_awaited()

@@ -41,6 +41,7 @@ from app.services.hitl_widget_service import (
     hitl_filters_for_widgets,
     hitl_sources_context,
 )
+from tests.route_requests import json_request
 
 SERVICE = "app.services.hitl_widget_service"
 
@@ -453,6 +454,7 @@ class AiTest(IsolatedAsyncioTestCase):
             patch.object(dash_api, "list_review_sources", AsyncMock(return_value=sources)),
         ):
             await dash_api.ai_generate_widget(
+                request=json_request(),
                 dashboard_id=dashboard.id,
                 body=AiWidgetRequest(prompt=prompt, credential_id=uuid.uuid4(), model="m"),
                 current_user=user,
@@ -526,6 +528,7 @@ class AiTest(IsolatedAsyncioTestCase):
             patch.object(dash_api, "list_review_sources", AsyncMock(return_value=sources)),
         ):
             await dash_api.ai_refine_widget(
+                request=json_request(),
                 widget_id=widget.id,
                 body=AiRefineRequest(
                     prompt="only the invoice approvals",

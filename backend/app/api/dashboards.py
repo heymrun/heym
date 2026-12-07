@@ -121,6 +121,7 @@ from app.services.page_params import (
     is_valid_record,
 )
 from app.services.result_stream import stream_result
+from app.services.streamed_operations import run_ai_operation
 from app.services.user_lookup import find_user_by_email
 from app.services.widget_actions import WidgetAction, WidgetActionGraph
 from app.services.widget_page_record import (
@@ -1449,37 +1450,45 @@ async def _table_contexts(
 @router.post("/ai-plan", response_model=AiPlanResponse)
 async def ai_plan_widgets(
     body: AiPlanRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> AiPlanResponse:
+) -> AiPlanResponse | StreamingResponse:
     """Propose the widgets for a page described in a sentence or two.
 
     Nothing is saved: the client shows the proposals, and builds the chosen ones with
-    ``ai-generate``, passing the same ``session_id``.
+    ``ai-generate``, passing the same ``session_id``. With ``Accept: text/event-stream`` the
+    answer is a heartbeat stream (``run_ai_operation``).
     """
-    credential = await get_credential_for_user(body.credential_id, current_user, db)
-    if credential is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Credential not found")
-    if credential.type not in LLM_CREDENTIAL_TYPES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Credential must be an LLM type (OpenAI, Google, or Custom)",
+
+    async def plan(session: AsyncSession, user: User) -> AiPlanResponse:
+        credential = await get_credential_for_user(body.credential_id, user, session)
+        if credential is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Credential not found"
+            )
+        if credential.type not in LLM_CREDENTIAL_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Credential must be an LLM type (OpenAI, Google, or Custom)",
+            )
+        tables = await _table_contexts(session, body.data_table_ids, user.id)
+        proposals = await plan_dashboard_widgets(
+            body.description,
+            credential=credential,
+            model=body.model,
+            user=user,
+            session_id=body.session_id,
+            data_context=describe_tables(tables, with_data=True),
         )
-    tables = await _table_contexts(db, body.data_table_ids, current_user.id)
-    proposals = await plan_dashboard_widgets(
-        body.description,
-        credential=credential,
-        model=body.model,
-        user=current_user,
-        session_id=body.session_id,
-        data_context=describe_tables(tables, with_data=True),
-    )
-    if not proposals:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="The model proposed no widgets. Describe the page in other words.",
-        )
-    return AiPlanResponse(widgets=[_proposal_response(p) for p in proposals])
+        if not proposals:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="The model proposed no widgets. Describe the page in other words.",
+            )
+        return AiPlanResponse(widgets=[_proposal_response(p) for p in proposals])
+
+    return await run_ai_operation(request, db, current_user, plan)
 
 
 def _proposal_response(proposal: WidgetProposal) -> WidgetProposalResponse:
@@ -1627,25 +1636,31 @@ def ensure_llm_credential(credential: Any) -> None:
 async def ai_generate_widget(
     dashboard_id: uuid.UUID,
     body: AiWidgetRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> DashboardWidgetResponse:
-    dashboard, _ = await _get_dashboard_for_user(db, dashboard_id, current_user, write=True)
-    credential = await get_credential_for_user(body.credential_id, current_user, db)
-    ensure_llm_credential(credential)
-    prompt = await widget_create_prompt(
-        db, dashboard, current_user, body.prompt, body.data_table_ids
-    )
-    dsl = await generate_widget_dsl(
-        prompt,
-        credential=credential,
-        model=body.model,
-        user=current_user,
-        node_label="AI Widget Create",
-        session_id=body.session_id,
-    )
-    widget = await save_generated_widget(db, dashboard, current_user, dsl, prompt=body.prompt)
-    return _widget_to_response(widget)
+) -> DashboardWidgetResponse | StreamingResponse:
+    """Build a new widget from a request. ``Accept: text/event-stream``: ``run_ai_operation``."""
+
+    async def generate(session: AsyncSession, user: User) -> DashboardWidgetResponse:
+        dashboard, _ = await _get_dashboard_for_user(session, dashboard_id, user, write=True)
+        credential = await get_credential_for_user(body.credential_id, user, session)
+        ensure_llm_credential(credential)
+        prompt = await widget_create_prompt(
+            session, dashboard, user, body.prompt, body.data_table_ids
+        )
+        dsl = await generate_widget_dsl(
+            prompt,
+            credential=credential,
+            model=body.model,
+            user=user,
+            node_label="AI Widget Create",
+            session_id=body.session_id,
+        )
+        widget = await save_generated_widget(session, dashboard, user, dsl, prompt=body.prompt)
+        return _widget_to_response(widget)
+
+    return await run_ai_operation(request, db, current_user, generate)
 
 
 def ensure_refinable(widget: DashboardWidget) -> None:
@@ -1740,40 +1755,46 @@ async def apply_refined_widget(
 async def ai_refine_widget(
     widget_id: uuid.UUID,
     body: AiRefineRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> DashboardWidgetResponse:
-    widget, dashboard, _ = await _load_widget_for_user(db, widget_id, current_user, write=True)
-    ensure_refinable(widget)
-    credential = await get_credential_for_user(body.credential_id, current_user, db)
-    ensure_llm_credential(credential)
+) -> DashboardWidgetResponse | StreamingResponse:
+    """Change a widget's graph from a request. ``Accept: text/event-stream``: ``run_ai_operation``."""
 
-    wf_result = await db.execute(select(Workflow).where(Workflow.id == widget.workflow_id))
-    workflow = wf_result.scalar_one_or_none()
-    if workflow is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Widget workflow not found"
+    async def refine(session: AsyncSession, user: User) -> DashboardWidgetResponse:
+        widget, dashboard, _ = await _load_widget_for_user(session, widget_id, user, write=True)
+        ensure_refinable(widget)
+        credential = await get_credential_for_user(body.credential_id, user, session)
+        ensure_llm_credential(credential)
+
+        wf_result = await session.execute(select(Workflow).where(Workflow.id == widget.workflow_id))
+        workflow = wf_result.scalar_one_or_none()
+        if workflow is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Widget workflow not found"
+            )
+
+        prompt = await widget_refine_prompt(
+            session, widget, dashboard, user, body.prompt, body.data_table_ids, body.page_kind
         )
+        dsl = await generate_widget_dsl(
+            prompt,
+            credential=credential,
+            model=body.model,
+            user=user,
+            current_workflow=widget_workflow_snapshot(workflow),
+            workflow_id=widget.workflow_id,
+            node_label="AI Widget Fine-tune",
+        )
+        previous_version = await apply_refined_widget(session, widget, workflow, user, dsl)
+        response = _widget_to_response(
+            widget, hitl_filter=hitl_filter_model(widget, dsl.get("nodes", []))
+        )
+        if previous_version is not None:
+            response.previous_version_number = previous_version
+        return response
 
-    prompt = await widget_refine_prompt(
-        db, widget, dashboard, current_user, body.prompt, body.data_table_ids, body.page_kind
-    )
-    dsl = await generate_widget_dsl(
-        prompt,
-        credential=credential,
-        model=body.model,
-        user=current_user,
-        current_workflow=widget_workflow_snapshot(workflow),
-        workflow_id=widget.workflow_id,
-        node_label="AI Widget Fine-tune",
-    )
-    previous_version = await apply_refined_widget(db, widget, workflow, current_user, dsl)
-    response = _widget_to_response(
-        widget, hitl_filter=hitl_filter_model(widget, dsl.get("nodes", []))
-    )
-    if previous_version is not None:
-        response.previous_version_number = previous_version
-    return response
+    return await run_ai_operation(request, db, current_user, refine)
 
 
 @router.post("/widgets/{widget_id}/revert", response_model=DashboardWidgetResponse)

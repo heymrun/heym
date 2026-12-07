@@ -1,6 +1,7 @@
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +28,7 @@ from app.models.eval_schemas import (
 from app.services import prompt_suite_service as prompt_suites
 from app.services.eval_common import EvalNotFoundError
 from app.services.eval_service import generate_test_data, optimize_prompt
+from app.services.streamed_operations import run_ai_operation
 
 router = APIRouter()
 
@@ -152,57 +154,69 @@ async def delete_test_case(
 async def optimize_suite_prompt(
     suite_id: uuid.UUID,
     body: OptimizePromptRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> OptimizePromptResponse:
-    await _owned_suite(db, suite_id, current_user.id)
-    try:
-        optimized = await optimize_prompt(
-            db=db,
-            credential_id=uuid.UUID(str(body.credential_id)),
-            model=body.model,
-            system_prompt=body.system_prompt,
-            current_user=current_user,
-        )
-    except ValueError as e:
-        raise _bad_request(e) from e
-    return OptimizePromptResponse(optimized_prompt=optimized)
+) -> OptimizePromptResponse | StreamingResponse:
+    """Rewrite a suite's prompt. ``Accept: text/event-stream``: ``run_ai_operation``."""
+
+    async def optimize(session: AsyncSession, user: User) -> OptimizePromptResponse:
+        await _owned_suite(session, suite_id, user.id)
+        try:
+            optimized = await optimize_prompt(
+                db=session,
+                credential_id=uuid.UUID(str(body.credential_id)),
+                model=body.model,
+                system_prompt=body.system_prompt,
+                current_user=user,
+            )
+        except ValueError as e:
+            raise _bad_request(e) from e
+        return OptimizePromptResponse(optimized_prompt=optimized)
+
+    return await run_ai_operation(request, db, current_user, optimize)
 
 
 @router.post("/suites/{suite_id}/generate-test-data", response_model=GenerateTestDataResponse)
 async def generate_suite_test_data(
     suite_id: uuid.UUID,
     body: GenerateTestDataRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> GenerateTestDataResponse:
-    suite = await _owned_suite(db, suite_id, current_user.id)
-    try:
-        cases = await generate_test_data(
-            db=db,
-            credential_id=uuid.UUID(str(body.credential_id)),
-            model=body.model,
-            system_prompt=suite.system_prompt,
-            count=body.count,
-            current_user=current_user,
-        )
-    except ValueError as e:
-        raise _bad_request(e) from e
-    start = await prompt_suites.next_order_index(db, suite_id)
-    created = []
-    for i, c in enumerate(cases):
-        tc = EvalTestCase(
-            suite_id=suite_id,
-            input=c.get("input", ""),
-            expected_output=c.get("expected_output", ""),
-            input_mode=c.get("input_mode", "text"),
-            expected_mode=c.get("expected_mode", "text"),
-            order_index=start + i,
-        )
-        db.add(tc)
-        created.append(EvalTestCaseCreate(**c))
-    await db.commit()
-    return GenerateTestDataResponse(test_cases=created)
+) -> GenerateTestDataResponse | StreamingResponse:
+    """Add model-written test cases. ``Accept: text/event-stream``: ``run_ai_operation``."""
+
+    async def generate(session: AsyncSession, user: User) -> GenerateTestDataResponse:
+        suite = await _owned_suite(session, suite_id, user.id)
+        try:
+            cases = await generate_test_data(
+                db=session,
+                credential_id=uuid.UUID(str(body.credential_id)),
+                model=body.model,
+                system_prompt=suite.system_prompt,
+                count=body.count,
+                current_user=user,
+            )
+        except ValueError as e:
+            raise _bad_request(e) from e
+        start = await prompt_suites.next_order_index(session, suite_id)
+        created = []
+        for i, c in enumerate(cases):
+            tc = EvalTestCase(
+                suite_id=suite_id,
+                input=c.get("input", ""),
+                expected_output=c.get("expected_output", ""),
+                input_mode=c.get("input_mode", "text"),
+                expected_mode=c.get("expected_mode", "text"),
+                order_index=start + i,
+            )
+            session.add(tc)
+            created.append(EvalTestCaseCreate(**c))
+        await session.commit()
+        return GenerateTestDataResponse(test_cases=created)
+
+    return await run_ai_operation(request, db, current_user, generate)
 
 
 @router.post("/suites/{suite_id}/run", response_model=EvalRunResponse)

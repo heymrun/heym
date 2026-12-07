@@ -14,6 +14,7 @@ from app.api.agent_memory import (
     delete_memory_node,
 )
 from app.models.agent_memory_schemas import MemoryAiInsertRequest
+from tests.route_requests import json_request
 
 API = "app.api.agent_memory"
 
@@ -78,7 +79,9 @@ class MemoryAuditTests(unittest.IsolatedAsyncioTestCase):
         )
         result = MagicMock(entities_applied=2, relationships_applied=1)
         with patch(f"{API}.insert_memory_text", AsyncMock(return_value=result)):
-            await ai_insert_memory(self.workflow_id, "agent-1", body, AsyncMock(), self.user)
+            await ai_insert_memory(
+                self.workflow_id, "agent-1", body, json_request(), AsyncMock(), self.user
+            )
         line = self._line()
         self.assertEqual(
             (line["action"], line["entities_applied"], line["relationships_applied"]),

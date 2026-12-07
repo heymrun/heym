@@ -8,7 +8,8 @@ import json
 import re
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -24,6 +25,7 @@ from app.services.llm_provider import is_reasoning_model
 from app.services.llm_service import execute_llm
 from app.services.llm_trace import LLMTraceContext
 from app.services.model_router import build_router_for_credential
+from app.services.streamed_operations import run_ai_operation
 
 router = APIRouter()
 
@@ -162,10 +164,25 @@ def normalize_generated_questions(
 @router.post("/generate-questions", response_model=DecisionQuestionsSuggestionResponse)
 async def generate_decision_questions(
     request: DecisionQuestionsGenerateRequest,
+    http_request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+) -> DecisionQuestionsSuggestionResponse | StreamingResponse:
+    """Draft decision questions from a plain-language intent.
+
+    With ``Accept: text/event-stream`` the answer is a heartbeat stream (``run_ai_operation``).
+    """
+
+    async def draft(session: AsyncSession, user: User) -> DecisionQuestionsSuggestionResponse:
+        return await _draft_decision_questions(request, user, session)
+
+    return await run_ai_operation(http_request, db, current_user, draft)
+
+
+async def _draft_decision_questions(
+    request: DecisionQuestionsGenerateRequest, current_user: User, db: AsyncSession
 ) -> DecisionQuestionsSuggestionResponse:
-    """Draft decision questions from a plain-language intent."""
+    """The model's decision questions for an intent; nothing is saved."""
     # Imported lazily to avoid a circular import, matching data_tables.py.
     from app.api.ai_assistant import get_credential_for_user
 

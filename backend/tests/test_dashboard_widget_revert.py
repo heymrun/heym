@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from app.api import dashboards as dash_api
 from app.models.dashboard_schemas import AiRefineRequest, WidgetRevertRequest
 from app.services.widget_page_record import listing_page_context, open_detail_page_context
+from tests.route_requests import json_request
 
 
 class _User:
@@ -211,6 +212,7 @@ class TestRefineAnswersWithThePreviousVersion(unittest.IsolatedAsyncioTestCase):
             patch.object(dash_api, "_refine_page_context", AsyncMock(return_value="")),
         ):
             response = await dash_api.ai_refine_widget(
+                request=json_request(),
                 widget_id=widget.id,
                 body=AiRefineRequest(prompt="line it", credential_id=uuid.uuid4(), model="m"),
                 current_user=user,
@@ -245,6 +247,7 @@ class TestRefineAnswersWithThePreviousVersion(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(RuntimeError):
                 await dash_api.ai_refine_widget(
+                    request=json_request(),
                     widget_id=widget.id,
                     body=AiRefineRequest(
                         prompt="line it", credential_id=uuid.uuid4(), model="m", page_kind="detail"

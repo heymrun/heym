@@ -8,7 +8,7 @@ from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select
@@ -55,6 +55,7 @@ from app.services.llm_provider import is_reasoning_model
 from app.services.llm_service import execute_llm
 from app.services.llm_trace import LLMTraceContext
 from app.services.model_router import build_router_for_credential
+from app.services.streamed_operations import run_ai_operation
 from app.services.upload_limits import read_upload_file_limited
 from app.services.user_lookup import find_user_by_email
 
@@ -1552,10 +1553,25 @@ async def delete_team_share(
 @router.post("/generate-schema", response_model=DataTableSchemaSuggestionResponse)
 async def generate_data_table_schema(
     request: DataTableSchemaGenerateRequest,
+    http_request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+) -> DataTableSchemaSuggestionResponse | StreamingResponse:
+    """Generate column suggestions for a data table from a description or JSON.
+
+    With ``Accept: text/event-stream`` the answer is a heartbeat stream (``run_ai_operation``).
+    """
+
+    async def suggest(session: AsyncSession, user: User) -> DataTableSchemaSuggestionResponse:
+        return await _suggest_data_table_schema(request, user, session)
+
+    return await run_ai_operation(http_request, db, current_user, suggest)
+
+
+async def _suggest_data_table_schema(
+    request: DataTableSchemaGenerateRequest, current_user: User, db: AsyncSession
 ) -> DataTableSchemaSuggestionResponse:
-    """Generate column suggestions for a data table from a description or JSON."""
+    """The model's proposal for a new table, or for columns to add to one; nothing is saved."""
     # Imported lazily to avoid a circular import (ai_assistant -> workflow_executor
     # -> data_tables). Tests patch these at app.api.ai_assistant.<name>.
     from app.api.ai_assistant import get_credential_for_user

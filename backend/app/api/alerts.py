@@ -11,7 +11,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -58,6 +59,7 @@ from app.services.alerts.evaluator import count_firings, observe
 from app.services.alerts.registry import get_alert_handler
 from app.services.audit_log import audit
 from app.services.llm_trace import LLMTraceContext, record_llm_trace
+from app.services.streamed_operations import run_ai_operation
 from app.services.user_lookup import find_user_by_email
 
 router = APIRouter()
@@ -469,8 +471,23 @@ async def preview_alert(
 @router.post("/ai-draft", response_model=AlertDraftResponse)
 async def draft_alert_from_prompt(
     payload: AlertDraftRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+) -> AlertDraftResponse | StreamingResponse:
+    """Draft an alert from a sentence; nothing is saved.
+
+    With ``Accept: text/event-stream`` the answer is a heartbeat stream (``run_ai_operation``).
+    """
+
+    async def draft(session: AsyncSession, user: User) -> AlertDraftResponse:
+        return await _draft_alert(payload, session, user)
+
+    return await run_ai_operation(request, db, current_user, draft)
+
+
+async def _draft_alert(
+    payload: AlertDraftRequest, db: AsyncSession, current_user: User
 ) -> AlertDraftResponse:
     # Imported here rather than at module scope: ai_assistant imports heavily and
     # a top-level import creates a cycle through the chat tooling.
