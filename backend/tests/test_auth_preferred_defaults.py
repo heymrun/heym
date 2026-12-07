@@ -56,3 +56,31 @@ class UpdatePreferredDefaultsTest(IsolatedAsyncioTestCase):
             await update_me(data, current_user=user, db=db)
         get_cred.assert_not_awaited()
         self.assertEqual(user.preferred_model, "gpt-4o-mini")
+
+    async def test_explicit_null_clears_preferred_credential_and_model(self) -> None:
+        user = _user()
+        user.preferred_credential_id = uuid.uuid4()
+        user.preferred_model = "gpt-4o"
+        db = AsyncMock()
+        with (
+            patch("app.api.auth.get_accessible_credential", AsyncMock()) as get_cred,
+            patch("app.api.auth.UserResponse") as resp,
+        ):
+            resp.model_validate.return_value = "ok"
+            data = UserUpdate(preferred_credential_id=None, preferred_model=None)
+            await update_me(data, current_user=user, db=db)
+        get_cred.assert_not_awaited()
+        self.assertIsNone(user.preferred_credential_id)
+        self.assertIsNone(user.preferred_model)
+
+    async def test_omitted_fields_leave_preferred_defaults_untouched(self) -> None:
+        user = _user()
+        cred_id = uuid.uuid4()
+        user.preferred_credential_id = cred_id
+        user.preferred_model = "gpt-4o"
+        db = AsyncMock()
+        with patch("app.api.auth.UserResponse") as resp:
+            resp.model_validate.return_value = "ok"
+            await update_me(UserUpdate(name="New"), current_user=user, db=db)
+        self.assertEqual(user.preferred_credential_id, cred_id)
+        self.assertEqual(user.preferred_model, "gpt-4o")
