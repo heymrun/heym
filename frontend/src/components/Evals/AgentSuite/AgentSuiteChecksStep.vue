@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { toRef } from "vue";
 import { RefreshCw } from "lucide-vue-next";
 
 import AgentSuiteToolAssertions from "@/components/Evals/AgentSuite/AgentSuiteToolAssertions.vue";
@@ -9,11 +10,16 @@ import {
   formatRunTime,
   formatUsd,
 } from "@/components/Evals/AgentSuite/agentSuiteFormat";
+import {
+  AGENT_SUITE_THRESHOLD_RULES,
+  useAgentSuiteThresholds,
+  type AgentThresholdKey,
+} from "@/components/Evals/AgentSuite/useAgentSuiteThresholds";
 import Button from "@/components/ui/Button.vue";
 import Input from "@/components/ui/Input.vue";
 import type { AgentBaseline, AgentThresholds, AgentToolUsage, ToolAssertion } from "@/types/evals";
 
-type ThresholdKey = keyof AgentThresholds;
+type ThresholdKey = AgentThresholdKey;
 
 interface Props {
   tools: AgentToolUsage[];
@@ -32,6 +38,7 @@ const props = withDefaults(defineProps<Props>(), { savedBaseline: null, refreshi
 const emit = defineEmits<{
   (e: "update:assertions", value: ToolAssertion[]): void;
   (e: "update:thresholds", value: AgentThresholds): void;
+  (e: "update:valid", value: boolean): void;
   (e: "refresh-baseline"): void;
 }>();
 
@@ -40,37 +47,43 @@ const THRESHOLD_FIELDS: {
   label: string;
   unit: string;
   integer: boolean;
+  min: number;
   baselineText: (baseline: AgentBaseline) => string;
 }[] = [
   {
     key: "latency_ms",
-    label: "Latency",
+    ...AGENT_SUITE_THRESHOLD_RULES.latency_ms,
     unit: "ms",
-    integer: true,
     baselineText: (b) => `Baseline p95 ${formatMs(b.latency_p95_ms)}`,
   },
   {
     key: "cost_usd",
-    label: "Cost",
+    ...AGENT_SUITE_THRESHOLD_RULES.cost_usd,
     unit: "USD",
-    integer: false,
     baselineText: (b) => `Baseline p95 ${formatUsd(b.cost_p95_usd)}`,
   },
   {
     key: "total_tokens",
-    label: "Total tokens",
+    ...AGENT_SUITE_THRESHOLD_RULES.total_tokens,
     unit: "tokens",
-    integer: true,
     baselineText: (b) => `Baseline p95 ${formatCount(b.tokens_p95)}`,
   },
   {
     key: "tool_calls",
-    label: "Tool calls",
+    ...AGENT_SUITE_THRESHOLD_RULES.tool_calls,
     unit: "calls",
-    integer: true,
     baselineText: (b) => `Baseline max ${formatCount(b.tool_calls_max)}`,
   },
 ];
+
+// Drafts keep what the user typed (invalid input is never dropped silently),
+// and validity flows up so Create / Save stay disabled while an enabled
+// field is invalid. Stored values the user never typed stay saveable.
+const { drafts, errors, setThreshold } = useAgentSuiteThresholds({
+  thresholds: toRef(props, "thresholds"),
+  onThresholds: (value) => emit("update:thresholds", value),
+  onValid: (valid) => emit("update:valid", valid),
+});
 
 function toggleThreshold(key: ThresholdKey, enabled: boolean): void {
   const fallback = key === "cost_usd" ? 0.01 : 1;
@@ -78,12 +91,6 @@ function toggleThreshold(key: ThresholdKey, enabled: boolean): void {
     ...props.thresholds,
     [key]: enabled ? (props.suggested[key] ?? fallback) : null,
   });
-}
-
-function setThreshold(key: ThresholdKey, raw: string, integer: boolean): void {
-  const parsed = integer ? parseInt(raw, 10) : parseFloat(raw);
-  if (Number.isNaN(parsed) || parsed < 0) return;
-  emit("update:thresholds", { ...props.thresholds, [key]: parsed });
 }
 </script>
 
@@ -141,18 +148,29 @@ function setThreshold(key: ThresholdKey, raw: string, integer: boolean): void {
             >
             {{ field.label }}
           </label>
-          <div class="flex items-center gap-2">
-            <span class="text-xs text-muted-foreground">≤</span>
-            <Input
-              :model-value="thresholds[field.key] === null ? '' : String(thresholds[field.key])"
-              type="number"
-              min="0"
-              :step="field.integer ? '1' : '0.0001'"
-              class="w-32"
-              :disabled="thresholds[field.key] === null"
-              @update:model-value="(v) => setThreshold(field.key, v, field.integer)"
-            />
-            <span class="text-xs text-muted-foreground">{{ field.unit }}</span>
+          <div class="flex flex-col gap-1">
+            <div class="flex items-center gap-2">
+              <span class="text-xs text-muted-foreground">≤</span>
+              <Input
+                :model-value="drafts[field.key]"
+                type="number"
+                :min="field.min"
+                :step="field.integer ? '1' : '0.0001'"
+                class="w-32"
+                :error="!!errors[field.key]"
+                :disabled="thresholds[field.key] === null"
+                :data-testid="`agent-suite-threshold-input-${field.key}`"
+                @update:model-value="(v) => setThreshold(field.key, v)"
+              />
+              <span class="text-xs text-muted-foreground">{{ field.unit }}</span>
+            </div>
+            <p
+              v-if="errors[field.key]"
+              class="text-xs text-destructive"
+              :data-testid="`agent-suite-threshold-error-${field.key}`"
+            >
+              {{ errors[field.key] }}
+            </p>
           </div>
           <span
             v-if="baseline && baseline.run_count > 0"

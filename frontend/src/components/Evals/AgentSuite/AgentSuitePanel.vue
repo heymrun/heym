@@ -51,6 +51,7 @@ const metricsLoading = ref(false);
 const metricsError = ref<string | null>(null);
 const assertions = ref<ToolAssertion[]>([]);
 const thresholds = ref<AgentThresholds>({ ...EMPTY_THRESHOLDS });
+const thresholdsValid = ref(true);
 const saving = ref(false);
 const refreshing = ref(false);
 const saveError = ref<string | null>(null);
@@ -82,6 +83,7 @@ function reset(): void {
   metrics.value = null;
   assertions.value = [];
   thresholds.value = { ...EMPTY_THRESHOLDS };
+  thresholdsValid.value = true;
   saveError.value = null;
   activeRun.value = null;
   reportScope.value = null;
@@ -264,6 +266,7 @@ const { pushStep } = useStepQuery(applyStep, () => isNew.value);
         :baseline="metrics?.baseline ?? null"
         :saved-baseline="suite?.baseline ?? null"
         :refreshing="refreshing"
+        @update:valid="(valid) => { thresholdsValid = valid; }"
         @refresh-baseline="refreshBaseline"
       />
       <div
@@ -289,6 +292,7 @@ const { pushStep } = useStepQuery(applyStep, () => isNew.value);
       :step="step"
       :is-new="isNew"
       :can-continue="!!nodeId"
+      :can-save="thresholdsValid"
       :saving="saving"
       :error="saveError"
       @go="goTo"
