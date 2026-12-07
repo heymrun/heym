@@ -13,6 +13,7 @@ import DashboardRecordBar from "@/components/Dashboards/DashboardRecordBar.vue";
 import DashboardSettingsDialog from "@/components/Dashboards/DashboardSettingsDialog.vue";
 import WidgetSettingsDialog from "@/components/Dashboards/WidgetSettingsDialog.vue";
 import type { DashboardPage } from "@/components/Dashboards/dashboardRoute";
+import { useAiWidgetDialog } from "@/components/Dashboards/useAiWidgetDialog";
 import { useDashboardRefresh } from "@/components/Dashboards/useDashboardRefresh";
 import { useDashboardRoute } from "@/components/Dashboards/useDashboardRoute";
 import { useWidgetRevert } from "@/components/Dashboards/useWidgetRevert";
@@ -32,13 +33,25 @@ const dashboardStore = useDashboardStore();
 const { page, loadError, loadDashboards, openDashboard, openRecord, clearRecord } =
   useDashboardRoute();
 const { revertibleIds, revertingId, offerFromRefine, revert: revertWidget } = useWidgetRevert();
+const {
+  showGenerate: showAi,
+  generateBusy,
+  generateError,
+  openGenerate,
+  closeGenerate,
+  handleGenerate,
+  refineWidget,
+  refineBusy,
+  refineError,
+  openRefine,
+  closeRefine,
+  handleRefine,
+} = useAiWidgetDialog(offerFromRefine);
 
 const editMode = ref(false);
 const showAdd = ref(false);
-const showAi = ref(false);
 const showCreate = ref(false);
 const showSettings = ref(false);
-const refineWidget = ref<DashboardWidget | null>(null);
 const settingsWidget = ref<DashboardWidget | null>(null);
 const { reloadKey, forceRefresh, refreshWidgets } = useDashboardRefresh();
 const cloningWidgetId = ref<string | null>(null);
@@ -68,28 +81,6 @@ async function handleCreate(body: WidgetCreateRequest): Promise<void> {
   if (widget.chart_type !== "fileRun") openEditor(widget.workflow_id);
 }
 
-async function handleGenerate(payload: {
-  prompt: string;
-  credentialId: string;
-  model: string;
-}): Promise<void> {
-  const dashboard = dashboardStore.activeDashboard;
-  if (!dashboard) return;
-  try {
-    const widget = await dashboardApi.aiGenerateWidget(
-      dashboard.id,
-      payload.prompt,
-      payload.credentialId,
-      payload.model,
-    );
-    dashboardStore.addWidget(widget);
-    showAi.value = false;
-    playSuccessSound();
-  } catch {
-    // keep the dialog open on failure so the user can retry
-  }
-}
-
 async function handleDelete(widgetId: string): Promise<void> {
   await dashboardApi.deleteWidget(widgetId);
   dashboardStore.removeWidget(widgetId);
@@ -111,29 +102,6 @@ async function handleClone(widgetId: string): Promise<void> {
     }
   } finally {
     cloningWidgetId.value = null;
-  }
-}
-
-async function handleRefine(payload: {
-  prompt: string;
-  credentialId: string;
-  model: string;
-}): Promise<void> {
-  const target = refineWidget.value;
-  if (!target) return;
-  try {
-    const updated = await dashboardApi.aiRefineWidget(
-      target.id,
-      payload.prompt,
-      payload.credentialId,
-      payload.model,
-    );
-    dashboardStore.replaceWidget(updated);
-    offerFromRefine(updated);
-    refineWidget.value = null;
-    playSuccessSound();
-  } catch {
-    // keep the dialog open on failure so the user can retry
   }
 }
 
@@ -183,7 +151,7 @@ onMounted(() => {
       @refresh="refreshWidgets"
       @tidy="tidyUp"
       @toggle-edit="editMode = !editMode"
-      @ai="showAi = true"
+      @ai="openGenerate"
       @add="showAdd = true"
     />
 
@@ -232,7 +200,7 @@ onMounted(() => {
           <Button
             variant="ghost"
             size="sm"
-            @click="showAi = true"
+            @click="openGenerate"
           >
             <Sparkles class="mr-1 h-4 w-4" /> Generate with AI
           </Button>
@@ -253,7 +221,7 @@ onMounted(() => {
         @edit="openEditor"
         @delete="handleDelete"
         @clone="handleClone"
-        @refine="refineWidget = $event"
+        @refine="openRefine($event)"
         @revert="revertWidget"
         @settings="settingsWidget = $event"
         @title-change="handleTitleChange"
@@ -268,7 +236,9 @@ onMounted(() => {
     />
     <AiWidgetDialog
       v-if="showAi"
-      @close="showAi = false"
+      :busy="generateBusy"
+      :error="generateError"
+      @close="closeGenerate"
       @generate="handleGenerate"
     />
     <AiWidgetDialog
@@ -276,7 +246,9 @@ onMounted(() => {
       heading="Fine-tune widget with AI"
       placeholder="e.g. Make it a horizontal bar chart and only show the top 5"
       submit-label="Apply"
-      @close="refineWidget = null"
+      :busy="refineBusy"
+      :error="refineError"
+      @close="closeRefine"
       @generate="handleRefine"
     />
     <WidgetSettingsDialog
