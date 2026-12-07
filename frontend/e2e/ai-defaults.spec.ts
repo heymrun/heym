@@ -38,7 +38,9 @@ test("clears an existing AI default preference when saving No preference", async
     await page.getByRole("button", { name: "AI Defaults" }).click();
     await expect(page.getByText("Preferred LLM credential")).toBeVisible();
 
-    const credentialCombobox = page.getByRole("combobox").first();
+    const credentialCombobox = page.locator(
+      'input[placeholder="No preference"], input[placeholder="Search credentials…"]',
+    );
     await expect(credentialCombobox).toHaveValue("E2E AI Defaults OpenAI");
 
     await credentialCombobox.click();
@@ -59,7 +61,9 @@ test("clears an existing AI default preference when saving No preference", async
 
     await page.getByTitle("Settings").click();
     await page.getByRole("button", { name: "AI Defaults" }).click();
-    await expect(page.getByRole("combobox").first()).toHaveValue("No preference");
+    await expect(
+      page.locator('input[placeholder="No preference"], input[placeholder="Search credentials…"]'),
+    ).toHaveValue("No preference");
   } finally {
     await page.request.put("/api/auth/me", {
       data: { preferred_credential_id: null, preferred_model: null },
@@ -101,7 +105,9 @@ test("starts at No preference and clears a stale preferred credential", async ({
     await expect(
       page.getByText("Your previously preferred credential is no longer available."),
     ).toBeVisible();
-    await expect(page.getByRole("combobox").first()).toHaveValue("No preference");
+    await expect(
+      page.locator('input[placeholder="No preference"], input[placeholder="Search credentials…"]'),
+    ).toHaveValue("No preference");
 
     await page.getByRole("button", { name: "Save AI Defaults" }).click();
     await expect(page.getByText("Preferred LLM credential")).toBeHidden();
