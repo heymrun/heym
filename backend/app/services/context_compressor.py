@@ -12,11 +12,19 @@ import logging
 import time
 from typing import Any
 
+from app.services.llm_provider import is_reasoning_model
 from app.services.text_truncation import keep_head_and_tail
 
 logger = logging.getLogger(__name__)
 
 _CHARS_PER_TOKEN = 4
+
+
+def _token_limit_kwargs(model: str, limit: int) -> dict[str, int]:
+    """OpenAI reasoning models reject ``max_tokens``; they need ``max_completion_tokens``."""
+    key = "max_completion_tokens" if is_reasoning_model(model) else "max_tokens"
+    return {key: limit}
+
 
 # Context window sizes by model name (substring match, case-insensitive).
 # Sources: OpenAI API docs, Anthropic API docs, Google AI Studio — 2025-06.
@@ -194,7 +202,7 @@ async def _summarize_text_chunk(
             client.chat.completions.create,
             model=model,
             messages=prompt,
-            max_tokens=max_tokens,
+            **_token_limit_kwargs(model, max_tokens),
         )
         summary = (response.choices[0].message.content or "").strip()
         if summary:
@@ -383,7 +391,7 @@ async def maybe_compress_messages(
             client.chat.completions.create,
             model=model,
             messages=summarize_prompt,
-            max_tokens=1024,
+            **_token_limit_kwargs(model, 1024),
         )
         summary = response.choices[0].message.content or "(no summary)"
     except Exception as exc:

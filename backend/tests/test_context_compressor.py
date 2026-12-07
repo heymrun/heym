@@ -298,6 +298,33 @@ class TestMaybeCompressMessages(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Context hard-compressed", result[1]["content"])
         self.assertNotEqual(result[1]["content"], msgs[1]["content"])
 
+    async def test_reasoning_model_summary_uses_max_completion_tokens(self) -> None:
+        from app.services.context_compressor import hard_compress_messages, maybe_compress_messages
+
+        client = self._make_mock_client("Compressed.")
+        msgs = [
+            {"role": "system", "content": "System."},
+            {"role": "user", "content": "large input " * 8000},
+        ]
+        await hard_compress_messages(msgs, model="gpt-5", client=client, target_tokens=2_000)
+        kwargs = client.chat.completions.create.call_args.kwargs
+        self.assertNotIn("max_tokens", kwargs)
+        self.assertIn("max_completion_tokens", kwargs)
+
+        client = self._make_mock_client("Compressed.")
+        agent_msgs = [
+            {"role": "system", "content": "S"},
+            {"role": "user", "content": "go"},
+            *[{"role": "assistant", "content": "x " * 200} for _ in range(8)],
+            {"role": "user", "content": "last"},
+        ]
+        await maybe_compress_messages(
+            agent_msgs, model="gpt-5", client=client, context_limit_tokens=1
+        )
+        kwargs = client.chat.completions.create.call_args.kwargs
+        self.assertNotIn("max_tokens", kwargs)
+        self.assertEqual(kwargs["max_completion_tokens"], 1024)
+
     async def test_hard_compression_falls_back_to_excerpt_when_llm_fails(self) -> None:
         from app.services.context_compressor import hard_compress_messages
 
