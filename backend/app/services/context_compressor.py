@@ -18,12 +18,22 @@ from app.services.text_truncation import keep_head_and_tail
 logger = logging.getLogger(__name__)
 
 _CHARS_PER_TOKEN = 4
+# Added to the summary cap of reasoning models, whose cap also counts reasoning tokens.
+_REASONING_HEADROOM_TOKENS = 8_192
 
 
-def _token_limit_kwargs(model: str, limit: int) -> dict[str, int]:
-    """OpenAI reasoning models reject ``max_tokens``; they need ``max_completion_tokens``."""
-    key = "max_completion_tokens" if is_reasoning_model(model) else "max_tokens"
-    return {key: limit}
+def _token_limit_kwargs(model: str, limit: int) -> dict[str, Any]:
+    """Output cap parameters for a summary of about ``limit`` tokens.
+
+    OpenAI reasoning models reject ``max_tokens``, and a tight cap would be spent on
+    reasoning before any summary text. ``-chat`` ids reject ``reasoning_effort``.
+    """
+    if not is_reasoning_model(model):
+        return {"max_tokens": limit}
+    kwargs: dict[str, Any] = {"max_completion_tokens": limit + _REASONING_HEADROOM_TOKENS}
+    if "-chat" not in model.lower():
+        kwargs["reasoning_effort"] = "low"
+    return kwargs
 
 
 # Context window sizes by model name (substring match, case-insensitive).
@@ -66,6 +76,13 @@ KNOWN_LIMITS: dict[str, int] = {
     # OpenAI
     "gpt-6": 1_050_000,
     "gpt-5.6": 1_050_000,
+    # Input limits. The -chat ids must stay above "gpt-5", which also matches
+    # the other gpt-5.x ids.
+    "gpt-5-chat": 128_000,
+    "gpt-5.1-chat": 128_000,
+    "gpt-5.2-chat": 128_000,
+    "gpt-5.3-chat": 128_000,
+    "gpt-5": 272_000,
     # Anthropic
     "claude-fable-5": 1_000_000,
     "claude-opus-5": 1_000_000,
@@ -393,9 +410,12 @@ async def maybe_compress_messages(
             messages=summarize_prompt,
             **_token_limit_kwargs(model, 1024),
         )
-        summary = response.choices[0].message.content or "(no summary)"
+        summary = (response.choices[0].message.content or "").strip()
     except Exception as exc:
         logger.warning("Context compression LLM call failed: %s", exc)
+        return messages, None
+    if not summary:
+        logger.warning("Context compression returned a blank summary")
         return messages, None
     compress_elapsed_ms = round((time.time() - compress_start) * 1000, 2)
     # The summary is a billed model call on the run's credential: report what it used.
