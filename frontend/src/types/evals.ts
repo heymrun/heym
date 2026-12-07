@@ -97,6 +97,18 @@ export interface EvalRunListItem {
   total_count: number;
 }
 
+/** The settings a run repeats: credential, models, scoring and sampling. */
+export interface EvalRunSettings {
+  credential_id?: string | null;
+  models: string[];
+  scoring_method: string;
+  temperature?: number | null;
+  reasoning_effort?: string | null;
+  runs_per_test?: number | null;
+  judge_credential_id?: string | null;
+  judge_model?: string | null;
+}
+
 export interface CreateSuiteRequest {
   name: string;
   description?: string | null;

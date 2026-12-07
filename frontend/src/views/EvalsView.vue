@@ -29,6 +29,7 @@ import type {
   AgentSuite,
   EvalRun,
   EvalRunListItem,
+  EvalRunSettings,
   EvalSuite,
   EvalSuiteListItem,
   EvalSuiteType,
@@ -44,6 +45,10 @@ const detailError = ref(false);
 const loading = ref(true);
 const selectedCredentialId = ref<string | null>(null);
 const currentRun = ref<EvalRun | null>(null);
+const showHistoryInPanel = ref(false);
+const leftPanelRef = ref<InstanceType<typeof EvalsLeftPanel> | null>(null);
+// Run settings the new prompt suite inherits from the suite it was created from.
+const carriedRunSettings = ref<{ suiteId: string; settings: EvalRunSettings } | null>(null);
 const historyOpen = ref(false);
 const authStore = useAuthStore();
 const route = useRoute();
@@ -60,6 +65,13 @@ const showcaseContext = computed(() => {
 // Only the detail of the suite that is selected now, never one left from an earlier pick.
 const selectedSuite = computed(() =>
   suiteDetail.value?.id === selectedSuiteId.value ? suiteDetail.value : null,
+);
+
+// Only the carried settings of the suite selected now reach its panel.
+const carriedSettingsForSelectedSuite = computed(() =>
+  carriedRunSettings.value?.suiteId === selectedSuiteId.value
+    ? carriedRunSettings.value.settings
+    : undefined,
 );
 // A new agent suite is set up in the panel before anything is saved. It lives in the URL
 // (`?new=agent`), so the browser's back button walks out of it like any other page.
@@ -223,6 +235,31 @@ async function loadRuns(): Promise<void> {
 
 watch(selectedSuiteId, loadRuns, { immediate: true });
 
+// Switching suites never carries the previous suite's run, history view or run
+// list along. Every path (picker, New Suite, delete, agent suite) goes through
+// selectedSuiteId, so one watch covers them all.
+watch(selectedSuiteId, (id) => {
+  currentRun.value = null;
+  showHistoryInPanel.value = false;
+  runs.value = [];
+  if (carriedRunSettings.value?.suiteId !== id) carriedRunSettings.value = null;
+});
+
+/** The settings a run used, as carried settings when the panel is not mounted. */
+function runSettingsFromRun(run: EvalRunListItem | undefined): EvalRunSettings | null {
+  if (!run) return null;
+  return {
+    credential_id: run.credential_id ?? null,
+    models: run.models ?? [],
+    scoring_method: run.scoring_method,
+    temperature: run.temperature ?? null,
+    reasoning_effort: run.reasoning_effort ?? null,
+    runs_per_test: run.runs_per_test ?? null,
+    judge_credential_id: run.judge_credential_id ?? null,
+    judge_model: run.judge_model ?? null,
+  };
+}
+
 function selectSuite(id: string | null): void {
   if (agentDraft.value) setDraftQuery(false, true);
   selectedSuiteId.value = id;
@@ -261,6 +298,10 @@ function onAgentSuiteUpdated(suite: AgentSuite): void {
 }
 
 async function createSuite(): Promise<void> {
+  // The panels remount for the new suite, so read the settings the current
+  // panel shows before switching; the new suite starts with the same ones.
+  const carried =
+    leftPanelRef.value?.getRunSettings() ?? runSettingsFromRun(runs.value[0]);
   try {
     const suite = await evalsApi.createSuite({
       name: "New Eval Suite",
@@ -278,6 +319,7 @@ async function createSuite(): Promise<void> {
         suite_type: "prompt",
       },
     ];
+    carriedRunSettings.value = carried ? { suiteId: suite.id, settings: carried } : null;
     selectedSuiteId.value = suite.id;
     suiteDetail.value = suite;
   } catch (e) {
@@ -309,7 +351,8 @@ async function deleteSuite(): Promise<void> {
 }
 
 function onSuiteUpdated(updated: EvalSuite): void {
-  // A late autosave of the previous suite renames it in the list but leaves the open one alone.
+  // A flushed autosave of the previous suite renames it in the list; the open
+  // suite only changes when the update is for the suite selected now.
   if (updated.id === selectedSuiteId.value) suiteDetail.value = updated;
   const idx = suites.value.findIndex((s) => s.id === updated.id);
   if (idx >= 0) {
@@ -337,8 +380,6 @@ function onRunCompleted(run: EvalRun): void {
 function onRunSelected(run: EvalRun | null): void {
   currentRun.value = run;
 }
-
-const showHistoryInPanel = ref(false);
 
 const showEditButton = computed(
   () =>
@@ -440,6 +481,8 @@ onUnmounted(() => {
           >
             <template #left>
               <EvalsLeftPanel
+                ref="leftPanelRef"
+                :key="selectedSuite.id"
                 :suite="selectedSuite"
                 :current-run="currentRun"
                 :last-run="runs[0] ?? null"
@@ -447,18 +490,20 @@ onUnmounted(() => {
                 :show-edit-button="showEditButton"
                 :initial-temperature="initialTemperature"
                 :initial-reasoning-effort="initialReasoningEffort"
-                @suite-updated="onSuiteUpdated"
+                :initial-run-settings="carriedSettingsForSelectedSuite"
+                :on-suite-updated="onSuiteUpdated"
                 @run-completed="onRunCompleted"
                 @credential-changed="onCredentialChanged"
               />
             </template>
             <template #center>
               <EvalsTestCasesPanel
+                :key="selectedSuite.id"
                 :suite="selectedSuite"
                 :current-run="currentRun"
                 :credential-id="selectedCredentialId"
                 :runs="runs"
-                @suite-updated="onSuiteUpdated"
+                :on-suite-updated="onSuiteUpdated"
                 @run-selected="onRunSelected"
                 @open-history="showHistoryInPanel = true"
               />

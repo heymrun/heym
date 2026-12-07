@@ -232,6 +232,7 @@ function formatRunScoring(run: EvalRunListItem): string {
         <Button
           variant="outline"
           size="sm"
+          data-testid="eval-results-history"
           @click="toggleHistory"
         >
           <History class="w-4 h-4" />

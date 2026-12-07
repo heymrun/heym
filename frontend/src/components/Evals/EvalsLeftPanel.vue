@@ -13,6 +13,7 @@ import Select from "@/components/ui/Select.vue";
 import Textarea from "@/components/ui/Textarea.vue";
 import { onDismissOverlays, pushOverlayState } from "@/composables/useOverlayBackHandler";
 import { useAiDefaults } from "@/composables/useAiDefaults";
+import { useEvalSuiteAutosave } from "@/composables/useEvalSuiteAutosave";
 import { credentialsApi, evalsApi } from "@/services/api";
 import type { CredentialListItem } from "@/types/credential";
 import type { LLMModel } from "@/types/credential";
@@ -20,6 +21,7 @@ import {
   isReasoningEffort,
   type EvalRun,
   type EvalRunListItem,
+  type EvalRunSettings,
   type EvalSuite,
   type ReasoningEffort,
 } from "@/types/evals";
@@ -33,6 +35,10 @@ interface Props {
   showEditButton?: boolean;
   initialTemperature?: number;
   initialReasoningEffort?: ReasoningEffort;
+  /** Run settings a just-created suite inherits from the previous suite. */
+  initialRunSettings?: EvalRunSettings | null;
+  /** Called with the saved suite, even after this panel unmounted (an emit would do nothing then). */
+  onSuiteUpdated: (suite: EvalSuite) => void;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -42,6 +48,7 @@ const props = withDefaults(defineProps<Props>(), {
   showEditButton: false,
   initialTemperature: undefined,
   initialReasoningEffort: undefined,
+  initialRunSettings: null,
 });
 
 const isViewingHistory = computed(
@@ -69,7 +76,6 @@ const displayReasoningEffort = computed((): ReasoningEffort => {
 });
 
 const emit = defineEmits<{
-  (e: "suite-updated", suite: EvalSuite): void;
   (e: "run-completed", run: import("@/types/evals").EvalRun): void;
   (e: "credential-changed", id: string): void;
 }>();
@@ -89,19 +95,8 @@ const runsPerTest = ref(1);
 // Models to select once the chosen credential's model list has loaded.
 const pendingModelIds = ref<string[] | null>(null);
 
-interface RunSettings {
-  credential_id?: string | null;
-  models: string[];
-  scoring_method: string;
-  temperature?: number | null;
-  reasoning_effort?: string | null;
-  runs_per_test?: number | null;
-  judge_credential_id?: string | null;
-  judge_model?: string | null;
-}
-
 /** Load every setting a run used, so the next run repeats it. URL settings stay. */
-function applyRunSettings(run: RunSettings): void {
+function applyRunSettings(run: EvalRunSettings): void {
   if (SCORING_OPTIONS.some((option) => option.value === run.scoring_method)) {
     scoringMethod.value = run.scoring_method;
   }
@@ -130,6 +125,22 @@ function applyRunSelection(credentialId: string | null | undefined, modelIds: st
   pendingModelIds.value = modelIds;
   selectedCredentialId.value = credentialId;
 }
+
+/** The settings this panel shows now, for a new suite to inherit. */
+function getRunSettings(): EvalRunSettings {
+  return {
+    credential_id: selectedCredentialId.value || null,
+    models: Array.from(selectedModelIds.value),
+    scoring_method: scoringMethod.value,
+    temperature: temperature.value,
+    reasoning_effort: reasoningEffort.value,
+    runs_per_test: runsPerTest.value,
+    judge_credential_id: judgeCredentialId.value || null,
+    judge_model: judgeModel.value || null,
+  };
+}
+
+defineExpose({ getRunSettings });
 
 const REASONING_EFFORT_OPTIONS: { value: ReasoningEffort; label: string }[] = [
   { value: "low", label: "Low" },
@@ -196,6 +207,15 @@ watch(
 // A suite opens with its newest run's settings, once, so a run finishing later does not
 // undo changes made since.
 let settingsLoadedForSuite: string | null = null;
+
+// A just-created suite has no runs yet, so it starts with the previous suite's settings.
+watch(
+  () => props.initialRunSettings,
+  (settings) => {
+    if (settings) applyRunSettings(settings);
+  },
+  { immediate: true },
+);
 watch(
   () => props.lastRun?.id,
   () => {
@@ -207,40 +227,9 @@ watch(
   { immediate: true },
 );
 
-let savePromptTimeout: ReturnType<typeof setTimeout> | null = null;
-let saveNameTimeout: ReturnType<typeof setTimeout> | null = null;
-
-function debouncedSavePrompt(): void {
-  if (savePromptTimeout) clearTimeout(savePromptTimeout);
-  savePromptTimeout = setTimeout(async () => {
-    savePromptTimeout = null;
-    try {
-      const updated = await evalsApi.updateSuite(props.suite.id, {
-        system_prompt: systemPrompt.value,
-      });
-      emit("suite-updated", updated);
-    } catch (e) {
-      console.error("Failed to save prompt:", e);
-    }
-  }, 1000);
-}
-
-function debouncedSaveName(): void {
-  if (saveNameTimeout) clearTimeout(saveNameTimeout);
-  saveNameTimeout = setTimeout(async () => {
-    saveNameTimeout = null;
-    const trimmed = suiteName.value.trim();
-    if (!trimmed || trimmed === props.suite.name) return;
-    try {
-      const updated = await evalsApi.updateSuite(props.suite.id, {
-        name: trimmed,
-      });
-      emit("suite-updated", updated);
-    } catch (e) {
-      console.error("Failed to save suite name:", e);
-    }
-  }, 500);
-}
+const autosave = useEvalSuiteAutosave({
+  onSuiteUpdated: (suite) => props.onSuiteUpdated(suite),
+});
 
 watch(
   () => props.suite.system_prompt,
@@ -259,11 +248,18 @@ watch(
 );
 
 watch(systemPrompt, () => {
-  debouncedSavePrompt();
+  autosave.scheduleSuiteSave(
+    props.suite.id,
+    "system_prompt",
+    systemPrompt.value,
+    props.suite.system_prompt ?? "",
+  );
 });
 
 watch(suiteName, () => {
-  debouncedSaveName();
+  const trimmed = suiteName.value.trim();
+  if (!trimmed) return;
+  autosave.scheduleSuiteSave(props.suite.id, "name", trimmed, props.suite.name);
 });
 
 async function loadCredentials(): Promise<void> {
@@ -271,11 +267,12 @@ async function loadCredentials(): Promise<void> {
     // A Model Router runs as its Auto model, the same as when a run comes from MCP or chat.
     credentials.value = await credentialsApi.listLLM();
     if (credentials.value.length > 0 && !selectedCredentialId.value) {
-      const saved = props.lastRun?.credential_id ?? null;
+      const saved = props.initialRunSettings?.credential_id ?? props.lastRun?.credential_id ?? null;
       const resolved = aiDefaults.resolveCredentialId(credentials.value, {
         savedCredentialId: saved,
       });
-      if (resolved && resolved === saved) pendingModelIds.value = props.lastRun?.models ?? [];
+      if (resolved && resolved === saved)
+        pendingModelIds.value = props.initialRunSettings?.models ?? props.lastRun?.models ?? [];
       selectedCredentialId.value = resolved ?? "";
     }
   } catch {
@@ -529,6 +526,7 @@ async function handleRunEvals(): Promise<void> {
               max="2"
               step="0.1"
               class="w-full h-6"
+              data-testid="eval-temperature"
               :disabled="isViewingHistory"
               @input="(e) => { if (!isViewingHistory) temperature = parseFloat((e.target as HTMLInputElement).value) }"
             >
@@ -561,6 +559,7 @@ async function handleRunEvals(): Promise<void> {
             min="1"
             max="20"
             class="w-full"
+            data-testid="eval-runs-per-test"
             @update:model-value="(v) => { const n = parseInt(v, 10); runsPerTest = isNaN(n) ? 1 : Math.max(1, Math.min(20, n)); }"
           />
         </div>

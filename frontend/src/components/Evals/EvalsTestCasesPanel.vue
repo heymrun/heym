@@ -8,6 +8,10 @@ import Dialog from "@/components/ui/Dialog.vue";
 import Label from "@/components/ui/Label.vue";
 import Select from "@/components/ui/Select.vue";
 import { onDismissOverlays, pushOverlayState } from "@/composables/useOverlayBackHandler";
+import {
+  useEvalSuiteAutosave,
+  type EvalTestCaseField,
+} from "@/composables/useEvalSuiteAutosave";
 import { credentialsApi, evalsApi } from "@/services/api";
 import { useThemeStore } from "@/stores/theme";
 import type { LLMModel } from "@/types/credential";
@@ -19,6 +23,8 @@ interface Props {
   currentRun?: EvalRun | null;
   credentialId?: string | null;
   runs?: EvalRunListItem[];
+  /** Called with the saved suite, even after this panel unmounted (an emit would do nothing then). */
+  onSuiteUpdated: (suite: EvalSuite) => void;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -31,13 +37,11 @@ const themeStore = useThemeStore();
 const isDark = computed(() => themeStore.isDark);
 
 const emit = defineEmits<{
-  (e: "suite-updated", suite: EvalSuite): void;
   (e: "run-selected", run: EvalRun | null): void;
   (e: "open-history"): void;
 }>();
 
 const isGenerating = ref(false);
-const savingTestCaseId = ref<string | null>(null);
 const generateDialogOpen = ref(false);
 const generateModels = ref<LLMModel[]>([]);
 const selectedGenerateModelId = ref<string>("");
@@ -377,7 +381,7 @@ async function addRow(): Promise<void> {
       expected_mode: "text",
     });
     const updated = await evalsApi.getSuite(props.suite.id);
-    emit("suite-updated", updated);
+    props.onSuiteUpdated(updated);
   } catch (e) {
     console.error("Add test case failed:", e);
   }
@@ -387,33 +391,24 @@ async function deleteTestCase(tc: { id: string }): Promise<void> {
   try {
     await evalsApi.deleteTestCase(props.suite.id, tc.id);
     const updated = await evalsApi.getSuite(props.suite.id);
-    emit("suite-updated", updated);
+    props.onSuiteUpdated(updated);
   } catch (e) {
     console.error("Delete failed:", e);
   }
 }
 
-const saveTcTimeout: Record<string, ReturnType<typeof setTimeout>> = {};
+const autosave = useEvalSuiteAutosave({
+  onSuiteUpdated: (suite) => props.onSuiteUpdated(suite),
+});
 
-function debouncedSaveTc(
-  tcId: string,
-  field: "input" | "expected_output",
-  value: string,
-): void {
-  if (saveTcTimeout[tcId]) clearTimeout(saveTcTimeout[tcId]);
-  saveTcTimeout[tcId] = setTimeout(async () => {
-    delete saveTcTimeout[tcId];
-    savingTestCaseId.value = tcId;
-    try {
-      await evalsApi.updateTestCase(props.suite.id, tcId, { [field]: value });
-      const updated = await evalsApi.getSuite(props.suite.id);
-      emit("suite-updated", updated);
-    } catch (e) {
-      console.error("Save failed:", e);
-    } finally {
-      savingTestCaseId.value = null;
-    }
-  }, 1000);
+/**
+ * Keep each cell's typed text in a local draft until its save returns: the
+ * :value binding is re-applied on every re-render, so without the draft a
+ * save landing while typing in another cell would erase that typing.
+ */
+function onTestCaseInput(tcId: string, field: EvalTestCaseField, value: string): void {
+  autosave.setDraft(tcId, field, value);
+  autosave.scheduleTestCaseSave(props.suite.id, tcId, field, value);
 }
 
 function openGenerateDialog(): void {
@@ -442,7 +437,7 @@ async function runGenerateTestData(): Promise<void> {
       count: 5,
     });
     const updated = await evalsApi.getSuite(props.suite.id);
-    emit("suite-updated", updated);
+    props.onSuiteUpdated(updated);
     generateDialogOpen.value = false;
   } catch (e) {
     console.error("Generate failed:", e);
@@ -564,10 +559,10 @@ async function runGenerateTestData(): Promise<void> {
                 </div>
                 <textarea
                   v-else
-                  :value="tc.input"
+                  :value="autosave.draftValue(tc.id, 'input', tc.input)"
                   class="w-full min-h-[60px] max-h-[60px] rounded-lg border border-border/60 bg-background px-2 py-1.5 text-xs font-mono resize-none overflow-y-auto focus:outline-none focus:ring-1 focus:ring-primary/40"
                   placeholder="Input..."
-                  @input="(e) => debouncedSaveTc(tc.id, 'input', (e.target as HTMLTextAreaElement).value)"
+                  @input="(e) => onTestCaseInput(tc.id, 'input', (e.target as HTMLTextAreaElement).value)"
                 />
               </td>
               <td class="px-2 py-2 align-top">
@@ -579,10 +574,10 @@ async function runGenerateTestData(): Promise<void> {
                 </div>
                 <textarea
                   v-else
-                  :value="tc.expected_output"
+                  :value="autosave.draftValue(tc.id, 'expected_output', tc.expected_output)"
                   class="w-full min-h-[60px] max-h-[60px] rounded-lg border border-border/60 bg-background px-2 py-1.5 text-xs font-mono resize-none overflow-y-auto focus:outline-none focus:ring-1 focus:ring-primary/40"
                   placeholder="Expected..."
-                  @input="(e) => debouncedSaveTc(tc.id, 'expected_output', (e.target as HTMLTextAreaElement).value)"
+                  @input="(e) => onTestCaseInput(tc.id, 'expected_output', (e.target as HTMLTextAreaElement).value)"
                 />
               </td>
               <td
