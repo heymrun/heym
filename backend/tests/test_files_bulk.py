@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from app.api.files import (
     bulk_create_share,
@@ -24,6 +25,7 @@ from app.models.schemas import (
     BulkFileDeleteRequest,
     BulkFileDownloadRequest,
     BulkFileTeamSharingRequest,
+    CreateFileShareRequest,
 )
 
 
@@ -113,6 +115,59 @@ class BulkTeamSharingApiTests(unittest.IsolatedAsyncioTestCase):
         share.assert_awaited_once()
         self.assertEqual(share.await_args.kwargs["file_id"], owned)
         db.commit.assert_awaited_once()
+
+
+class FileShareRequestValidationTests(unittest.TestCase):
+    """Upper limits shared by the single and bulk share endpoints (issue #1213).
+
+    FastAPI turns a schema `ValidationError` into HTTP 422, so these assert on
+    the model directly: values that fail today with an `OverflowError` (HTTP 500)
+    or an out-of-range database write must be rejected before any link is made.
+    """
+
+    def test_max_downloads_boundary_single_and_bulk(self) -> None:
+        for model in (CreateFileShareRequest, BulkCreateFileShareRequest):
+            kwargs: dict[str, object] = {"max_downloads": 2_147_483_647}
+            if model is BulkCreateFileShareRequest:
+                kwargs["file_ids"] = [uuid.uuid4()]
+            self.assertEqual(model(**kwargs).max_downloads, 2_147_483_647)
+
+            kwargs["max_downloads"] = 2_147_483_648
+            with self.assertRaises(ValidationError):
+                model(**kwargs)
+
+    def test_expires_hours_boundary_single_and_bulk(self) -> None:
+        for model in (CreateFileShareRequest, BulkCreateFileShareRequest):
+            kwargs = {"expires_hours": 1_000_000}
+            if model is BulkCreateFileShareRequest:
+                kwargs["file_ids"] = [uuid.uuid4()]
+            self.assertEqual(model(**kwargs).expires_hours, 1_000_000)
+
+            kwargs["expires_hours"] = 100_000_000
+            with self.assertRaises(ValidationError):
+                model(**kwargs)
+
+    def test_large_but_working_values_keep_passing(self) -> None:
+        # No 87,600 hour or 1,000,000 download caps: these work today and keep working.
+        request = CreateFileShareRequest(expires_hours=100_000, max_downloads=5_000_000)
+        self.assertEqual(request.expires_hours, 100_000)
+        self.assertEqual(request.max_downloads, 5_000_000)
+
+    def test_rejected_bulk_request_creates_no_link(self) -> None:
+        ids = [uuid.uuid4(), uuid.uuid4()]
+        db = _db()
+
+        with patch("app.api.files.create_access_token", new=AsyncMock()) as create_token:
+            # The invalid payload cannot even be built, so the handler is never
+            # entered and no share link is created for any of the files.
+            with self.assertRaises(ValidationError):
+                BulkCreateFileShareRequest(
+                    file_ids=ids,
+                    expires_hours=100_000_000,
+                    max_downloads=5,
+                )
+            create_token.assert_not_awaited()
+            db.commit.assert_not_awaited()
 
 
 class BulkCreateShareApiTests(unittest.IsolatedAsyncioTestCase):

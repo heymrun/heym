@@ -1,10 +1,10 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, EmailStr, Field, computed_field, field_validator
+from pydantic import AfterValidator, BaseModel, EmailStr, Field, computed_field, field_validator
 
 from app.config import settings
 from app.services.instance_admin import is_admin_email
@@ -1875,10 +1875,33 @@ class FileUploadMintResponse(BaseModel):
     instructions: str
 
 
+#: PostgreSQL `int` column limit for file-share download counts.
+MAX_FILE_SHARE_DOWNLOADS = 2_147_483_647
+
+
+def _validate_file_share_expires_hours(value: int | None) -> int | None:
+    """Reject expiry dates past year 9999, where `timedelta` overflows today."""
+    if value is None:
+        return None
+    try:
+        datetime.now(timezone.utc) + timedelta(hours=value)
+    except OverflowError:
+        raise ValueError(
+            "expires_hours is too large: the expiry date would be after year 9999"
+        ) from None
+    return value
+
+
+#: Upper bound for file-share expiry: the share must expire within year 9999.
+FileShareExpiresHours = Annotated[int | None, AfterValidator(_validate_file_share_expires_hours)]
+#: Upper bound for file-share downloads: the PostgreSQL `int` column limit.
+FileShareMaxDownloads = Annotated[int | None, Field(le=MAX_FILE_SHARE_DOWNLOADS)]
+
+
 class CreateFileShareRequest(BaseModel):
-    expires_hours: int | None = None
+    expires_hours: FileShareExpiresHours = None
     basic_auth_password: str | None = None
-    max_downloads: int | None = None
+    max_downloads: FileShareMaxDownloads = None
 
 
 class BulkFileTeamSharingRequest(BaseModel):
@@ -1888,9 +1911,9 @@ class BulkFileTeamSharingRequest(BaseModel):
 
 class BulkCreateFileShareRequest(BaseModel):
     file_ids: list[uuid.UUID] = Field(min_length=1)
-    expires_hours: int | None = None
+    expires_hours: FileShareExpiresHours = None
     basic_auth_password: str | None = None
-    max_downloads: int | None = None
+    max_downloads: FileShareMaxDownloads = None
 
 
 class BulkFileOperationResponse(BaseModel):

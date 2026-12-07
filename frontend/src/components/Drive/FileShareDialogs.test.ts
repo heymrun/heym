@@ -164,6 +164,36 @@ describe("fileShareValidation helper", () => {
       expect(res.errors.maxDownloads).toBe("Max downloads must be a whole number of 1 or more");
       expect(res.errorMessage).toBe("Expires (hours) must be a whole number of 1 or more");
     });
+
+    it("applies the same upper limits as the backend", () => {
+      // The database `int` column holds at most 2,147,483,647 downloads.
+      const atLimit = validateShareLimits({ expiresHours: "", maxDownloads: "2147483647" });
+      expect(atLimit.isValid).toBe(true);
+      expect(atLimit.maxDownloads).toBe(2147483647);
+
+      const overLimit = validateShareLimits({ expiresHours: "", maxDownloads: "2147483648" });
+      expect(overLimit.isValid).toBe(false);
+      expect(overLimit.errors.maxDownloads).toBe("Max downloads must be 2,147,483,647 or less");
+
+      // Expiry must fall within year 9999, where the backend `timedelta` overflows.
+      const longLived = validateShareLimits({ expiresHours: "1000000", maxDownloads: "" });
+      expect(longLived.isValid).toBe(true);
+      expect(longLived.expiresHours).toBe(1000000);
+
+      const tooLong = validateShareLimits({ expiresHours: "100000000", maxDownloads: "" });
+      expect(tooLong.isValid).toBe(false);
+      expect(tooLong.errors.expiresHours).toBe(
+        "Expires (hours) is too large: the expiry date would be after year 9999",
+      );
+    });
+
+    it("keeps large values that work today working", () => {
+      // No 87,600 hour or 1,000,000 download caps: these pass validation.
+      const res = validateShareLimits({ expiresHours: "100000", maxDownloads: "5000000" });
+      expect(res.isValid).toBe(true);
+      expect(res.expiresHours).toBe(100000);
+      expect(res.maxDownloads).toBe(5000000);
+    });
   });
 });
 
@@ -243,6 +273,22 @@ describe("FileShareDialog and BulkFileShareDialog components", () => {
     }
 
     // When validation fails, bulkCreateShare never dispatches to API
+    expect(bulkCreateShareMock).not.toHaveBeenCalled();
+  });
+
+  it("prevents share creation when limits exceed the backend bounds", () => {
+    const invalidInputs = [
+      { expiresHours: "100000000", maxDownloads: "5" },
+      { expiresHours: "24", maxDownloads: "2147483648" },
+    ];
+
+    for (const input of invalidInputs) {
+      const result = validateShareLimits(input);
+      expect(result.isValid).toBe(false);
+    }
+
+    // When validation fails, neither share endpoint is ever called.
+    expect(createShareMock).not.toHaveBeenCalled();
     expect(bulkCreateShareMock).not.toHaveBeenCalled();
   });
 

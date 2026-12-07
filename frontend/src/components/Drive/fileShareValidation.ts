@@ -21,6 +21,25 @@ export interface ShareLimitsValidationResult {
   errorMessage: string | null;
 }
 
+/** PostgreSQL `int` column limit for file-share download counts. */
+export const MAX_SHARE_DOWNLOADS = 2_147_483_647;
+
+/**
+ * Whole hours from now until the end of year 9999. Past that, the backend's
+ * `timedelta` overflows and the share can never expire inside the database range.
+ */
+export function maxShareExpiresHours(now: Date = new Date()): number {
+  const endOf9999 = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+  return Math.floor((endOf9999 - now.getTime()) / 3_600_000);
+}
+
+export interface ShareLimitOptions {
+  /** Inclusive upper bound; values above it are rejected. */
+  max?: number;
+  /** Message shown when the value is above `max`. */
+  maxMessage?: string;
+}
+
 /**
  * Validates a share limit field (e.g. expires_hours or max_downloads).
  * Accepts whole numbers >= 1. Blank/empty values are treated as optional (null value, no error).
@@ -29,6 +48,7 @@ export interface ShareLimitsValidationResult {
 export function validateShareLimit(
   raw: string | null | undefined,
   fieldLabel: string,
+  options: ShareLimitOptions = {},
 ): ShareLimitValidation {
   if (raw == null) {
     return { value: null, error: null };
@@ -55,15 +75,31 @@ export function validateShareLimit(
     };
   }
 
+  if (options.max !== undefined && num > options.max) {
+    return {
+      value: null,
+      error:
+        options.maxMessage ?? `${fieldLabel} must be ${options.max.toLocaleString()} or less`,
+    };
+  }
+
   return { value: num, error: null };
 }
 
 /**
  * Validates both expires_hours and max_downloads fields for single or bulk file sharing.
+ * Applies the same two upper limits as the backend: expiry must fall within year 9999
+ * and downloads must fit the database `int` column.
  */
 export function validateShareLimits(input: ShareLimitsInput): ShareLimitsValidationResult {
-  const expires = validateShareLimit(input.expiresHours, "Expires (hours)");
-  const downloads = validateShareLimit(input.maxDownloads, "Max downloads");
+  const expires = validateShareLimit(input.expiresHours, "Expires (hours)", {
+    max: maxShareExpiresHours(),
+    maxMessage: "Expires (hours) is too large: the expiry date would be after year 9999",
+  });
+  const downloads = validateShareLimit(input.maxDownloads, "Max downloads", {
+    max: MAX_SHARE_DOWNLOADS,
+    maxMessage: "Max downloads must be 2,147,483,647 or less",
+  });
 
   const errors: { expiresHours?: string; maxDownloads?: string } = {};
   if (expires.error) {
