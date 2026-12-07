@@ -37,6 +37,7 @@ const VIEWS: { value: AgentSuiteView; label: string }[] = [
       <Input
         :model-value="name"
         placeholder="Suite name"
+        maxlength="255"
         class="pr-10 font-medium"
         data-testid="agent-suite-name"
         @update:model-value="(value) => emit('update:name', value)"
