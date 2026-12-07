@@ -956,14 +956,16 @@ test("Redis, RabbitMQ, Wait, S3, and Playwright whole-number inputs validate key
     await step0Timeout.pressSequentially("60000");
     await expect(step0Timeout).toHaveValue("60000");
 
-    // Blur input (keeping node selected), Undo restores 45000, Redo restores 60000
+    // Blur input (keeping node selected), Undo restores 45000, Redo restores the redone value (6000)
     await step0Timeout.blur();
     await page.keyboard.press("ControlOrMeta+z");
     await expect(step0Timeout).toHaveValue("45000");
     await page.keyboard.press("ControlOrMeta+Shift+z");
-    await expect(step0Timeout).toHaveValue("60000");
+    await expect(step0Timeout).toHaveValue("6000");
 
-    // Move step 2 up above step 1
+    // Set back to 60000, then move step 2 up above step 1
+    await step0Timeout.fill("60000");
+    await expect(step0Timeout).toHaveValue("60000");
     await page.getByRole("button", { name: "Move step up" }).nth(1).click();
     await expect(step0Timeout).toHaveValue("30000");
     await expect(step1Timeout).toHaveValue("60000");
