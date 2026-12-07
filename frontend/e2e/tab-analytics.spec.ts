@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import type { WorkflowBreakdownItem } from "../src/types/analytics";
 import { createWorkflow, deleteWorkflow, prepareAuthenticatedPage } from "./support";
 
 test.beforeEach(async ({ page }) => {
@@ -17,6 +18,45 @@ test("renders the analytics dashboard with KPI cards", async ({ page }) => {
   const kpiCards = page.getByTestId("analytics-kpi-cards");
   await expect(kpiCards.getByText("Time Saved")).toBeVisible();
   await expect(main.getByText("Chart selection is ready")).toBeVisible();
+});
+
+test("replaces the empty workflow failures table only on mobile", async ({ page }) => {
+  const workflow: WorkflowBreakdownItem = {
+    workflow_id: "00000000-0000-4000-8000-000000000001",
+    workflow_name: "Example workflow",
+    execution_count: 2,
+    success_count: 2,
+    error_count: 0,
+    success_rate: 100,
+    error_rate: 0,
+    avg_latency_ms: 100,
+    time_saved_minutes: null,
+  };
+  await page.route("**/api/analytics/workflows?**", async (route) => {
+    const { searchParams } = new URL(route.request().url());
+    const item = searchParams.get("time_range") === "30d"
+      ? { ...workflow, success_count: 1, error_count: 1, success_rate: 50, error_rate: 50 }
+      : workflow;
+    await route.fulfill({ json: { items: [item] } });
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?tab=analytics");
+  const failures = page.getByRole("heading", { name: "Most Failed Workflows" }).locator("..");
+  const message = failures.getByText("No workflow failures in this time range.");
+  const table = failures.getByRole("table", { includeHidden: true });
+
+  await expect(message).toBeVisible();
+  await expect(table).toBeHidden();
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(table.getByRole("columnheader", { name: "Workflow" })).toBeVisible();
+  await expect(message).toBeHidden();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('select:has(option[value="30d"])').selectOption("30d");
+  await expect(table.getByRole("cell", { name: workflow.workflow_name })).toBeVisible();
+  await expect(message).toBeHidden();
 });
 
 test("changes the time range and refetches metrics", async ({ page }) => {
