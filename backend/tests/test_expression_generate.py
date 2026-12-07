@@ -186,6 +186,39 @@ class GenerateExpressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("$bad.old.path", kwargs["user_message"])
         self.assertIn("Path not found", kwargs["user_message"])
 
+    async def test_reasoning_model_omits_temperature(self) -> None:
+        db = AsyncMock()
+        user = MagicMock()
+        user.id = uuid.uuid4()
+        request = ExpressionGenerateRequest(
+            description="get name",
+            workflow_id=uuid.uuid4(),
+            credential_id=uuid.uuid4(),
+            model="o3-mini",
+            node_results=[],
+        )
+        cred = self._make_credential()
+        execute_mock = AsyncMock(return_value={"text": "$good.new.path"})
+        wf_patch, gv_patch = self._workflow_and_globals()
+        with (
+            patch(
+                "app.api.expressions.get_accessible_credential",
+                AsyncMock(return_value=cred),
+            ),
+            patch(
+                "app.api.expressions.decrypt_config",
+                return_value={"api_key": "sk-test"},
+            ),
+            wf_patch,
+            gv_patch,
+            patch(
+                "app.api.expressions.execute_llm",
+                execute_mock,
+            ),
+        ):
+            await _generate_expression(db=db, request=request, current_user=user)
+        self.assertIsNone(execute_mock.await_args.kwargs["temperature"])
+
     async def test_invalid_credential_type_raises(self) -> None:
         db = AsyncMock()
         user = MagicMock()

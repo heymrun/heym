@@ -29,6 +29,7 @@ from app.services.expression_evaluator import (
 )
 from app.services.global_variables_service import get_global_variables_context
 from app.services.hitl_service import build_public_base_url
+from app.services.llm_provider import is_reasoning_model
 from app.services.llm_service import execute_llm
 from app.services.llm_trace import LLMTraceContext
 from app.services.model_router import build_router_for_credential
@@ -315,7 +316,7 @@ async def _generate_expression(
         model=request.model,
         system_instruction=system_prompt,
         user_message=user_message,
-        temperature=trace_temperature,
+        temperature=None if is_reasoning_model(request.model) else trace_temperature,
         max_tokens=EXPRESSION_GENERATE_MAX_OUTPUT_TOKENS,
         trace_context=trace_ctx,
         router=router,
