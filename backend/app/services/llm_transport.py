@@ -287,7 +287,7 @@ class ChatCompletionsTransport:
             kwargs["max_completion_tokens" if is_reasoning else "max_tokens"] = opts.max_tokens
         if is_reasoning and opts.reasoning_effort:
             kwargs["reasoning_effort"] = opts.reasoning_effort
-        elif opts.temperature is not None:
+        elif not is_reasoning and opts.temperature is not None:
             kwargs["temperature"] = opts.temperature
         if opts.response_format is not None:
             kwargs["response_format"] = opts.response_format
@@ -573,7 +573,7 @@ class ResponsesTransport:
             kwargs["max_output_tokens"] = opts.max_tokens
         if is_reasoning_model(model) and opts.reasoning_effort:
             kwargs["reasoning"] = {"effort": opts.reasoning_effort}
-        elif opts.temperature is not None:
+        elif not is_reasoning_model(model) and opts.temperature is not None:
             kwargs["temperature"] = opts.temperature
         text_format = self._translate_response_format(opts.response_format)
         if text_format is not None:

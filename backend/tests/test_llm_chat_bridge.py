@@ -443,7 +443,7 @@ class TestCompletion(unittest.TestCase):
         sent = create.call_args.kwargs
         self.assertEqual(sent["model"], "gpt-6-luna")
         self.assertEqual(sent["input"], [{"type": "message", "role": "user", "content": "hi"}])
-        self.assertEqual(sent["temperature"], 0.1)
+        self.assertNotIn("temperature", sent)
 
     def test_a_responses_refusal_tells_chat_users_what_to_do_not_node_users(self) -> None:
         refusal = ValueError("Error code: 400 - ModelProtocolUnsupported")

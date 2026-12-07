@@ -678,6 +678,69 @@ class TestReasoningModelsDropTemperature(unittest.TestCase):
         self.assertEqual(kwargs["temperature"], 0.1)
         self.assertNotIn("reasoning", kwargs)
 
+    def test_reasoning_model_without_effort_omits_temperature(self) -> None:
+        # A reasoning model with no effort set used to receive the caller's
+        # temperature and fail with a 400 (#1208). Both transports must
+        # leave it out; with an effort they send only the effort.
+        chat = ChatCompletionsTransport()
+        kwargs = chat.build_kwargs(
+            model="gpt-5-mini",
+            history=[{"role": "user", "content": "hi"}],
+            tools=None,
+            opts=RequestOpts(temperature=0.7),
+        )
+        self.assertNotIn("temperature", kwargs)
+        self.assertNotIn("reasoning_effort", kwargs)
+
+        kwargs = chat.build_kwargs(
+            model="gpt-5-mini",
+            history=[{"role": "user", "content": "hi"}],
+            tools=None,
+            opts=RequestOpts(temperature=0.7, reasoning_effort="medium"),
+        )
+        self.assertEqual(kwargs["reasoning_effort"], "medium")
+        self.assertNotIn("temperature", kwargs)
+
+        responses = ResponsesTransport()
+        kwargs = responses.build_kwargs(
+            model="gpt-5-mini",
+            history=responses.new_history(),
+            tools=None,
+            opts=RequestOpts(temperature=0.7),
+        )
+        self.assertNotIn("temperature", kwargs)
+        self.assertNotIn("reasoning", kwargs)
+
+        kwargs = responses.build_kwargs(
+            model="gpt-5-mini",
+            history=responses.new_history(),
+            tools=None,
+            opts=RequestOpts(temperature=0.7, reasoning_effort="medium"),
+        )
+        self.assertEqual(kwargs["reasoning"], {"effort": "medium"})
+        self.assertNotIn("temperature", kwargs)
+
+    def test_plain_models_keep_their_temperature(self) -> None:
+        chat = ChatCompletionsTransport()
+        for model in ("gpt-4o", "deepseek-chat"):
+            kwargs = chat.build_kwargs(
+                model=model,
+                history=[{"role": "user", "content": "hi"}],
+                tools=None,
+                opts=RequestOpts(temperature=0.7),
+            )
+            self.assertEqual(kwargs["temperature"], 0.7)
+
+        responses = ResponsesTransport()
+        for model in ("gpt-4o", "deepseek-chat"):
+            kwargs = responses.build_kwargs(
+                model=model,
+                history=responses.new_history(),
+                tools=None,
+                opts=RequestOpts(temperature=0.7),
+            )
+            self.assertEqual(kwargs["temperature"], 0.7)
+
 
 class TestResponsesHistoryOmitsNullFields(unittest.TestCase):
     """xAI rejects a reasoning item that carries `content: null` as a corrupt compaction blob."""

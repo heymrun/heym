@@ -325,6 +325,64 @@ class TestExecuteRoutes(unittest.IsolatedAsyncioTestCase):
         self.assertIs(recorded[-1]["binding"], binding)
         self.assertEqual(result["_model_routing"]["routerLabel"], "Auto Model")
 
+    async def test_routed_temperature_follows_the_reasoning_rule(self) -> None:
+        from app.db.models import CredentialType
+        from app.services import llm_service as llm_service_module
+        from app.services.llm_service import LLMService, TurnBinding
+
+        async def _trace_request_for(model: str) -> dict:
+            service = LLMService(
+                credential_type=CredentialType.model_router,
+                api_key="test-key",
+                router=mock.Mock(),
+            )
+            service.router.label = "Auto Model"
+            service.router.credential_id = str(uuid.uuid4())
+            binding = TurnBinding(
+                client=mock.Mock(),
+                provider="OpenAI",
+                model=model,
+                credential_id=uuid.uuid4(),
+                credential_name="OpenAI prod",
+                router_credential_id=uuid.uuid4(),
+                router_label="Auto Model",
+                option_label="Deep",
+            )
+            message = mock.Mock()
+            message.content = "routed answer"
+            choice = mock.Mock()
+            choice.message = message
+            raw_item = mock.Mock()
+            raw_item.choices = [choice]
+            turn = mock.Mock()
+            turn.text = "routed answer"
+            turn.prompt_tokens = 3
+            turn.completion_tokens = 4
+            turn.total_tokens = 7
+            turn.raw_items = [raw_item]
+            recorded: list[dict] = []
+            with (
+                mock.patch.object(service, "_resolve_turn", return_value=binding),
+                mock.patch.object(
+                    service, "_record_trace", side_effect=lambda **kw: recorded.append(kw)
+                ),
+                mock.patch.object(
+                    llm_service_module.asyncio, "to_thread", new=mock.AsyncMock(return_value=turn)
+                ),
+            ):
+                await service.execute(
+                    model="auto",
+                    system_instruction="You are helpful.",
+                    user_message="Explain this diff.",
+                    temperature=0.7,
+                )
+            return recorded[-1]["request"]
+
+        routed = await _trace_request_for("gpt-5-mini")
+        self.assertNotIn("temperature", routed)
+        kept = await _trace_request_for("gpt-4o-mini")
+        self.assertEqual(kept["temperature"], 0.7)
+
 
 def _chat_turn(text: str | None, tool_calls: list) -> mock.Mock:
     message = mock.Mock()

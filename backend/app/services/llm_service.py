@@ -1280,7 +1280,7 @@ class LLMService:
                     body["max_tokens"] = max_tokens
             if is_reasoning and reasoning_effort:
                 body["reasoning_effort"] = reasoning_effort
-            elif temperature is not None:
+            elif not is_reasoning and temperature is not None:
                 body["temperature"] = temperature
             if response_format is not None:
                 body["response_format"] = response_format
@@ -1305,7 +1305,7 @@ class LLMService:
             "provider": provider,
             "batch_size": len(user_messages),
             "reasoning_effort": reasoning_effort,
-            "temperature": temperature,
+            "temperature": temperature if not is_reasoning else None,
             "max_tokens": max_tokens,
             "response_format": response_format,
         }
