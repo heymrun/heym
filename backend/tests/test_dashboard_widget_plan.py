@@ -20,6 +20,7 @@ from app.services.dashboard_widget_plan import (
     WidgetProposal,
     parse_widget_plan,
 )
+from tests.route_requests import json_request
 
 
 def _user() -> MagicMock:
@@ -289,7 +290,10 @@ class AiPlanEndpointTests(unittest.IsolatedAsyncioTestCase):
             patch.object(dash_api, "plan_dashboard_widgets", planner),
         ):
             response = await dash_api.ai_plan_widgets(
-                body=self._body(session_id), current_user=_user(), db=MagicMock()
+                request=json_request(),
+                body=self._body(session_id),
+                current_user=_user(),
+                db=MagicMock(),
             )
 
         self.assertEqual(
@@ -321,7 +325,7 @@ class AiPlanEndpointTests(unittest.IsolatedAsyncioTestCase):
             patch.object(dash_api, "plan_dashboard_widgets", planner),
         ):
             response = await dash_api.ai_plan_widgets(
-                body=self._body(), current_user=_user(), db=MagicMock()
+                request=json_request(), body=self._body(), current_user=_user(), db=MagicMock()
             )
 
         self.assertEqual(
@@ -359,7 +363,7 @@ class AiPlanEndpointTests(unittest.IsolatedAsyncioTestCase):
             patch.object(dash_api, "plan_dashboard_widgets", planner),
         ):
             response = await dash_api.ai_plan_widgets(
-                body=body, current_user=_user(), db=MagicMock()
+                request=json_request(), body=body, current_user=_user(), db=MagicMock()
             )
 
         self.assertEqual(loader.await_args.args[1], [table_id])
@@ -380,7 +384,9 @@ class AiPlanEndpointTests(unittest.IsolatedAsyncioTestCase):
             patch.object(dash_api, "load_table_contexts", loader),
         ):
             with self.assertRaises(HTTPException) as ctx:
-                await dash_api.ai_plan_widgets(body=body, current_user=_user(), db=MagicMock())
+                await dash_api.ai_plan_widgets(
+                    request=json_request(), body=body, current_user=_user(), db=MagicMock()
+                )
 
         self.assertEqual(ctx.exception.status_code, 404)
 
@@ -391,7 +397,10 @@ class AiPlanEndpointTests(unittest.IsolatedAsyncioTestCase):
             ):
                 with self.assertRaises(HTTPException) as ctx:
                     await dash_api.ai_plan_widgets(
-                        body=self._body(), current_user=_user(), db=MagicMock()
+                        request=json_request(),
+                        body=self._body(),
+                        current_user=_user(),
+                        db=MagicMock(),
                     )
             self.assertEqual(ctx.exception.status_code, code)
 
@@ -404,7 +413,7 @@ class AiPlanEndpointTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(HTTPException) as ctx:
                 await dash_api.ai_plan_widgets(
-                    body=self._body(), current_user=_user(), db=MagicMock()
+                    request=json_request(), body=self._body(), current_user=_user(), db=MagicMock()
                 )
 
         self.assertEqual(ctx.exception.status_code, 422)
@@ -449,6 +458,7 @@ class AiGenerateTableTests(unittest.IsolatedAsyncioTestCase):
             patch.object(dash_api, "_widget_to_response", MagicMock()),
         ):
             await dash_api.ai_generate_widget(
+                request=json_request(),
                 dashboard_id=dashboard.id,
                 body=self._body(),
                 current_user=user,
@@ -480,6 +490,7 @@ class AiGenerateTableTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(HTTPException) as ctx:
                 await dash_api.ai_generate_widget(
+                    request=json_request(),
                     dashboard_id=dashboard.id,
                     body=self._body(),
                     current_user=user,
@@ -518,6 +529,7 @@ class AiGenerateSessionTests(unittest.IsolatedAsyncioTestCase):
             patch.object(dash_api, "_widget_to_response", MagicMock()),
         ):
             await dash_api.ai_generate_widget(
+                request=json_request(),
                 dashboard_id=dashboard.id,
                 body=AiWidgetRequest(
                     prompt="Open cases",

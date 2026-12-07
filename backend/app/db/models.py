@@ -3257,3 +3257,33 @@ class CredentialSetupRequest(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class StreamedOperation(Base):
+    """One AI request a client may send again after its connection dropped.
+
+    The client names the request with an ``Idempotency-Key``. The first copy runs it; a copy
+    sent again with the same key, which may reach another worker process, waits for that run
+    and gets its answer, so a retry never repeats a change. ``result`` is the stream's final
+    event. Rows are deleted an hour after their last heartbeat.
+    """
+
+    __tablename__ = "streamed_operations"
+    __table_args__ = (
+        UniqueConstraint("user_id", "idempotency_key", name="uq_streamed_operations_user_key"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    # SHA-256 of the method, path and body, so one key cannot answer a different request.
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    # "running" or "done".
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="running")
+    result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    heartbeat_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

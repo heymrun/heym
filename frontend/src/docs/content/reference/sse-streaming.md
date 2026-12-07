@@ -115,3 +115,42 @@ Accept header, these endpoints keep their existing JSON response. A disconnected
 listener does not cancel a run that has already started; check execution history
 before submitting it again. File runs and run widgets appear in active executions
 while running and retain the same execution ID in history.
+
+## Long AI requests
+
+A model can take minutes to answer, longer than a proxy such as Cloudflare waits for a silent
+connection. These endpoints accept `Accept: text/event-stream` and then answer the same way
+as run widgets: an SSE comment at once, a heartbeat every 15 seconds while the model works,
+and one final `result` or `error` event carrying the JSON body the endpoint returns without
+the header.
+
+| Endpoint | What it does |
+|----------|--------------|
+| `POST /api/workflows/{workflow_id}/nodes/{node_id}/agent-memory/ai-insert` | Adds a text to an agent's memory graph |
+| `POST /api/chats/instructions/draft` | Writes a team conversation's (a Heym Work Space's) instructions |
+| `POST /api/dashboards/ai-plan` | Proposes the widgets of a page |
+| `POST /api/dashboards/{dashboard_id}/widgets/ai-generate` | Builds a widget |
+| `POST /api/dashboards/widgets/{widget_id}/ai-refine` | Changes a widget |
+| `POST /api/data-tables/generate-schema` | Proposes a table or new columns |
+| `POST /api/expressions/generate` | Writes an expression |
+| `POST /api/decisions/generate-questions` | Drafts a Decision node's questions |
+| `POST /api/alerts/ai-draft` | Drafts an alert |
+| `POST /api/evals/suites/{suite_id}/optimize-prompt` | Rewrites a suite's prompt |
+| `POST /api/evals/suites/{suite_id}/generate-test-data` | Adds generated test cases |
+
+The work runs on its own once it starts: a closed connection does not stop it, and what it
+saves is committed before the final event is sent. Refusals found after the stream starts,
+such as a missing credential or a workflow you cannot edit, arrive as
+`{"type":"error","status":404,"detail":"..."}` with the status and message the JSON answer
+would have had.
+
+Send an `Idempotency-Key` header (8 to 128 letters, digits or `_.:-`) to make a retry safe.
+Heym runs a key once per user. Sending the same request again with the same key, for
+example after the connection dropped, waits for the first run and returns its answer, or
+returns the stored answer if it has finished, so a widget or a memory insert is never made
+twice. The same key with a different body is refused with `409`. Answers are kept for an hour.
+If the process running the request stopped before it finished, a retry gets
+`{"type":"error","status":503,...}`; send it again with a new key.
+
+Heym's editor and Heym Work send these requests with a key and reconnect on their own after a
+dropped connection. Without the `Accept` header, every endpoint answers JSON as before.

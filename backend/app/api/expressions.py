@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,6 +35,7 @@ from app.services.llm_service import execute_llm
 from app.services.llm_trace import LLMTraceContext
 from app.services.model_router import build_router_for_credential
 from app.services.page_params import preview_page_params
+from app.services.streamed_operations import run_ai_operation
 from app.services.workflow_dsl_prompt import (
     DASHBOARD_WIDGET_PROMPT_HINT,
     WORKFLOW_DSL_SYSTEM_PROMPT,
@@ -514,12 +516,20 @@ async def preview_completion_expressions(
 )
 async def generate_expression(
     request: ExpressionGenerateRequest,
+    http_request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
-) -> ExpressionGenerateResponse:
-    """Generate a Heym expression from a plain-text description using an LLM."""
-    try:
-        expression = await _generate_expression(db=db, request=request, current_user=current_user)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    return ExpressionGenerateResponse(expression=expression)
+) -> ExpressionGenerateResponse | StreamingResponse:
+    """Generate a Heym expression from a plain-text description using an LLM.
+
+    With ``Accept: text/event-stream`` the answer is a heartbeat stream (``run_ai_operation``).
+    """
+
+    async def generate(session: AsyncSession, user: User) -> ExpressionGenerateResponse:
+        try:
+            expression = await _generate_expression(db=session, request=request, current_user=user)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return ExpressionGenerateResponse(expression=expression)
+
+    return await run_ai_operation(http_request, db, current_user, generate)

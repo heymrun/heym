@@ -12,6 +12,7 @@ from app.api.decisions import (
 )
 from app.db.models import CredentialType
 from app.models.schemas import DecisionQuestionsGenerateRequest
+from tests.route_requests import json_request
 
 
 class ExtractQuestionsPayloadTests(unittest.TestCase):
@@ -191,6 +192,7 @@ class GenerateDecisionQuestionsImageTests(unittest.IsolatedAsyncioTestCase):
                     prompt="Is the found dog the lost one?",
                     image_names=image_names,
                 ),
+                http_request=json_request(),
                 current_user=mock.MagicMock(id=uuid.uuid4()),
                 db=mock.AsyncMock(),
             )
@@ -264,6 +266,7 @@ class GenerateDecisionQuestionsImageTests(unittest.IsolatedAsyncioTestCase):
                     model="gpt-test",
                     prompt="Is it a dog?",
                 ),
+                http_request=json_request(),
                 current_user=mock.MagicMock(id=uuid.uuid4()),
                 db=mock.AsyncMock(),
             )

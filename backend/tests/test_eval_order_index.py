@@ -20,6 +20,7 @@ from app.api.evals import add_test_case, generate_suite_test_data
 from app.db.models import EvalSuite, EvalTestCase, User
 from app.db.session import async_session_maker, engine
 from app.models.eval_schemas import EvalTestCaseCreate, GenerateTestDataRequest
+from tests.route_requests import json_request
 
 
 class EvalOrderIndexTests(unittest.IsolatedAsyncioTestCase):
@@ -89,7 +90,9 @@ class EvalOrderIndexTests(unittest.IsolatedAsyncioTestCase):
         with patch("app.api.evals.generate_test_data", AsyncMock(return_value=fake_cases)):
             async with async_session_maker() as session:
                 request = GenerateTestDataRequest(credential_id=uuid.uuid4(), count=3)
-                await generate_suite_test_data(self.suite_id, request, self.current_user, session)
+                await generate_suite_test_data(
+                    self.suite_id, request, json_request(), self.current_user, session
+                )
 
         async with async_session_maker() as session:
             result = await session.execute(

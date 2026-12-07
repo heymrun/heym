@@ -104,6 +104,7 @@ from app.services.llm_trace import LLMTraceContext, record_llm_trace
 from app.services.mcp_elicitation import MCPClientChannel
 from app.services.prompt_suite_service import owned_suite_name
 from app.services.run_history import record_run_history
+from app.services.streamed_operations import run_ai_operation
 from app.services.workflow_access import user_can_write_workflow
 
 router = APIRouter()
@@ -1398,30 +1399,40 @@ async def save_quick_prompts(
 @router.post("/instructions/draft", response_model=InstructionsDraftResponse)
 async def draft_conversation_instructions(
     body: InstructionsDraftRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> InstructionsDraftResponse:
+) -> InstructionsDraftResponse | StreamingResponse:
     """Write instructions for a team conversation with a model the caller may use.
 
     Nothing is stored; the answer goes into the caller's form, and Traces keeps the call.
+    With `Accept: text/event-stream` the answer is a heartbeat stream (`run_ai_operation`).
     """
-    credential = await get_accessible_credential(db, body.credential_id, current_user.id)
-    if credential is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Credential not found")
-    if credential.type not in LLM_CREDENTIAL_TYPES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Credential must be an LLM type (OpenAI, Google, or Custom)",
+
+    async def draft(session: AsyncSession, user: User) -> InstructionsDraftResponse:
+        credential = await get_accessible_credential(session, body.credential_id, user.id)
+        if credential is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Credential not found"
+            )
+        if credential.type not in LLM_CREDENTIAL_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Credential must be an LLM type (OpenAI, Google, or Custom)",
+            )
+        drafted = await draft_instructions(
+            credential,
+            user.id,
+            body.model,
+            draft_prompt(body.title, body.description, body.team_name, body.current),
+            body.max_chars,
+            str(body.session_id or uuid.uuid4()),
         )
-    draft = await draft_instructions(
-        credential,
-        current_user.id,
-        body.model,
-        draft_prompt(body.title, body.description, body.team_name, body.current),
-        body.max_chars,
-        str(body.session_id or uuid.uuid4()),
-    )
-    return InstructionsDraftResponse(instructions=draft.instructions, trace_id=draft.trace_id)
+        return InstructionsDraftResponse(
+            instructions=drafted.instructions, trace_id=drafted.trace_id
+        )
+
+    return await run_ai_operation(request, db, current_user, draft)
 
 
 @router.get("/{conversation_id}", response_model=ConversationDetailResponse)

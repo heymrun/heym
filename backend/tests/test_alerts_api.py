@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from app.api import alerts as alerts_api
 from app.models import alert_schemas
 from app.models.alert_schemas import AlertCreate, AlertPreviewRequest, AlertUpdate
+from tests.route_requests import json_request
 
 MODULE = "app.api.alerts"
 
@@ -489,7 +490,7 @@ class TestAiDraftRoute(unittest.IsolatedAsyncioTestCase):
             patch(f"{MODULE}._workflow_names", new=AsyncMock(return_value={workflow_id: "Sync"})),
         ):
             return await alerts_api.draft_alert_from_prompt(
-                self._request(), db=db or _empty_db(), current_user=_user()
+                self._request(), json_request(), db=db or _empty_db(), current_user=_user()
             )
 
     async def test_the_call_is_recorded_as_an_llm_trace(self):
@@ -558,7 +559,7 @@ class TestAiDraftRoute(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(HTTPException) as ctx:
                 await alerts_api.draft_alert_from_prompt(
-                    self._request(), db=_empty_db(), current_user=_user()
+                    self._request(), json_request(), db=_empty_db(), current_user=_user()
                 )
         self.assertEqual(ctx.exception.status_code, 404)
 

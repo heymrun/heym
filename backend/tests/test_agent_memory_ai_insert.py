@@ -24,6 +24,7 @@ from app.services.agent_memory_service import (
     insert_only_extraction,
     memory_llm_endpoint,
 )
+from tests.route_requests import json_request
 
 API = "app.api.agent_memory"
 
@@ -176,7 +177,9 @@ class AiInsertMemoryApiTests(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(p.stop)
 
     async def _insert(self) -> Any:
-        return await ai_insert_memory(self.workflow_id, "agent-1", self.body, self.db, self.user)
+        return await ai_insert_memory(
+            self.workflow_id, "agent-1", self.body, json_request(), self.db, self.user
+        )
 
     async def test_merges_insert_only_extraction_and_returns_fresh_graph(self) -> None:
         result = await self._insert()

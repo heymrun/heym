@@ -9,6 +9,7 @@ from app.api import dashboards as dash_api
 from app.api import workflows as workflows_api
 from app.models.dashboard_schemas import WidgetCreateRequest, WidgetLayout
 from app.services.dashboard_widget_policy import DASHBOARD_WIDGET_BLOCKED_NODE_TYPES
+from tests.route_requests import json_request
 
 
 class _User:
@@ -590,6 +591,7 @@ class TestGeneratedWidgetsReadThePageRecord(unittest.IsolatedAsyncioTestCase):
             patch.object(dash_api, "_detail_page_context", AsyncMock(return_value="DETAIL PAGE")),
         ):
             await dash_api.ai_generate_widget(
+                request=json_request(),
                 dashboard_id=dashboard.id,
                 body=AiWidgetRequest(prompt="the vendor", credential_id=uuid.uuid4(), model="m"),
                 current_user=user,
@@ -629,6 +631,7 @@ class TestAiGenerateWidget(unittest.IsolatedAsyncioTestCase):
             patch.object(dash_api, "get_credential_for_user", AsyncMock(return_value=credential)),
         ):
             resp = await dash_api.ai_generate_widget(
+                request=json_request(),
                 dashboard_id=dashboard.id,
                 body=AiWidgetRequest(
                     prompt="show signups by month",
@@ -669,6 +672,7 @@ class TestAiGenerateWidget(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(HTTPException) as ctx:
                 await dash_api.ai_generate_widget(
+                    request=json_request(),
                     dashboard_id=dashboard.id,
                     body=AiWidgetRequest(prompt="anything", credential_id=uuid.uuid4(), model="m"),
                     current_user=user,
@@ -706,6 +710,7 @@ class TestAiGenerateWidget(unittest.IsolatedAsyncioTestCase):
             patch.object(dash_api, "get_credential_for_user", AsyncMock(return_value=credential)),
         ):
             resp = await dash_api.ai_generate_widget(
+                request=json_request(),
                 dashboard_id=dashboard.id,
                 body=AiWidgetRequest(prompt="anything", credential_id=uuid.uuid4(), model="m"),
                 current_user=user,
@@ -744,6 +749,7 @@ class TestAiGenerateWidget(unittest.IsolatedAsyncioTestCase):
             patch.object(dash_api, "get_credential_for_user", AsyncMock(return_value=credential)),
         ):
             return await dash_api.ai_generate_widget(
+                request=json_request(),
                 dashboard_id=dashboard.id,
                 body=AiWidgetRequest(prompt=prompt, credential_id=uuid.uuid4(), model="m"),
                 current_user=user,
@@ -869,6 +875,7 @@ class TestAiRefineWidget(unittest.IsolatedAsyncioTestCase):
             patch.object(dash_api, "_record_chat_workflow_edit_version", record_version),
         ):
             resp = await dash_api.ai_refine_widget(
+                request=json_request(),
                 widget_id=widget.id,
                 body=AiRefineRequest(
                     prompt="make it a line chart", credential_id=uuid.uuid4(), model="m"
@@ -919,6 +926,7 @@ class TestAiRefineWidget(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(RuntimeError):
                 await dash_api.ai_refine_widget(
+                    request=json_request(),
                     widget_id=widget.id,
                     body=AiRefineRequest(
                         prompt="It shows no data. Fix it.",
@@ -978,6 +986,7 @@ class TestAiRefineWidget(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(HTTPException) as ctx:
                 await dash_api.ai_refine_widget(
+                    request=json_request(),
                     widget_id=widget.id,
                     body=AiRefineRequest(prompt="line it", credential_id=uuid.uuid4(), model="m"),
                     current_user=user,
@@ -1039,6 +1048,7 @@ class TestAiRefineWidget(unittest.IsolatedAsyncioTestCase):
             patch.object(dash_api, "_record_chat_workflow_edit_version", record_version),
         ):
             await dash_api.ai_refine_widget(
+                request=json_request(),
                 widget_id=widget.id,
                 body=AiRefineRequest(prompt="line it", credential_id=uuid.uuid4(), model="m"),
                 current_user=user,

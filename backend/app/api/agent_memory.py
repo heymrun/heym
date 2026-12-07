@@ -6,7 +6,8 @@ import json
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -45,6 +46,7 @@ from app.services.credential_access import get_accessible_credential
 from app.services.encryption import decrypt_config
 from app.services.llm_trace import LLMTraceContext
 from app.services.model_router import build_router_for_credential
+from app.services.streamed_operations import run_ai_operation
 
 logger = logging.getLogger(__name__)
 
@@ -442,42 +444,48 @@ async def ai_insert_memory(
     workflow_id: uuid.UUID,
     node_id: str,
     body: MemoryAiInsertRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
-) -> MemoryAiInsertResponse:
+) -> MemoryAiInsertResponse | StreamingResponse:
     """Extract entities and relationships from a text with the agent's model and merge them.
 
     Insert only: `revoked_entities` is dropped, so the text can add to and update the graph but
     never delete an entity. Returns the graph read in this same transaction, because the
     request's commit lands after the response and a follow-up GET could still see the old graph.
+    With `Accept: text/event-stream` the answer is a heartbeat stream (`run_ai_operation`).
     """
-    wf = await get_workflow_for_user(db, workflow_id, current_user.id)
-    if wf is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
-    await require_workflow_write(db, wf, current_user.id)
 
-    result = await insert_memory_text(
-        db,
-        user_id=current_user.id,
-        workflow_id=workflow_id,
-        node_id=node_id,
-        text=body.text,
-        credential_id=body.credential_id,
-        model=body.model,
-        # One insert is one conversation: a fresh, nonempty OpenCode session per request.
-        session_id=str(uuid.uuid4()),
-    )
-    audit(
-        action="agent_memory.ai_insert",
-        actor=current_user,
-        target_type="workflow",
-        target_id=workflow_id,
-        canvas_node_id=node_id[:128],
-        model=body.model,
-        entities_applied=result.entities_applied,
-        relationships_applied=result.relationships_applied,
-    )
-    return result
+    async def insert(session: AsyncSession, user: User) -> MemoryAiInsertResponse:
+        wf = await get_workflow_for_user(session, workflow_id, user.id)
+        if wf is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
+        await require_workflow_write(session, wf, user.id)
+
+        result = await insert_memory_text(
+            session,
+            user_id=user.id,
+            workflow_id=workflow_id,
+            node_id=node_id,
+            text=body.text,
+            credential_id=body.credential_id,
+            model=body.model,
+            # One insert is one conversation: a fresh, nonempty OpenCode session per request.
+            session_id=str(uuid.uuid4()),
+        )
+        audit(
+            action="agent_memory.ai_insert",
+            actor=user,
+            target_type="workflow",
+            target_id=workflow_id,
+            canvas_node_id=node_id[:128],
+            model=body.model,
+            entities_applied=result.entities_applied,
+            relationships_applied=result.relationships_applied,
+        )
+        return result
+
+    return await run_ai_operation(request, db, current_user, insert)
 
 
 async def insert_memory_text(

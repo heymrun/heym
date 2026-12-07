@@ -217,6 +217,7 @@ import type {
 } from "@/types/chat";
 import { parseChatWidgetChange } from "@/lib/chatWidgetChange";
 import { parseEvalSuiteSaved } from "@/lib/evalSuitePreview";
+import { postResultStream } from "@/services/resultStream";
 
 const API_URL = import.meta.env.VITE_API_URL || "";
 const AI_REQUEST_TIMEOUT_MS = 120_000;
@@ -683,11 +684,11 @@ export const workflowApi = {
     body: AgentMemoryAiInsertRequest,
   ): Promise<AgentMemoryAiInsertResponse> => {
     const enc = encodeURIComponent(canvasNodeId);
-    const response = await api.post<AgentMemoryAiInsertResponse>(
+    return await postResultStream<AgentMemoryAiInsertResponse>(
+      api,
       `/workflows/${workflowId}/nodes/${enc}/agent-memory/ai-insert`,
       body,
     );
-    return response.data;
   },
 
   clearAgentMemoryGraph: async (
@@ -2059,16 +2060,11 @@ export const dashboardApi = {
     credentialId: string,
     model: string,
   ): Promise<DashboardWidget> => {
-    const response = await api.post<DashboardWidget>(
+    return await postResultStream<DashboardWidget>(
+      api,
       `/dashboards/${dashboardId}/widgets/ai-generate`,
-      {
-        prompt,
-        credential_id: credentialId,
-        model,
-      },
-      { timeout: AI_REQUEST_TIMEOUT_MS },
+      { prompt, credential_id: credentialId, model },
     );
-    return response.data;
   },
 
   aiRefineWidget: async (
@@ -2077,16 +2073,11 @@ export const dashboardApi = {
     credentialId: string,
     model: string,
   ): Promise<DashboardWidget> => {
-    const response = await api.post<DashboardWidget>(
+    return await postResultStream<DashboardWidget>(
+      api,
       `/dashboards/widgets/${id}/ai-refine`,
-      {
-        prompt,
-        credential_id: credentialId,
-        model,
-      },
-      { timeout: AI_REQUEST_TIMEOUT_MS },
+      { prompt, credential_id: credentialId, model },
     );
-    return response.data;
   },
 
   /** Undo an AI change: Heym restores the snapshot it stored before it, if nothing changed since. */
@@ -3639,22 +3630,22 @@ export const evalsApi = {
     suiteId: string,
     data: OptimizePromptRequest,
   ): Promise<OptimizePromptResponse> => {
-    const response = await api.post<OptimizePromptResponse>(
+    return await postResultStream<OptimizePromptResponse>(
+      api,
       `/evals/suites/${suiteId}/optimize-prompt`,
       data,
     );
-    return response.data;
   },
 
   generateTestData: async (
     suiteId: string,
     data: GenerateTestDataRequest,
   ): Promise<GenerateTestDataResponse> => {
-    const response = await api.post<GenerateTestDataResponse>(
+    return await postResultStream<GenerateTestDataResponse>(
+      api,
       `/evals/suites/${suiteId}/generate-test-data`,
       data,
     );
-    return response.data;
   },
 
   runEvals: async (suiteId: string, data: RunEvalsRequest): Promise<EvalRun> => {
@@ -4087,12 +4078,11 @@ export const dataTablesApi = {
     prompt: string;
     existing_columns?: DataTableColumn[];
   }): Promise<DataTableSchemaSuggestion> => {
-    const response = await api.post<DataTableSchemaSuggestion>(
+    return await postResultStream<DataTableSchemaSuggestion>(
+      api,
       "/data-tables/generate-schema",
       payload,
-      { timeout: AI_REQUEST_TIMEOUT_MS },
     );
-    return response.data;
   },
 
   delete: async (id: string): Promise<void> => {
@@ -4511,11 +4501,11 @@ export const expressionApi = {
   generate: async (
     request: ExpressionGenerateRequest,
   ): Promise<ExpressionGenerateResponse> => {
-    const response = await api.post<ExpressionGenerateResponse>(
+    return await postResultStream<ExpressionGenerateResponse>(
+      api,
       "/expressions/generate",
       request,
     );
-    return response.data;
   },
 };
 
@@ -4532,11 +4522,11 @@ export const decisionsApi = {
   generateQuestions: async (
     request: DecisionQuestionsGenerateRequest,
   ): Promise<DecisionQuestionsSuggestion> => {
-    const response = await api.post<DecisionQuestionsSuggestion>(
+    return await postResultStream<DecisionQuestionsSuggestion>(
+      api,
       "/decisions/generate-questions",
       request,
     );
-    return response.data;
   },
 };
 
@@ -4605,8 +4595,7 @@ export const alertsApi = {
   },
 
   draft: async (payload: AlertDraftRequest): Promise<AlertDraftResponse> => {
-    const response = await api.post<AlertDraftResponse>("/alerts/ai-draft", payload);
-    return response.data;
+    return await postResultStream<AlertDraftResponse>(api, "/alerts/ai-draft", payload);
   },
 
   listShares: async (alertId: string): Promise<AlertShareEntry[]> => {

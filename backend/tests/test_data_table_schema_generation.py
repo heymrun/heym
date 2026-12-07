@@ -12,6 +12,7 @@ from app.api.data_tables import (
 )
 from app.db.models import CredentialType
 from app.models.schemas import DataTableColumnDef, DataTableSchemaGenerateRequest
+from tests.route_requests import json_request
 
 
 class NormalizeGeneratedColumnsTests(unittest.TestCase):
@@ -110,6 +111,7 @@ class GenerateDataTableSchemaEndpointTests(unittest.IsolatedAsyncioTestCase):
             ),
         ):
             result = await generate_data_table_schema(
+                http_request=json_request(),
                 request=_make_request(),
                 current_user=MagicMock(id=uuid.uuid4()),
                 db=AsyncMock(),
@@ -134,6 +136,7 @@ class GenerateDataTableSchemaEndpointTests(unittest.IsolatedAsyncioTestCase):
             patch("app.api.data_tables.execute_llm", execute_llm),
         ):
             await generate_data_table_schema(
+                http_request=json_request(),
                 request=_make_request(),
                 current_user=user,
                 db=AsyncMock(),
@@ -181,6 +184,7 @@ class GenerateDataTableSchemaEndpointTests(unittest.IsolatedAsyncioTestCase):
             ),
         ):
             result = await generate_data_table_schema(
+                http_request=json_request(),
                 request=_make_request(),
                 current_user=MagicMock(id=uuid.uuid4()),
                 db=AsyncMock(),
@@ -208,6 +212,7 @@ class GenerateDataTableSchemaEndpointTests(unittest.IsolatedAsyncioTestCase):
             patch("app.api.data_tables.execute_llm", execute_llm),
         ):
             result = await generate_data_table_schema(
+                http_request=json_request(),
                 request=_make_request(existing=existing),
                 current_user=MagicMock(id=uuid.uuid4()),
                 db=AsyncMock(),
@@ -225,6 +230,7 @@ class GenerateDataTableSchemaEndpointTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(HTTPException) as ctx:
                 await generate_data_table_schema(
+                    http_request=json_request(),
                     request=_make_request(),
                     current_user=MagicMock(id=uuid.uuid4()),
                     db=AsyncMock(),
@@ -245,6 +251,7 @@ class GenerateDataTableSchemaEndpointTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(HTTPException) as ctx:
                 await generate_data_table_schema(
+                    http_request=json_request(),
                     request=_make_request(),
                     current_user=MagicMock(id=uuid.uuid4()),
                     db=AsyncMock(),
@@ -266,6 +273,7 @@ class GenerateDataTableSchemaEndpointTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(HTTPException) as ctx:
                 await generate_data_table_schema(
+                    http_request=json_request(),
                     request=_make_request(),
                     current_user=MagicMock(id=uuid.uuid4()),
                     db=AsyncMock(),
