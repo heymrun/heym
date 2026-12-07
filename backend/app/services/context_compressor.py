@@ -76,6 +76,10 @@ KNOWN_LIMITS: dict[str, int] = {
     # OpenAI
     "gpt-6": 1_050_000,
     "gpt-5.6": 1_050_000,
+    "gpt-5.5": 1_050_000,
+    "gpt-5.4-mini": 272_000,
+    "gpt-5.4-nano": 272_000,
+    "gpt-5.4": 1_050_000,
     # Input limits. The -chat ids must stay above "gpt-5", which also matches
     # the other gpt-5.x ids.
     "gpt-5-chat": 128_000,

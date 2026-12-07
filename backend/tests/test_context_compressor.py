@@ -95,6 +95,10 @@ class TestGetContextLimit(unittest.TestCase):
             "gpt-5-nano": 272_000,
             "gpt-5-chat-latest": 128_000,
             "gpt-5.1-chat-latest": 128_000,
+            "gpt-5.4": 1_050_000,
+            "gpt-5.4-mini": 272_000,
+            "gpt-5.4-nano": 272_000,
+            "gpt-5.5": 1_050_000,
             "gpt-5.6": 1_050_000,
         }
         for model, limit in expected.items():
