@@ -603,9 +603,7 @@ class LLMServiceBatchExtraBodyTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(service, "_get_client", return_value=(client, "Test")),
             patch.object(service, "probe_batch_support", return_value=(True, "ok")),
-            patch.object(
-                service, "_record_trace", side_effect=lambda **kw: traces.append(kw)
-            ),
+            patch.object(service, "_record_trace", side_effect=lambda **kw: traces.append(kw)),
         ):
             with self.assertRaises(RuntimeError):
                 await service.execute_batch(
@@ -633,7 +631,6 @@ class LLMServiceBatchExtraBodyTests(unittest.IsolatedAsyncioTestCase):
         for body in bodies:
             self.assertNotIn("service_tier", body)
             self.assertNotIn("extra_body", body)
-
 
     async def test_batch_temperature_follows_the_reasoning_rule(self) -> None:
         # Reasoning model without an effort: no temperature in body or trace.
