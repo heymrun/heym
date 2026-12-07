@@ -6,6 +6,7 @@ import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import { useWholeNumberSetting } from "../wholeNumberSetting";
 
 const {
   workflowStore,
@@ -16,6 +17,22 @@ const {
   redisOperationOptions,
   updateNodeData,
 } = usePropertiesPanelContext();
+
+const {
+  draft: redisTtlDraft,
+  error: redisTtlError,
+  handleInput: handleRedisTtlInput,
+  handleBlur: handleRedisTtlBlur,
+  handleFocus: handleRedisTtlFocus,
+} = useWholeNumberSetting<number | null>({
+  selectedNode,
+  updateNodeData,
+  fieldKey: "redisTtl",
+  min: 0,
+  allowEmpty: true,
+  emptyValue: null,
+  fieldName: "TTL (seconds)",
+});
 </script>
 
 <template>
@@ -112,14 +129,24 @@ const {
       </div>
 
       <div class="space-y-2">
-        <Label>TTL (seconds)</Label>
+        <Label for="redis-ttl">TTL (seconds)</Label>
         <Input
+          id="redis-ttl"
           type="number"
-          :model-value="selectedNode.data.redisTtl || ''"
+          :model-value="redisTtlDraft"
           placeholder="3600 (optional)"
           min="0"
-          @update:model-value="updateNodeData('redisTtl', $event ? parseInt($event as string) : undefined)"
+          :error="Boolean(redisTtlError)"
+          @focus="handleRedisTtlFocus"
+          @update:model-value="handleRedisTtlInput($event)"
+          @blur="handleRedisTtlBlur"
         />
+        <p
+          v-if="redisTtlError"
+          class="text-xs text-destructive"
+        >
+          {{ redisTtlError }}
+        </p>
         <p class="text-xs text-muted-foreground">
           Time-to-live in seconds (leave empty for no expiration)
         </p>

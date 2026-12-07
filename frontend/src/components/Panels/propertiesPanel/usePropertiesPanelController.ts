@@ -48,7 +48,6 @@ import { getLinearExpressionFields, type LinearExpressionFieldKey } from "@/lib/
 import { getNotionExpressionFields, type NotionExpressionFieldKey } from "@/lib/notionExpressionFields";
 import { getSentryExpressionFields, type SentryExpressionFieldKey } from "@/lib/sentryExpressionFields";
 import { nodeIcons } from "@/lib/nodeIcons";
-import { WAIT_MAX_DURATION_MS } from "@/lib/waitNode";
 import { parseWebhookJson, stringifyWebhookJson } from "@/lib/webhookBody";
 import { configApi, credentialsApi, dataTablesApi, filesApi, mcpApi, workflowApi } from "@/services/api";
 import type { MCPFetchToolItem } from "@/services/api";
@@ -6736,9 +6735,6 @@ export function usePropertiesPanelController() {
     );
   });
 
-  const S3_LIST_OBJECTS_MAX_KEYS = 1000;
-  const s3MaxKeysWarning = ref("");
-
   // Target formats for the converter node's fileConvert conversion. The source file
   // is chosen by expression rather than picked from a list, so the full matrix is
   // offered and the backend rejects an impossible pair with a clear message.
@@ -8557,67 +8553,6 @@ export function usePropertiesPanelController() {
     workflowStore.updateNode(selectedNode.value.id, { label: camelCase });
   }
 
-  function handleDurationChange(value: string | number): void {
-    const numValue = typeof value === "string" ? parseInt(value, 10) : value;
-    const validValue =
-      isNaN(numValue) || numValue < 1 ? 1 : Math.min(numValue, WAIT_MAX_DURATION_MS);
-    updateNodeData("duration", validValue);
-  }
-
-  function handleS3MaxKeysChange(value: string | number): void {
-    const raw = String(value ?? "").trim();
-    if (!raw) {
-      s3MaxKeysWarning.value = "";
-      updateNodeData("s3MaxKeys", "100");
-      return;
-    }
-
-    const numValue = parseInt(raw, 10);
-    if (Number.isNaN(numValue)) {
-      s3MaxKeysWarning.value = "";
-      updateNodeData("s3MaxKeys", "100");
-      return;
-    }
-
-    const clamped = Math.max(1, Math.min(S3_LIST_OBJECTS_MAX_KEYS, numValue));
-    if (numValue > S3_LIST_OBJECTS_MAX_KEYS) {
-      s3MaxKeysWarning.value = `Max Keys is limited to ${S3_LIST_OBJECTS_MAX_KEYS} (AWS S3 limit).`;
-    } else if (numValue < 1) {
-      s3MaxKeysWarning.value = "Max Keys must be at least 1.";
-    } else {
-      s3MaxKeysWarning.value = "";
-    }
-    updateNodeData("s3MaxKeys", String(clamped));
-  }
-
-  function normalizeStoredS3MaxKeys(): void {
-    const node = selectedNode.value;
-    if (!node || node.type !== "s3" || node.data.s3Operation !== "listObjects") {
-      s3MaxKeysWarning.value = "";
-      return;
-    }
-
-    const raw = String(node.data.s3MaxKeys ?? "100").trim();
-    const numValue = parseInt(raw, 10);
-    if (Number.isNaN(numValue)) {
-      if (node.data.s3MaxKeys !== "100") {
-        updateNodeData("s3MaxKeys", "100");
-      }
-      return;
-    }
-
-    if (numValue > S3_LIST_OBJECTS_MAX_KEYS || numValue < 1) {
-      handleS3MaxKeysChange(raw);
-    }
-  }
-
-  watch(
-    () => [selectedNode.value?.id, selectedNode.value?.data.s3Operation] as const,
-    () => {
-      normalizeStoredS3MaxKeys();
-    },
-  );
-
   function handleCasesChange(value: string): void {
     const cases = value
       .split("\n")
@@ -9664,7 +9599,6 @@ export function usePropertiesPanelController() {
     s3CredentialOptions,
     s3OperationOptions,
     s3OperationGroups,
-    s3MaxKeysWarning,
     dataTableOperationOptions,
     driveOperationOptions,
     converterTargetFormatOptions,
@@ -9788,8 +9722,6 @@ export function usePropertiesPanelController() {
     updateNodeData,
     toggleWebSocketTriggerEvent,
     handleLabelChange,
-    handleDurationChange,
-    handleS3MaxKeysChange,
     handleCasesChange,
     outputSchema,
     addOutputSchemaField,

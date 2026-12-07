@@ -3748,7 +3748,7 @@ This returns: `["news/my-article.html", "blog/another-post.html", ...]`
   - `playwrightCode`: Custom Playwright Python code used when `playwrightMode` is `"code"` (or legacy: steps empty and code set). Auth bootstrap does not apply. DISABLED by default (operator must set `HEYM_PLAYWRIGHT_CUSTOM_CODE_ENABLED=true`). Prefer `playwrightSteps` — do not emit `playwrightCode` / mode `"code"` unless explicitly requested.
   - `playwrightHeadless`: Boolean - run browser headless (default: true)
   - `playwrightStealth`: Boolean - opt-in Steps-mode setting that reduces common Playwright/Chromium automation signals (default: false). UI label: "Reduce automation flags". When true, generated Chromium launch drops `--enable-automation`, uses a standard Chrome user agent matching the host OS, and restores `navigator.webdriver` / `window.chrome` / plugins so sites are less likely to treat the session as a bot. Linux/Docker reports a typical Mali or Mesa GPU string instead of SwiftShader; do not invent a Mac GPU. Does not bypass site security and does not apply to Run Code mode. Enable only for authorized automation when HeadlessChrome is blocked.
-  - `playwrightTimeout`: Overall timeout in milliseconds (default: 30000)
+  - `playwrightTimeout`: Overall timeout in milliseconds, whole number from 5000 to 120000 (default: 30000)
   - `playwrightCaptureNetwork`: Boolean - capture JSON API responses, headers, cookies, localStorage, and sessionStorage
   - `playwrightAuthEnabled`: Boolean - restore session before running steps using cookies or Playwright storageState
   - `playwrightAuthStateExpression`: Expression or JSON string/object that resolves to either a Playwright `storageState` object (`{"cookies": [...], "origins": [...]}`) or a raw `cookies[]` array. Recommended source: `$global.authState`
@@ -3768,7 +3768,7 @@ This returns: `["news/my-article.html", "blog/another-post.html", ...]`
 - `timeout`: Optional step timeout in ms
 - `disabled`: Optional boolean. `true` keeps the step in the list but skips it at runtime (the editor's on/off toggle). Omit it for steps that should run.
 - `outputKey`: For getText/getAttribute/getHTML/getVisibleTextOnPage/screenshot - key to store result in `$nodeLabel.results.outputKey`
-- For `aiStep`: `instructions` (what to do), `credentialId`, `model`, `logStepsToConsole`, `saveStepsForFuture`, `autoHealMode`, `sendScreenshot`, `aiStepTimeout` (optional, ms, default 30000) - LLM analyzes page HTML and returns the same action set as manual steps (including `navigate`, `refresh`, `getText`, `getHTML`, `getAttribute`, `getVisibleTextOnPage`, etc.; not nested `aiStep`). `autoHealMode`: if a selector-based step fails 2x, ask LLM for an alternative locator (heal supports click/type/fill/hover/selectOption only).
+- For `aiStep`: `instructions` (what to do), `credentialId`, `model`, `logStepsToConsole`, `saveStepsForFuture`, `autoHealMode`, `sendScreenshot`, `aiStepTimeout` (optional, ms, whole number from 5000 to 300000, default 30000) - LLM analyzes page HTML and returns the same action set as manual steps (including `navigate`, `refresh`, `getText`, `getHTML`, `getAttribute`, `getVisibleTextOnPage`, etc.; not nested `aiStep`). `autoHealMode`: if a selector-based step fails 2x, ask LLM for an alternative locator (heal supports click/type/fill/hover/selectOption only).
 
 **Output properties**:
 - `$nodeLabel.status`: "ok" on success

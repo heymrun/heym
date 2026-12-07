@@ -9,6 +9,14 @@ import Select from "@/components/ui/Select.vue";
 import Textarea from "@/components/ui/Textarea.vue";
 import type { PlaywrightStepAction } from "@/types/workflow";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import {
+  PLAYWRIGHT_AI_STEP_TIMEOUT_MAX_MS,
+  PLAYWRIGHT_AI_STEP_TIMEOUT_MIN_MS,
+  PLAYWRIGHT_AUTH_CHECK_TIMEOUT_MIN_MS,
+  PLAYWRIGHT_TIMEOUT_MAX_MS,
+  PLAYWRIGHT_TIMEOUT_MIN_MS,
+  usePlaywrightWholeNumberFields,
+} from "./usePlaywrightWholeNumberFields";
 
 const {
   workflowStore,
@@ -46,6 +54,34 @@ const {
   formatSavedStep,
   updateNodeData,
 } = usePropertiesPanelContext();
+
+const {
+  authCheckTimeoutDraft,
+  authCheckTimeoutError,
+  handleAuthCheckTimeoutInput,
+  handleAuthCheckTimeoutBlur,
+  handleAuthCheckTimeoutFocus,
+  playwrightTimeoutDraft,
+  playwrightTimeoutError,
+  handlePlaywrightTimeoutInput,
+  handlePlaywrightTimeoutBlur,
+  handlePlaywrightTimeoutFocus,
+  getAiStepTimeoutDraft,
+  getAiStepTimeoutError,
+  handleAiStepTimeoutInput,
+  handleAiStepTimeoutBlur,
+  handleAiStepTimeoutFocus,
+  moveStepUp,
+  moveStepDown,
+  removeStep,
+} = usePlaywrightWholeNumberFields({
+  selectedNode,
+  updateNodeData,
+  updatePlaywrightStep,
+  movePlaywrightStepUp,
+  movePlaywrightStepDown,
+  removePlaywrightStep,
+});
 
 const PLAYWRIGHT_CODE_PLACEHOLDER = `from playwright.sync_api import sync_playwright
 import json
@@ -191,14 +227,27 @@ with sync_playwright() as p:
             </div>
 
             <div class="space-y-1">
-              <Label class="text-xs">Auth check timeout (ms)</Label>
+              <Label
+                for="playwright-auth-check-timeout"
+                class="text-xs"
+              >Auth check timeout (ms)</Label>
               <Input
+                id="playwright-auth-check-timeout"
                 type="number"
-                :model-value="selectedNode.data.playwrightAuthCheckTimeout || 5000"
+                :model-value="authCheckTimeoutDraft"
                 placeholder="5000"
-                min="1"
-                @update:model-value="updateNodeData('playwrightAuthCheckTimeout', $event ? parseInt($event as string) : 5000)"
+                :min="PLAYWRIGHT_AUTH_CHECK_TIMEOUT_MIN_MS"
+                :error="Boolean(authCheckTimeoutError)"
+                @focus="handleAuthCheckTimeoutFocus"
+                @update:model-value="handleAuthCheckTimeoutInput($event)"
+                @blur="handleAuthCheckTimeoutBlur"
               />
+              <p
+                v-if="authCheckTimeoutError"
+                class="text-xs text-destructive"
+              >
+                {{ authCheckTimeoutError }}
+              </p>
             </div>
           </div>
         </div>
@@ -294,7 +343,7 @@ with sync_playwright() as p:
                   class="!h-7 !min-h-0 !w-7 !p-0 shrink-0 text-base font-semibold leading-none text-muted-foreground hover:text-foreground"
                   aria-label="Move step up"
                   :disabled="index === 0"
-                  @click="movePlaywrightStepUp(section.key, index)"
+                  @click="moveStepUp(section.key, index)"
                 >
                   ↑
                 </Button>
@@ -304,7 +353,7 @@ with sync_playwright() as p:
                   class="!h-7 !min-h-0 !w-7 !p-0 shrink-0 text-base font-semibold leading-none text-muted-foreground hover:text-foreground"
                   aria-label="Move step down"
                   :disabled="index >= getPlaywrightSteps(section.key).length - 1"
-                  @click="movePlaywrightStepDown(section.key, index)"
+                  @click="moveStepDown(section.key, index)"
                 >
                   ↓
                 </Button>
@@ -313,7 +362,7 @@ with sync_playwright() as p:
                   size="sm"
                   class="!h-7 !min-h-0 !px-2 gap-1 shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
                   aria-label="Remove step"
-                  @click="removePlaywrightStep(section.key, index)"
+                  @click="removeStep(section.key, index)"
                 >
                   <Trash2 class="h-3.5 w-3.5" />
                   Remove
@@ -636,17 +685,30 @@ with sync_playwright() as p:
                   </div>
                 </div>
                 <div class="space-y-1 pt-1">
-                  <Label class="text-xs">Timeout (ms) <span
+                  <Label
+                    :for="`playwright-${section.key}-${index}-ai-step-timeout`"
+                    class="text-xs"
+                  >Timeout (ms) <span
                     class="text-muted-foreground font-normal"
                   >(optional)</span></Label>
                   <Input
+                    :id="`playwright-${section.key}-${index}-ai-step-timeout`"
                     type="number"
-                    :model-value="step.aiStepTimeout ?? 30000"
+                    :model-value="getAiStepTimeoutDraft(section.key, index)"
                     placeholder="30000"
-                    min="5000"
-                    max="300000"
-                    @update:model-value="updatePlaywrightStep(section.key, index, 'aiStepTimeout', parseInt(String($event), 10) || 30000)"
+                    :min="PLAYWRIGHT_AI_STEP_TIMEOUT_MIN_MS"
+                    :max="PLAYWRIGHT_AI_STEP_TIMEOUT_MAX_MS"
+                    :error="Boolean(getAiStepTimeoutError(section.key, index))"
+                    @focus="handleAiStepTimeoutFocus(section.key, index)"
+                    @update:model-value="handleAiStepTimeoutInput(section.key, index, $event)"
+                    @blur="handleAiStepTimeoutBlur(section.key, index)"
                   />
+                  <p
+                    v-if="getAiStepTimeoutError(section.key, index)"
+                    class="text-xs text-destructive"
+                  >
+                    {{ getAiStepTimeoutError(section.key, index) }}
+                  </p>
                   <p class="text-xs text-muted-foreground">
                     Timeout for LLM API call (default 30000 ms = 30 s)
                   </p>
@@ -865,15 +927,28 @@ with sync_playwright() as p:
         </p>
       </div>
       <div class="space-y-1">
-        <Label class="text-xs">Timeout (ms)</Label>
+        <Label
+          for="playwright-timeout"
+          class="text-xs"
+        >Timeout (ms)</Label>
         <Input
+          id="playwright-timeout"
           type="number"
-          :model-value="selectedNode.data.playwrightTimeout || 30000"
+          :model-value="playwrightTimeoutDraft"
           placeholder="30000"
-          min="5000"
-          max="120000"
-          @update:model-value="updateNodeData('playwrightTimeout', $event ? parseInt($event as string) : 30000)"
+          :min="PLAYWRIGHT_TIMEOUT_MIN_MS"
+          :max="PLAYWRIGHT_TIMEOUT_MAX_MS"
+          :error="Boolean(playwrightTimeoutError)"
+          @focus="handlePlaywrightTimeoutFocus"
+          @update:model-value="handlePlaywrightTimeoutInput($event)"
+          @blur="handlePlaywrightTimeoutBlur"
         />
+        <p
+          v-if="playwrightTimeoutError"
+          class="text-xs text-destructive"
+        >
+          {{ playwrightTimeoutError }}
+        </p>
       </div>
     </div>
 

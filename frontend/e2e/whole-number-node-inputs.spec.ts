@@ -794,3 +794,182 @@ test("ClickHouse Limit validates whole numbers >= 0, preserves 0, and keeps focu
     await deleteWorkflow(page, workflow.id);
   }
 });
+
+test("Redis, RabbitMQ, Wait, S3, and Playwright whole-number inputs validate key-by-key, preserve legacy values, and keep AI step drafts with their step", async ({
+  page,
+}) => {
+  const workflow = await createWorkflow(
+    page,
+    `Five Panels Whole Number Inputs ${Date.now()}`,
+    [
+      {
+        id: "redis-node",
+        type: "redis",
+        position: { x: 100, y: 100 },
+        data: { label: "Redis Node", redisOperation: "set", redisTtl: 0 },
+      },
+      {
+        id: "rabbitmq-node",
+        type: "rabbitmq",
+        position: { x: 300, y: 100 },
+        data: { label: "RabbitMQ Node", rabbitmqOperation: "send", rabbitmqDelayMs: 0 },
+      },
+      {
+        id: "wait-node",
+        type: "wait",
+        position: { x: 500, y: 100 },
+        data: { label: "Wait Node", duration: 2000 },
+      },
+      {
+        id: "s3-node",
+        type: "s3",
+        position: { x: 700, y: 100 },
+        data: { label: "S3 Node", s3Operation: "listObjects", s3MaxKeys: "5000" },
+      },
+      {
+        id: "playwright-legacy",
+        type: "playwright",
+        position: { x: 100, y: 300 },
+        data: {
+          label: "Playwright Legacy",
+          playwrightMode: "steps",
+          playwrightAuthEnabled: true,
+          playwrightAuthCheckTimeout: 0,
+          playwrightTimeout: 3000060000,
+          playwrightSteps: [{ action: "aiStep", aiStepTimeout: 3000060000 }],
+        },
+      },
+      {
+        id: "playwright-steps",
+        type: "playwright",
+        position: { x: 350, y: 300 },
+        data: {
+          label: "Playwright Steps",
+          playwrightMode: "steps",
+          playwrightTimeout: 30000,
+          playwrightSteps: [
+            { action: "aiStep", aiStepTimeout: 45000 },
+            { action: "aiStep", aiStepTimeout: 30000 },
+          ],
+        },
+      },
+    ],
+  );
+
+  try {
+    await page.goto(`/workflows/${workflow.id}`);
+    await expect(page.locator(".vue-flow__node")).toHaveCount(6);
+
+    const saveButton = page.getByTestId("save-workflow-button");
+    await expect(saveButton).toBeDisabled();
+    await page.getByRole("button", { name: "Properties", exact: true }).click();
+    const panel = page.locator(".properties-panel");
+
+    // 1. Saved legacy values open unchanged with inline errors and Save still disabled
+    await page.locator('.vue-flow__node[data-id="s3-node"]').click();
+    const s3MaxKeys = page.locator("#s3-max-keys");
+    await expect(s3MaxKeys).toHaveValue("5000");
+    await expect(panel.locator("text=Max Keys must be a whole number from 1 to 1000")).toBeVisible();
+    await expect(saveButton).toBeDisabled();
+
+    await page.locator('.vue-flow__node[data-id="playwright-legacy"]').click();
+    await expect(page.locator("#playwright-auth-check-timeout")).toHaveValue("0");
+    await expect(
+      panel.locator("text=Auth check timeout must be a whole number of 1 or more"),
+    ).toBeVisible();
+    await expect(page.locator("#playwright-timeout")).toHaveValue("3000060000");
+    await expect(
+      panel.locator("text=Timeout must be a whole number from 5000 to 120000"),
+    ).toBeVisible();
+    await expect(page.locator("#playwright-playwrightSteps-0-ai-step-timeout")).toHaveValue(
+      "3000060000",
+    );
+    await expect(
+      panel.locator("text=Timeout must be a whole number from 5000 to 300000"),
+    ).toBeVisible();
+    await expect(saveButton).toBeDisabled();
+
+    // 2. Redis & RabbitMQ: saved 0 stays visible; 1e3, 12.9, -1 rejected and reverted on blur
+    await page.locator('.vue-flow__node[data-id="redis-node"]').click();
+    const redisTtl = page.locator("#redis-ttl");
+    await expect(redisTtl).toHaveValue("0");
+    for (const invalid of ["1e3", "12.9", "-1"]) {
+      await redisTtl.click();
+      await redisTtl.selectText();
+      await redisTtl.pressSequentially(invalid);
+      await expect(
+        panel.locator("text=TTL (seconds) must be empty or a whole number of 0 or more"),
+      ).toBeVisible();
+      await redisTtl.blur();
+      await expect(redisTtl).toHaveValue("0");
+    }
+
+    await page.locator('.vue-flow__node[data-id="rabbitmq-node"]').click();
+    const rabbitmqDelay = page.locator("#rabbitmq-delay-ms");
+    await expect(rabbitmqDelay).toHaveValue("0");
+    for (const invalid of ["1e3", "12.9", "-1"]) {
+      await rabbitmqDelay.click();
+      await rabbitmqDelay.selectText();
+      await rabbitmqDelay.pressSequentially(invalid);
+      await expect(
+        panel.locator("text=Delay (ms) must be empty or a whole number of 0 or more"),
+      ).toBeVisible();
+      await rabbitmqDelay.blur();
+      await expect(rabbitmqDelay).toHaveValue("0");
+    }
+
+    // 3. Wait: Backspace edit 2000 -> 3000 key-by-key, and 0 / out of range rejected
+    await page.locator('.vue-flow__node[data-id="wait-node"]').click();
+    const waitDuration = page.locator("#wait-duration");
+    await expect(waitDuration).toHaveValue("2000");
+    await waitDuration.click();
+    for (let i = 0; i < 4; i += 1) {
+      await waitDuration.press("Backspace");
+    }
+    await waitDuration.pressSequentially("3000");
+    await expect(waitDuration).toHaveValue("3000");
+    await expect(
+      panel.locator("text=Duration (ms) must be a whole number from 1 to 900000"),
+    ).toHaveCount(0);
+    await waitDuration.blur();
+
+    await waitDuration.click();
+    await waitDuration.selectText();
+    await waitDuration.pressSequentially("0");
+    await expect(
+      panel.locator("text=Duration (ms) must be a whole number from 1 to 900000"),
+    ).toBeVisible();
+    await waitDuration.blur();
+    await expect(waitDuration).toHaveValue("3000");
+
+    // 4. Playwright AI step: Backspace edit 45000 -> 60000, Undo/Redo updates field, then move step 2 up
+    await page.locator('.vue-flow__node[data-id="playwright-steps"]').click();
+    const step0Timeout = page.locator("#playwright-playwrightSteps-0-ai-step-timeout");
+    const step1Timeout = page.locator("#playwright-playwrightSteps-1-ai-step-timeout");
+    await expect(step0Timeout).toHaveValue("45000");
+    await expect(step1Timeout).toHaveValue("30000");
+
+    await step0Timeout.click();
+    for (let i = 0; i < 5; i += 1) {
+      await step0Timeout.press("Backspace");
+    }
+    await step0Timeout.pressSequentially("60000");
+    await expect(step0Timeout).toHaveValue("60000");
+
+    // Blur input (keeping node selected), Undo restores 45000, Redo restores the redone value (6000)
+    await step0Timeout.blur();
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(step0Timeout).toHaveValue("45000");
+    await page.keyboard.press("ControlOrMeta+Shift+z");
+    await expect(step0Timeout).toHaveValue("6000");
+
+    // Set back to 60000, then move step 2 up above step 1
+    await step0Timeout.fill("60000");
+    await expect(step0Timeout).toHaveValue("60000");
+    await page.getByRole("button", { name: "Move step up" }).nth(1).click();
+    await expect(step0Timeout).toHaveValue("30000");
+    await expect(step1Timeout).toHaveValue("60000");
+  } finally {
+    await deleteWorkflow(page, workflow.id);
+  }
+});

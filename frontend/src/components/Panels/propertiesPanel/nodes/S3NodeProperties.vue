@@ -7,6 +7,7 @@ import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import { S3_LIST_OBJECTS_MAX_KEYS, useS3MaxKeysField } from "./useS3MaxKeysField";
 
 const {
   workflowStore,
@@ -25,10 +26,16 @@ const {
   onS3RegisterExpressionFieldIndex,
   s3CredentialOptions,
   s3OperationGroups,
-  s3MaxKeysWarning,
   updateNodeData,
-  handleS3MaxKeysChange,
 } = usePropertiesPanelContext();
+
+const {
+  s3MaxKeysDraft,
+  s3MaxKeysError,
+  handleS3MaxKeysInput,
+  handleS3MaxKeysBlur,
+  handleS3MaxKeysFocus,
+} = useS3MaxKeysField(selectedNode, updateNodeData);
 </script>
 
 <template>
@@ -160,25 +167,28 @@ const {
       </div>
       <div class="space-y-2">
         <div class="flex items-center justify-between gap-2">
-          <Label>Max Keys</Label>
+          <Label for="s3-max-keys">Max Keys</Label>
           <AgentFieldToggle
             :node-id="selectedNode.id"
             field-key="s3MaxKeys"
           />
         </div>
         <Input
-          :model-value="selectedNode.data.s3MaxKeys || '100'"
+          id="s3-max-keys"
+          :model-value="s3MaxKeysDraft"
           type="number"
           min="1"
-          max="1000"
-          @update:model-value="handleS3MaxKeysChange($event)"
+          :max="S3_LIST_OBJECTS_MAX_KEYS"
+          :error="Boolean(s3MaxKeysError)"
+          @focus="handleS3MaxKeysFocus"
+          @update:model-value="handleS3MaxKeysInput($event)"
+          @blur="handleS3MaxKeysBlur"
         />
         <p
-          v-if="s3MaxKeysWarning"
-          class="text-xs text-amber-500 flex items-center gap-1"
+          v-if="s3MaxKeysError"
+          class="text-xs text-destructive"
         >
-          <AlertTriangle class="h-3 w-3" />
-          {{ s3MaxKeysWarning }}
+          {{ s3MaxKeysError }}
         </p>
         <p
           v-else
