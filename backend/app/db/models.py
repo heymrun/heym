@@ -16,6 +16,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
     event,
     func,
@@ -39,6 +40,31 @@ from sqlalchemy.sql.elements import ColumnElement
 
 class Base(DeclarativeBase):
     pass
+
+
+class TruncatedString(TypeDecorator):
+    """A ``varchar(n)`` that cuts values longer than ``n`` on write.
+
+    Node labels come from the canvas with no length limit, but several tables
+    keep them in ``varchar(255)`` columns; an over-long label used to fail the
+    whole insert (see #1220). Cutting on the column keeps every writer —
+    current and future — from hitting that error, while values that fit and
+    ``None`` pass through unchanged. The database type stays ``varchar(n)``,
+    so no migration is needed. Slicing counts characters, like the
+    frontend-side cut in #1215, so it never splits a surrogate pair.
+    """
+
+    impl = String
+    cache_ok = True
+
+    def __init__(self, length: int = 255) -> None:
+        super().__init__(length=length)
+        self._length = length
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        return value[: self._length]
 
 
 class CredentialType(str, PyEnum):
@@ -1026,7 +1052,7 @@ class LLMTrace(Base):
     provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
     model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    node_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    node_label: Mapped[str | None] = mapped_column(TruncatedString(255), nullable=True)
     request: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     response: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -1584,7 +1610,7 @@ class HITLRequest(Base):
     public_token: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     workflow_name: Mapped[str] = mapped_column(String(255), nullable=False)
     agent_node_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    agent_label: Mapped[str] = mapped_column(String(255), nullable=False)
+    agent_label: Mapped[str] = mapped_column(TruncatedString(255), nullable=False)
     summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
     original_draft_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     original_agent_output: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
@@ -1626,7 +1652,7 @@ class CodexFollowupRequest(Base):
     public_token: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     workflow_name: Mapped[str] = mapped_column(String(255), nullable=False)
     codex_node_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    codex_label: Mapped[str] = mapped_column(String(255), nullable=False)
+    codex_label: Mapped[str] = mapped_column(TruncatedString(255), nullable=False)
     summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
     question: Mapped[str] = mapped_column(Text, nullable=False, default="")
     task_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -2004,7 +2030,7 @@ class AgentSuite(Base):
         index=True,
     )
     node_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    node_label: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    node_label: Mapped[str] = mapped_column(TruncatedString(255), nullable=False, default="")
     tool_assertions: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     thresholds: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     baseline: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
@@ -2068,7 +2094,7 @@ class GeneratedFile(Base):
     mime_type: Mapped[str] = mapped_column(String(255), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     source_node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    source_node_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    source_node_label: Mapped[str | None] = mapped_column(TruncatedString(255), nullable=True)
     metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -2149,7 +2175,7 @@ class FileUploadSlot(Base):
     max_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     allowed_mime: Mapped[list | None] = mapped_column(JSON, nullable=True)
     trigger_node_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    trigger_node_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    trigger_node_label: Mapped[str | None] = mapped_column(TruncatedString(255), nullable=True)
     # Start field values a signed-in minter (a dashboard run widget) sends with the file;
     # the public upload cannot set them.
     initial_inputs: Mapped[dict | None] = mapped_column(JSON, nullable=True)
