@@ -266,7 +266,7 @@ test("AI widget dialog recovers from 422 errors and close-and-reopen", async ({ 
 
   let releaseInFlightGenerate!: () => void;
   let generateCallCount = 0;
-  await page.route("**/api/dashboards/*/ai-generate", async (route) => {
+  await page.route("**/api/dashboards/*/widgets/ai-generate", async (route) => {
     generateCallCount += 1;
     if (generateCallCount === 1) {
       await route.fulfill({
@@ -309,7 +309,7 @@ test("AI widget dialog recovers from 422 errors and close-and-reopen", async ({ 
     await page.getByRole("button", { name: "Cancel" }).click();
 
     // 2. 422 on Generate leaves dialog open, button enabled, and error visible.
-    await page.getByRole("button", { name: "Generate with AI" }).click();
+    await page.getByRole("button", { name: "Generate widget with AI" }).click();
     await expect(page.getByRole("heading", { name: "Generate widget with AI" })).toBeVisible();
     await page.getByPlaceholder(/Workflow success rate/).fill("Show daily runs");
     const generateButton = page.getByRole("button", { name: "Generate", exact: true });
@@ -325,7 +325,7 @@ test("AI widget dialog recovers from 422 errors and close-and-reopen", async ({ 
     await expect(generateButton).toBeDisabled();
     await page.getByRole("button", { name: "Cancel" }).click();
 
-    await page.getByRole("button", { name: "Generate with AI" }).click();
+    await page.getByRole("button", { name: "Generate widget with AI" }).click();
     await page.getByPlaceholder(/Workflow success rate/).fill("New prompt");
     await expect(page.getByRole("button", { name: "Generate", exact: true })).toBeEnabled();
     await expect(page.getByText("Delayed failure from closed dialog")).toHaveCount(0);
