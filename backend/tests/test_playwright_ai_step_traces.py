@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+from openai import UnprocessableEntityError
 
 from app.api import playwright
 from app.db.models import CredentialType
@@ -160,6 +161,39 @@ class AiStepTraceContextTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(result, {"steps": saved})
         execute.assert_not_awaited()
+
+
+class AiStepTemperatureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_temperature_on_first_call_and_retry_without_screenshot(self) -> None:
+        rejected_image = UnprocessableEntityError(
+            "image_url is not supported",
+            response=httpx.Response(422, request=httpx.Request("POST", OPENCODE_BASE_URL)),
+            body=None,
+        )
+        credential = _credential()
+        token = create_token(str(uuid.uuid4()))
+        for endpoint in (playwright.ai_step, playwright.ai_step_heal):
+            for model, temperature in (("o4-mini", None), ("gpt-4o", 0.1)):
+                with self.subTest(endpoint=endpoint.__name__, model=model):
+                    with (
+                        patch.object(playwright, "decrypt_config", return_value={"api_key": "k"}),
+                        patch.object(
+                            playwright,
+                            "execute_llm",
+                            AsyncMock(side_effect=[rejected_image, {"text": STEPS_JSON}]),
+                        ) as execute,
+                    ):
+                        await endpoint(
+                            _body(credential, model=model, screenshotBase64="aGVsbG8="),
+                            x_execution_token=token,
+                            db=_db_returning(credential),
+                        )
+
+                    first, retry = (call.kwargs for call in execute.await_args_list)
+                    self.assertIsNotNone(first["image_input"])
+                    self.assertIsNone(retry["image_input"])
+                    self.assertEqual(first["temperature"], temperature)
+                    self.assertEqual(retry["temperature"], temperature)
 
 
 class AiStepRecordsTraceTests(unittest.IsolatedAsyncioTestCase):

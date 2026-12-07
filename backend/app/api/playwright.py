@@ -13,6 +13,7 @@ from app.api.deps import get_current_user
 from app.db.models import LLM_CREDENTIAL_TYPES, Credential, CredentialShare, User
 from app.db.session import get_db
 from app.services.encryption import decrypt_config
+from app.services.llm_provider import is_reasoning_model
 from app.services.llm_service import execute_llm
 from app.services.llm_trace import LLMTraceContext
 from app.services.model_router import build_router_for_credential
@@ -302,7 +303,7 @@ async def ai_step(
             model=model,
             system_instruction=AI_STEP_SYSTEM_PROMPT,
             user_message=user_content,
-            temperature=0.1,
+            temperature=None if is_reasoning_model(model) else 0.1,
             response_format=response_format,
             image_input=image_input,
             router=router,
@@ -324,7 +325,7 @@ async def ai_step(
                     model=model,
                     system_instruction=AI_STEP_SYSTEM_PROMPT,
                     user_message=user_content_no_img,
-                    temperature=0.1,
+                    temperature=None if is_reasoning_model(model) else 0.1,
                     response_format=response_format,
                     image_input=None,
                     router=router,
@@ -517,7 +518,7 @@ async def ai_step_heal(
             model=model,
             system_instruction=AI_STEP_HEAL_PROMPT,
             user_message=user_content,
-            temperature=0.1,
+            temperature=None if is_reasoning_model(model) else 0.1,
             response_format=response_format,
             image_input=image_input,
             router=router,
@@ -541,7 +542,7 @@ async def ai_step_heal(
                     model=model,
                     system_instruction=AI_STEP_HEAL_PROMPT,
                     user_message=user_content_no_img,
-                    temperature=0.1,
+                    temperature=None if is_reasoning_model(model) else 0.1,
                     response_format=response_format,
                     image_input=None,
                     router=router,
