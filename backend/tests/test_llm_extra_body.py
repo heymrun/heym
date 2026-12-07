@@ -574,8 +574,16 @@ class LLMServiceExtraBodyTests(unittest.IsolatedAsyncioTestCase):
 class LLMServiceBatchExtraBodyTests(unittest.IsolatedAsyncioTestCase):
     """Batch entries are raw request bodies, so the keys merge at the top level."""
 
-    async def _captured_batch_bodies(self, extra_body: dict | None) -> list[dict]:
+    async def _captured_batch_bodies(
+        self,
+        extra_body: dict | None,
+        *,
+        model: str = "gpt-4o-mini",
+        temperature: float | None = None,
+        reasoning_effort: str | None = None,
+    ) -> tuple[list[dict], list[dict]]:
         uploaded: list[bytes] = []
+        traces: list[dict] = []
 
         def files_create(*, file: tuple, purpose: str) -> SimpleNamespace:
             del purpose
@@ -595,30 +603,63 @@ class LLMServiceBatchExtraBodyTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(service, "_get_client", return_value=(client, "Test")),
             patch.object(service, "probe_batch_support", return_value=(True, "ok")),
+            patch.object(
+                service, "_record_trace", side_effect=lambda **kw: traces.append(kw)
+            ),
         ):
             with self.assertRaises(RuntimeError):
                 await service.execute_batch(
-                    model="gpt-4o-mini",
+                    model=model,
                     system_instruction=None,
                     user_messages=["one", "two"],
+                    temperature=temperature,
+                    reasoning_effort=reasoning_effort,
                     extra_body=extra_body,
                 )
 
         payload = uploaded[0].decode("utf-8")
-        return [json.loads(line)["body"] for line in payload.splitlines()]
+        bodies = [json.loads(line)["body"] for line in payload.splitlines()]
+        return bodies, traces
 
     async def test_extra_body_merges_into_each_batch_entry(self) -> None:
-        bodies = await self._captured_batch_bodies({"service_tier": "flex"})
+        bodies, _traces = await self._captured_batch_bodies({"service_tier": "flex"})
         self.assertEqual(len(bodies), 2)
         for body in bodies:
             self.assertEqual(body["service_tier"], "flex")
             self.assertNotIn("extra_body", body)
 
     async def test_batch_entries_unchanged_when_unset(self) -> None:
-        bodies = await self._captured_batch_bodies(None)
+        bodies, _traces = await self._captured_batch_bodies(None)
         for body in bodies:
             self.assertNotIn("service_tier", body)
             self.assertNotIn("extra_body", body)
+
+
+    async def test_batch_temperature_follows_the_reasoning_rule(self) -> None:
+        # Reasoning model without an effort: no temperature in body or trace.
+        bodies, traces = await self._captured_batch_bodies(
+            None, model="gpt-5-mini", temperature=0.7
+        )
+        self.assertEqual(len(bodies), 2)
+        for body in bodies:
+            self.assertNotIn("temperature", body)
+            self.assertNotIn("reasoning_effort", body)
+        self.assertIsNone(traces[-1]["request"]["temperature"])
+        # Reasoning model with an effort: only reasoning_effort, still no temperature.
+        bodies, traces = await self._captured_batch_bodies(
+            None, model="gpt-5-mini", temperature=0.7, reasoning_effort="low"
+        )
+        for body in bodies:
+            self.assertNotIn("temperature", body)
+            self.assertEqual(body["reasoning_effort"], "low")
+        self.assertIsNone(traces[-1]["request"]["temperature"])
+        # Non-reasoning model keeps its temperature, in body and trace alike.
+        bodies, traces = await self._captured_batch_bodies(
+            None, model="gpt-4o-mini", temperature=0.7
+        )
+        for body in bodies:
+            self.assertEqual(body["temperature"], 0.7)
+        self.assertEqual(traces[-1]["request"]["temperature"], 0.7)
 
 
 if __name__ == "__main__":
