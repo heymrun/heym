@@ -142,6 +142,7 @@ class GenerateExpressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(trace_context.node_id, "node-1")
         self.assertEqual(trace_context.source, "expression_builder")
         self.assertEqual(trace_context.node_label, "Expression Builder")
+        self.assertEqual(execute_mock.await_args.kwargs["temperature"], 0.2)
 
     async def test_regenerate_prior_attempt_and_temperature(self) -> None:
         db = AsyncMock()
