@@ -412,6 +412,38 @@ def merge_credential_config_for_update(
                 merged_config[key] = incoming_value
         return merged_config
 
+    single_secret_fields = {
+        CredentialType.openai: "api_key",
+        CredentialType.google: "api_key",
+        CredentialType.elevenlabs: "api_key",
+        CredentialType.discord: "webhook_url",
+        CredentialType.discord_trigger: "public_key",
+        CredentialType.slack: "webhook_url",
+        CredentialType.slack_trigger: "signing_secret",
+        CredentialType.pgvector: "openai_api_key",
+        CredentialType.flaresolverr: "flaresolverr_url",
+    }
+    secret_field = single_secret_fields.get(credential_type)
+    if secret_field is not None:
+        merged_config = dict(existing_config)
+        incoming_value = str(incoming_config.get(secret_field, "") or "").strip()
+        if incoming_value:
+            merged_config[secret_field] = incoming_value
+        return merged_config
+
+    if credential_type == CredentialType.grist:
+        merged_config = dict(existing_config)
+        existing_server_url = str(existing_config.get("server_url", "") or "").strip()
+        incoming_server_url = str(incoming_config.get("server_url", "") or "").strip()
+        incoming_api_key = str(incoming_config.get("api_key", "") or "").strip()
+        if incoming_server_url:
+            merged_config["server_url"] = incoming_server_url
+        if incoming_api_key:
+            merged_config["api_key"] = incoming_api_key
+        elif incoming_server_url and incoming_server_url != existing_server_url:
+            merged_config.pop("api_key", None)
+        return merged_config
+
     if credential_type != CredentialType.github:
         return incoming_config
 
