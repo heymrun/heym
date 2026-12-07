@@ -1077,7 +1077,16 @@ function goToWorkflow(): void {
           <h3 class="mb-4 text-lg font-semibold">
             Most Failed Workflows
           </h3>
-          <div class="overflow-x-auto -mx-1">
+          <p
+            v-if="mostFailedWorkflows.length === 0"
+            class="rounded-lg bg-muted/40 px-3 py-3 text-sm text-muted-foreground md:hidden"
+          >
+            No workflow failures in this time range.
+          </p>
+          <div
+            class="overflow-x-auto -mx-1"
+            :class="{ 'hidden md:block': mostFailedWorkflows.length === 0 }"
+          >
             <table class="w-full text-xs sm:text-sm min-w-[340px]">
               <thead>
                 <tr class="border-b border-border">
