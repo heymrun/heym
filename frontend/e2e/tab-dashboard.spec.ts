@@ -232,3 +232,108 @@ test("offers Revert previous after an AI fine-tune and restores the widget", asy
     await deleteWorkflow(page, widget.workflow_id);
   }
 });
+
+test("AI widget dialog recovers from 422 errors and close-and-reopen", async ({ page }) => {
+  await clearDashboardWidgets(page);
+  const widgetTitle = `E2E AI Error Widget ${Date.now()}`;
+  const widget = await createDashboardWidget(page, widgetTitle);
+  const credentialId = "11111111-1111-1111-1111-111111111111";
+
+  await page.route("**/api/credentials/llm", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: credentialId,
+          name: "E2E OpenAI",
+          type: "openai",
+          owner_id: "00000000-0000-0000-0000-000000000001",
+          owner_email: null,
+          is_owner: true,
+          shared_with_count: 0,
+          public_fields: {},
+          masked_value: null,
+          header_key: null,
+          created_at: "2026-11-14T00:00:00Z",
+        },
+      ],
+    }),
+  );
+  await page.route(`**/api/credentials/${credentialId}/models`, (route) =>
+    route.fulfill({
+      json: [{ id: "e2e-model", name: "e2e-model", is_reasoning: false, supports_batch: false }],
+    }),
+  );
+
+  let releaseInFlightGenerate!: () => void;
+  let generateCallCount = 0;
+  await page.route("**/api/dashboards/*/widgets/ai-generate", async (route) => {
+    generateCallCount += 1;
+    if (generateCallCount === 1) {
+      await route.fulfill({
+        status: 422,
+        json: { detail: "Try again or pick another model" },
+      });
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      releaseInFlightGenerate = resolve;
+    });
+    await route.fulfill({
+      status: 422,
+      json: { detail: "Delayed failure from closed dialog" },
+    });
+  });
+
+  await page.route(`**/api/dashboards/widgets/${widget.id}/ai-refine`, (route) =>
+    route.fulfill({
+      status: 422,
+      json: { detail: "Try again or pick another model" },
+    }),
+  );
+
+  try {
+    await page.goto("/?tab=dashboard");
+    await expect(page.getByText(widgetTitle)).toBeVisible();
+
+    // 1. 422 on Fine-tune (Apply) leaves dialog open, button enabled, and error visible.
+    await page.getByRole("button", { name: "Fine-tune with AI" }).click();
+    await expect(page.getByRole("heading", { name: "Fine-tune widget with AI" })).toBeVisible();
+    await page.getByPlaceholder(/horizontal bar chart/).fill("Make it a line chart");
+    const applyButton = page.getByRole("button", { name: "Apply" });
+    await expect(applyButton).toBeEnabled();
+    await applyButton.click();
+
+    await expect(page.getByText("Try again or pick another model")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Fine-tune widget with AI" })).toBeVisible();
+    await expect(applyButton).toBeEnabled();
+    await page.getByRole("button", { name: "Cancel" }).click();
+
+    // 2. 422 on Generate leaves dialog open, button enabled, and error visible.
+    await page.getByRole("button", { name: "Generate widget with AI" }).click();
+    await expect(page.getByRole("heading", { name: "Generate widget with AI" })).toBeVisible();
+    await page.getByPlaceholder(/Workflow success rate/).fill("Show daily runs");
+    const generateButton = page.getByRole("button", { name: "Generate", exact: true });
+    await expect(generateButton).toBeEnabled();
+    await generateButton.click();
+
+    await expect(page.getByText("Try again or pick another model")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Generate widget with AI" })).toBeVisible();
+    await expect(generateButton).toBeEnabled();
+
+    // 3. Closing during an in-flight request and reopening gives an enabled button right away.
+    await generateButton.click();
+    await expect(generateButton).toBeDisabled();
+    await page.getByRole("button", { name: "Cancel" }).click();
+
+    await page.getByRole("button", { name: "Generate widget with AI" }).click();
+    await page.getByPlaceholder(/Workflow success rate/).fill("New prompt");
+    await expect(page.getByRole("button", { name: "Generate", exact: true })).toBeEnabled();
+    await expect(page.getByText("Delayed failure from closed dialog")).toHaveCount(0);
+
+    releaseInFlightGenerate();
+    await expect(page.getByText("Delayed failure from closed dialog")).toHaveCount(0);
+  } finally {
+    await deleteDashboardWidget(page, widget.id);
+    await deleteWorkflow(page, widget.workflow_id);
+  }
+});

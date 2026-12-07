@@ -13,11 +13,15 @@ const props = withDefaults(
     heading?: string;
     placeholder?: string;
     submitLabel?: string;
+    busy?: boolean;
+    error?: string | null;
   }>(),
   {
     heading: "Generate widget with AI",
     placeholder: "e.g. Workflow success rate over the last 30 days as a bar chart",
     submitLabel: "Generate",
+    busy: false,
+    error: null,
   },
 );
 
@@ -33,8 +37,9 @@ const credentials = ref<CredentialListItem[]>([]);
 const models = ref<LLMModel[]>([]);
 const selectedCredentialId = ref("");
 const selectedModel = ref("");
-const generating = ref(false);
 const loadError = ref<string | null>(null);
+
+const displayError = computed((): string | null => props.error || loadError.value);
 
 const credentialOptions = computed(() =>
   credentials.value.map((c) => ({ value: c.id, label: c.name })),
@@ -46,7 +51,7 @@ const canGenerate = computed(
     prompt.value.trim().length > 0 &&
     selectedCredentialId.value.length > 0 &&
     selectedModel.value.length > 0 &&
-    !generating.value,
+    !props.busy,
 );
 
 async function loadModels(): Promise<void> {
@@ -68,7 +73,6 @@ watch(selectedCredentialId, () => {
 
 function submit(): void {
   if (!canGenerate.value) return;
-  generating.value = true;
   emit("generate", {
     prompt: prompt.value.trim(),
     credentialId: selectedCredentialId.value,
@@ -129,10 +133,10 @@ onMounted(async () => {
         </div>
 
         <div
-          v-if="loadError"
+          v-if="displayError"
           class="mb-3 rounded border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
-          {{ loadError }}
+          {{ displayError }}
         </div>
 
         <div class="space-y-3">
@@ -184,7 +188,7 @@ onMounted(async () => {
             @click="submit"
           >
             <Loader2
-              v-if="generating"
+              v-if="props.busy"
               class="mr-1 h-4 w-4 animate-spin"
             />
             {{ props.submitLabel }}
