@@ -113,7 +113,8 @@ async function handleSave(): Promise<void> {
 
 onMounted(async () => {
   credentials.value = await credentialsApi.listLLM();
-  selectedCredentialId.value = authStore.user?.preferred_credential_id ?? "";
+  const storedId = authStore.user?.preferred_credential_id ?? "";
+  selectedCredentialId.value = credentials.value.some((c) => c.id === storedId) ? storedId : "";
   if (selectedCredentialId.value) {
     await loadModels(selectedCredentialId.value);
     selectedModel.value = authStore.user?.preferred_model ?? "";
