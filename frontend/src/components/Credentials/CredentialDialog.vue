@@ -40,6 +40,7 @@ import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
 import { credentialsPortKey, usePort } from "@/ports";
+import { credentialSaveErrorMessage } from "@/components/Credentials/credentialSaveError";
 import { AWS_REGION_OPTIONS } from "@/lib/awsRegions";
 import {
   CREDENTIAL_TYPE_DESCRIPTIONS,
@@ -1897,11 +1898,7 @@ async function handleSave(): Promise<void> {
     emit("saved", saved);
     emit("close");
   } catch (err) {
-    if (err instanceof Error) {
-      error.value = err.message;
-    } else {
-      error.value = "Failed to save credential";
-    }
+    error.value = credentialSaveErrorMessage(err);
   } finally {
     saving.value = false;
   }
