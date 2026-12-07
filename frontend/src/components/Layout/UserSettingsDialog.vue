@@ -325,7 +325,7 @@ async function handleSaveProfile(): Promise<void> {
   try {
     await authStore.updateUser({
       name: name.value.trim(),
-      user_rules: userRules.value.trim() || undefined,
+      user_rules: userRules.value.trim(),
     });
     emit("close");
   } finally {
