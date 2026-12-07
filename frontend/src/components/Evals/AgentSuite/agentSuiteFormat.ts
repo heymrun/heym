@@ -11,6 +11,17 @@ export const EMPTY_THRESHOLDS: AgentThresholds = {
   tool_calls: null,
 };
 
+/** Suite names are limited to 255 characters by the API (`String(255)` columns). */
+export const MAX_SUITE_NAME_LENGTH = 255;
+
+/**
+ * Cuts a generated suite name to the 255 characters the API accepts.
+ * Cuts by characters, so an emoji is never split in half.
+ */
+export function truncateSuiteName(name: string): string {
+  return Array.from(name).slice(0, MAX_SUITE_NAME_LENGTH).join("");
+}
+
 export const RUN_LIMIT_OPTIONS = [10, 20, 50];
 
 const DASH = "—";

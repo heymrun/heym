@@ -16,6 +16,7 @@ import AgentSuiteStepper, {
 import {
   EMPTY_THRESHOLDS,
   apiErrorText as errorText,
+  truncateSuiteName,
 } from "@/components/Evals/AgentSuite/agentSuiteFormat";
 import { useStepQuery } from "@/components/Evals/AgentSuite/useStepQuery";
 import { evalsApi } from "@/services/api";
@@ -131,7 +132,7 @@ function goTo(target: Step): void {
 }
 
 function onAgentLabel(label: string): void {
-  if (!nameTouched.value) name.value = `${label} checks`;
+  if (!nameTouched.value) name.value = truncateSuiteName(`${label} checks`);
 }
 
 async function createSuite(): Promise<void> {

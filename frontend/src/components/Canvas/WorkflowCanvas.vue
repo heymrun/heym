@@ -28,6 +28,7 @@ import CollabCursors from "@/features/collab/components/CollabCursors.vue";
 import StickyNoteNode from "@/components/Nodes/StickyNoteNode.vue";
 import AgentMemoryGraphDialog from "@/components/Dialogs/AgentMemoryGraphDialog.vue";
 import ExtractSubWorkflowDialog from "@/components/Dialogs/ExtractSubWorkflowDialog.vue";
+import { truncateSuiteName } from "@/components/Evals/AgentSuite/agentSuiteFormat";
 import { buildSubAgentEdges, getSubAgentLabels } from "@/lib/agentCanvasLinks";
 import {
   INPUT_HANDLE,
@@ -670,7 +671,7 @@ async function handleContextMenuEvalAgent(): Promise<void> {
   closeContextMenu();
   const workflowName = workflowStore.currentWorkflow?.name ?? "Workflow";
   const nodeLabel = node.data.label ?? "node";
-  const suiteName = `${workflowName} - ${nodeLabel}`;
+  const suiteName = truncateSuiteName(`${workflowName} - ${nodeLabel}`);
   try {
     const suite = await evalsApi.createSuite({
       name: suiteName,
