@@ -1195,6 +1195,9 @@ class DotStr(str):
     def substr(self, start: int, length: int | None = None) -> "DotStr":
         if length is None:
             return DotStr(self[start:])
+        if start < 0:
+            start = max(len(self) + start, 0)
+            length = max(length, 0)
         return DotStr(self[start : start + length])
 
     def replace(self, old: str, new: str) -> "DotStr":
