@@ -97,6 +97,27 @@ class BigQueryService:
             raise ValueError(f"BigQuery API error {resp.status_code}: {msg}")
         return resp.json()
 
+    @classmethod
+    def _record(cls, fields: list[dict], record: dict) -> dict:
+        """Map a BigQuery {"f": [{"v": ...}]} record to {field name: value}."""
+        cells = record.get("f", [])
+        return {
+            field["name"]: cls._value(field, cells[i]["v"]) if i < len(cells) else None
+            for i, field in enumerate(fields)
+        }
+
+    @classmethod
+    def _value(cls, field: dict, value: object) -> object:
+        """Unwrap ARRAY and STRUCT cells; scalar values stay as the API sends them."""
+        if value is None:
+            return None
+        if field.get("mode") == "REPEATED":
+            element = {**field, "mode": "NULLABLE"}
+            return [cls._value(element, item["v"]) for item in value]
+        if field.get("type") in ("RECORD", "STRUCT"):
+            return cls._record(field.get("fields", []), value)
+        return value
+
     def _query_results(
         self, project_id: str, job: dict, max_results: int, page_token: str | None
     ) -> dict:
@@ -146,7 +167,6 @@ class BigQueryService:
 
         schema_fields = data.get("schema", {}).get("fields", [])
         schema = [{"name": f["name"], "type": f["type"]} for f in schema_fields]
-        field_names = [f["name"] for f in schema_fields]
 
         raw_rows = list(data.get("rows", []))
         page_token = data.get("pageToken")
@@ -158,14 +178,7 @@ class BigQueryService:
         if max_results:
             raw_rows = raw_rows[:max_results]
 
-        rows = []
-        for raw_row in raw_rows:
-            cells = raw_row.get("f", [])
-            row = {
-                field_names[i]: (cells[i]["v"] if i < len(cells) else None)
-                for i in range(len(field_names))
-            }
-            rows.append(row)
+        rows = [self._record(schema_fields, raw_row) for raw_row in raw_rows]
 
         return {
             "rows": rows,
