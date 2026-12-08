@@ -3,6 +3,10 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 
+import {
+  createTestCaseAutosave,
+  type TestCaseTextField,
+} from "@/components/Evals/evalsAutosave";
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import Label from "@/components/ui/Label.vue";
@@ -180,11 +184,20 @@ const selectedRunIndex = computed((): number => {
 
 const chartWrapperRef = ref<HTMLElement | null>(null);
 
+let isUnmounted = false;
+let unsubDismiss: (() => void) | null = null;
+
 onMounted(() => {
-  const unsub = onDismissOverlays(() => {
+  unsubDismiss = onDismissOverlays(() => {
     generateDialogOpen.value = false;
   });
-  onUnmounted(() => unsub());
+});
+
+onUnmounted(() => {
+  isUnmounted = true;
+  unsubDismiss?.();
+  unsubDismiss = null;
+  void tcAutosave.flush();
 });
 
 const historyChartOptions = computed(() => {
@@ -369,14 +382,15 @@ function renderMarkdown(content: string): string {
 }
 
 async function addRow(): Promise<void> {
+  const suiteId = props.suite.id;
   try {
-    await evalsApi.addTestCase(props.suite.id, {
+    await evalsApi.addTestCase(suiteId, {
       input: "",
       expected_output: "",
       input_mode: "text",
       expected_mode: "text",
     });
-    const updated = await evalsApi.getSuite(props.suite.id);
+    const updated = await evalsApi.getSuite(suiteId);
     emit("suite-updated", updated);
   } catch (e) {
     console.error("Add test case failed:", e);
@@ -384,36 +398,66 @@ async function addRow(): Promise<void> {
 }
 
 async function deleteTestCase(tc: { id: string }): Promise<void> {
+  const suiteId = props.suite.id;
   try {
-    await evalsApi.deleteTestCase(props.suite.id, tc.id);
-    const updated = await evalsApi.getSuite(props.suite.id);
+    await evalsApi.deleteTestCase(suiteId, tc.id);
+    const updated = await evalsApi.getSuite(suiteId);
     emit("suite-updated", updated);
   } catch (e) {
     console.error("Delete failed:", e);
   }
 }
 
-const saveTcTimeout: Record<string, ReturnType<typeof setTimeout>> = {};
+const inFlightBySuite = new Map<string, number>();
 
-function debouncedSaveTc(
-  tcId: string,
-  field: "input" | "expected_output",
-  value: string,
-): void {
-  if (saveTcTimeout[tcId]) clearTimeout(saveTcTimeout[tcId]);
-  saveTcTimeout[tcId] = setTimeout(async () => {
-    delete saveTcTimeout[tcId];
+const tcAutosave = createTestCaseAutosave({
+  onSave: async (suiteId, tcId, field, value) => {
+    inFlightBySuite.set(suiteId, (inFlightBySuite.get(suiteId) ?? 0) + 1);
     savingTestCaseId.value = tcId;
+    let saved = false;
     try {
-      await evalsApi.updateTestCase(props.suite.id, tcId, { [field]: value });
-      const updated = await evalsApi.getSuite(props.suite.id);
-      emit("suite-updated", updated);
+      await evalsApi.updateTestCase(suiteId, tcId, { [field]: value });
+      saved = true;
     } catch (e) {
       console.error("Save failed:", e);
     } finally {
-      savingTestCaseId.value = null;
+      const remaining = (inFlightBySuite.get(suiteId) ?? 1) - 1;
+      if (remaining <= 0) {
+        inFlightBySuite.delete(suiteId);
+      } else {
+        inFlightBySuite.set(suiteId, remaining);
+      }
+      if (savingTestCaseId.value === tcId) {
+        savingTestCaseId.value = null;
+      }
     }
-  }, 1000);
+    if (saved && !isUnmounted && !tcAutosave.hasPending(suiteId) && !inFlightBySuite.has(suiteId)) {
+      try {
+        const updated = await evalsApi.getSuite(suiteId);
+        if (!isUnmounted) emit("suite-updated", updated);
+      } catch (e) {
+        console.error("Refresh after save failed:", e);
+      }
+    }
+  },
+});
+
+watch(
+  () => props.suite.id,
+  (newId, oldId) => {
+    if (oldId && newId !== oldId) {
+      void tcAutosave.flush(oldId);
+    }
+  },
+  { flush: "sync" },
+);
+
+function debouncedSaveTc(
+  tcId: string,
+  field: TestCaseTextField,
+  value: string,
+): void {
+  tcAutosave.schedule(props.suite.id, tcId, field, value);
 }
 
 function openGenerateDialog(): void {
@@ -424,8 +468,9 @@ function openGenerateDialog(): void {
 }
 
 async function runGenerateTestData(): Promise<void> {
+  const suiteId = props.suite.id;
   if (
-    !props.suite.id ||
+    !suiteId ||
     !props.credentialId ||
     !selectedGenerateModelId.value
   )
@@ -436,12 +481,12 @@ async function runGenerateTestData(): Promise<void> {
   if (!model) return;
   isGenerating.value = true;
   try {
-    await evalsApi.generateTestData(props.suite.id, {
+    await evalsApi.generateTestData(suiteId, {
       credential_id: props.credentialId,
       model: model.id,
       count: 5,
     });
-    const updated = await evalsApi.getSuite(props.suite.id);
+    const updated = await evalsApi.getSuite(suiteId);
     emit("suite-updated", updated);
     generateDialogOpen.value = false;
   } catch (e) {

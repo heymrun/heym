@@ -4,6 +4,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { onClickOutside } from "@vueuse/core";
 import axios from "axios";
 
+import { createSuiteFieldAutosave } from "@/components/Evals/evalsAutosave";
 import EvalsJudgeFields from "@/components/Evals/EvalsJudgeFields.vue";
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
@@ -140,11 +141,12 @@ const REASONING_EFFORT_OPTIONS: { value: ReasoningEffort; label: string }[] = [
 ];
 let pollIntervalId: ReturnType<typeof setInterval> | null = null;
 
+let unsubDismiss: (() => void) | null = null;
+
 onMounted(() => {
-  const unsub = onDismissOverlays(() => {
+  unsubDismiss = onDismissOverlays(() => {
     optimizeDialogOpen.value = false;
   });
-  onUnmounted(() => unsub());
   if (props.initialTemperature != null) {
     temperature.value = props.initialTemperature;
   }
@@ -154,6 +156,9 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  unsubDismiss?.();
+  unsubDismiss = null;
+  void suiteAutosave.flush();
   if (pollIntervalId) clearInterval(pollIntervalId);
 });
 const systemPrompt = ref("");
@@ -207,64 +212,96 @@ watch(
   { immediate: true },
 );
 
-let savePromptTimeout: ReturnType<typeof setTimeout> | null = null;
-let saveNameTimeout: ReturnType<typeof setTimeout> | null = null;
+const suiteAutosave = createSuiteFieldAutosave({
+  onSave: async (suiteId, data) => {
+    const updated = await evalsApi.updateSuite(suiteId, data);
+    emit("suite-updated", updated);
+  },
+  onError: (field, error) => {
+    console.error(field === "name" ? "Failed to save suite name:" : "Failed to save prompt:", error);
+  },
+});
+
+let ignoringPromptWatch = false;
+let ignoringNameWatch = false;
+
+function setSystemPromptFromProp(value: string): void {
+  if (systemPrompt.value === value) return;
+  ignoringPromptWatch = true;
+  systemPrompt.value = value;
+  ignoringPromptWatch = false;
+}
+
+function setSuiteNameFromProp(value: string): void {
+  if (suiteName.value === value) return;
+  ignoringNameWatch = true;
+  suiteName.value = value;
+  ignoringNameWatch = false;
+}
+
+function resetStateForSuiteChange(): void {
+  if (pollIntervalId) {
+    clearInterval(pollIntervalId);
+    pollIntervalId = null;
+  }
+  settingsLoadedForSuite = null;
+  scoringMethod.value = "exact_match";
+  judgeCredentialId.value = "";
+  judgeModel.value = "";
+  temperature.value = props.initialTemperature ?? 0.7;
+  reasoningEffort.value = props.initialReasoningEffort ?? "medium";
+  runsPerTest.value = 1;
+  selectedCredentialId.value = "";
+  selectedModelIds.value = new Set();
+  pendingModelIds.value = null;
+  runError.value = null;
+  setSystemPromptFromProp(props.suite.system_prompt ?? "");
+  setSuiteNameFromProp(props.suite.name ?? "");
+}
 
 function debouncedSavePrompt(): void {
-  if (savePromptTimeout) clearTimeout(savePromptTimeout);
-  savePromptTimeout = setTimeout(async () => {
-    savePromptTimeout = null;
-    try {
-      const updated = await evalsApi.updateSuite(props.suite.id, {
-        system_prompt: systemPrompt.value,
-      });
-      emit("suite-updated", updated);
-    } catch (e) {
-      console.error("Failed to save prompt:", e);
-    }
-  }, 1000);
+  suiteAutosave.schedulePrompt(props.suite.id, systemPrompt.value);
 }
 
 function debouncedSaveName(): void {
-  if (saveNameTimeout) clearTimeout(saveNameTimeout);
-  saveNameTimeout = setTimeout(async () => {
-    saveNameTimeout = null;
-    const trimmed = suiteName.value.trim();
-    if (!trimmed || trimmed === props.suite.name) return;
-    try {
-      const updated = await evalsApi.updateSuite(props.suite.id, {
-        name: trimmed,
-      });
-      emit("suite-updated", updated);
-    } catch (e) {
-      console.error("Failed to save suite name:", e);
-    }
-  }, 500);
+  suiteAutosave.scheduleName(props.suite.id, suiteName.value, props.suite.name);
 }
 
 watch(
   () => props.suite.system_prompt,
   (v) => {
-    systemPrompt.value = v ?? "";
+    if (suiteAutosave.hasPendingPrompt(props.suite.id)) return;
+    setSystemPromptFromProp(v ?? "");
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 
 watch(
   () => props.suite.name,
   (v) => {
-    suiteName.value = v ?? "";
+    if (suiteAutosave.hasPendingName(props.suite.id)) return;
+    setSuiteNameFromProp(v ?? "");
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 
-watch(systemPrompt, () => {
-  debouncedSavePrompt();
-});
+watch(
+  systemPrompt,
+  () => {
+    if (ignoringPromptWatch) return;
+    debouncedSavePrompt();
+  },
+  { flush: "sync" },
+);
 
-watch(suiteName, () => {
-  debouncedSaveName();
-});
+watch(
+  suiteName,
+  () => {
+    if (ignoringNameWatch) return;
+    debouncedSaveName();
+  },
+  { flush: "sync" },
+);
 
 async function loadCredentials(): Promise<void> {
   try {
@@ -312,10 +349,14 @@ watch(
 
 watch(
   () => props.suite.id,
-  () => {
+  (newId, oldId) => {
+    if (oldId && newId !== oldId) {
+      void suiteAutosave.flush(oldId);
+      resetStateForSuiteChange();
+    }
     loadCredentials();
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 
 function toggleModel(id: string): void {
@@ -340,9 +381,10 @@ async function runOptimize(): Promise<void> {
   if (!selectedCredentialId.value || !selectedOptimizeModelId.value) return;
   const model = models.value.find((m) => m.id === selectedOptimizeModelId.value);
   if (!model) return;
+  const suiteId = props.suite.id;
   isOptimizing.value = true;
   try {
-    const res = await evalsApi.optimizePrompt(props.suite.id, {
+    const res = await evalsApi.optimizePrompt(suiteId, {
       credential_id: selectedCredentialId.value,
       model: model.id,
       system_prompt: systemPrompt.value,
@@ -379,11 +421,12 @@ async function handleRunEvals(): Promise<void> {
     return;
   }
   // Without a judge credential, LLM-as-Judge falls back to each model scoring itself.
+  const suiteId = props.suite.id;
   const judged = isJudgeScoring.value && !!judgeCredentialId.value;
   runError.value = null;
   isRunning.value = true;
   try {
-    const run = await evalsApi.runEvals(props.suite.id, {
+    const run = await evalsApi.runEvals(suiteId, {
       credential_id: selectedCredentialId.value,
       models: Array.from(selectedModelIds.value),
       scoring_method: scoringMethod.value,

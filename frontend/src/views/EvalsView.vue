@@ -225,6 +225,10 @@ watch(selectedSuiteId, loadRuns, { immediate: true });
 
 function selectSuite(id: string | null): void {
   if (agentDraft.value) setDraftQuery(false, true);
+  if (id !== selectedSuiteId.value) {
+    currentRun.value = null;
+    showHistoryInPanel.value = false;
+  }
   selectedSuiteId.value = id;
 }
 
@@ -249,6 +253,8 @@ function onAgentSuiteCreated(suite: AgentSuite): void {
     ...suites.value,
   ];
   setDraftQuery(false, true);
+  currentRun.value = null;
+  showHistoryInPanel.value = false;
   selectedSuiteId.value = suite.id;
 }
 
@@ -280,6 +286,8 @@ async function createSuite(): Promise<void> {
     ];
     selectedSuiteId.value = suite.id;
     suiteDetail.value = suite;
+    currentRun.value = null;
+    showHistoryInPanel.value = false;
   } catch (e) {
     console.error("Failed to create suite:", e);
   }
@@ -297,6 +305,8 @@ async function deleteSuite(): Promise<void> {
     }
     const idx = suites.value.findIndex((s) => s.id === selectedSuiteId.value);
     suites.value = suites.value.filter((s) => s.id !== selectedSuiteId.value);
+    currentRun.value = null;
+    showHistoryInPanel.value = false;
     selectedSuiteId.value = null;
     suiteDetail.value = null;
     if (suites.value.length > 0) {
@@ -330,11 +340,13 @@ function onCredentialChanged(id: string): void {
 }
 
 function onRunCompleted(run: EvalRun): void {
+  if (run.suite_id !== selectedSuiteId.value) return;
   currentRun.value = run;
   void loadRuns();
 }
 
 function onRunSelected(run: EvalRun | null): void {
+  if (run && run.suite_id !== selectedSuiteId.value) return;
   currentRun.value = run;
 }
 
@@ -440,6 +452,7 @@ onUnmounted(() => {
           >
             <template #left>
               <EvalsLeftPanel
+                :key="selectedSuite.id"
                 :suite="selectedSuite"
                 :current-run="currentRun"
                 :last-run="runs[0] ?? null"
@@ -454,6 +467,7 @@ onUnmounted(() => {
             </template>
             <template #center>
               <EvalsTestCasesPanel
+                :key="selectedSuite.id"
                 :suite="selectedSuite"
                 :current-run="currentRun"
                 :credential-id="selectedCredentialId"
@@ -465,7 +479,7 @@ onUnmounted(() => {
             </template>
             <template #right>
               <EvalsResultsPanel
-                :key="resultsPanelKey"
+                :key="`${selectedSuite.id}-${resultsPanelKey}`"
                 :suite="selectedSuite"
                 :current-run="currentRun"
                 :runs="runs"
