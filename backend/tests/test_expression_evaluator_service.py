@@ -1195,6 +1195,21 @@ class TestExpressionEvaluatorServiceEvaluate(unittest.TestCase):
         self.assertTrue(response.preserved_type)
         self.assertIsNone(response.error)
 
+    def test_array_map_template_resolves_nested_item_paths(self) -> None:
+        expr = '$items.map("- item.author.name: item.title (item.title.pdf)")'
+        ctx = {"items": [{"author": {"name": "Ann"}, "title": "T"}]}
+
+        executor_result = WorkflowExecutor(nodes=[], edges=[]).resolve_expression(
+            expr,
+            ctx,
+            preserve_type=True,
+        )
+        self.assertEqual(list(executor_result), ["- Ann: T (T.pdf)"])
+
+        response = self._service().evaluate(expr, ctx)
+        self.assertEqual(response.result, ["- Ann: T (T.pdf)"])
+        self.assertIsNone(response.error)
+
     def test_template_string_concatenation(self) -> None:
         response = self._service().evaluate("Hello $user.name", {"user": {"name": "John"}})
         self.assertEqual(response.result, "Hello John")

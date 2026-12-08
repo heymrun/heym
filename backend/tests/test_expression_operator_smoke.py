@@ -47,6 +47,10 @@ SAMPLE_PEOPLE = [{"name": "ada", "age": 36}, {"name": "bob", "age": 24}]
 SAMPLE_PROFILE = {"name": "ada", "age": 36}
 SAMPLE_FLAGS = [True, False, True]
 SAMPLE_USERS = [{"name": "alice", "active": True}, {"name": "bob", "active": False}]
+SAMPLE_POSTS = [
+    {"author": {"name": "ada"}, "title": "Intro", "file": "report", "ext": "pdf"},
+    {"author": "bob", "title": "Guide", "file": "notes", "ext": "txt"},
+]
 
 SAMPLE_MAPPINGS: list[dict[str, str]] = [
     {"key": "text", "value": SAMPLE_TEXT},
@@ -67,6 +71,11 @@ SAMPLE_MAPPINGS: list[dict[str, str]] = [
         "value": "$array(dict(name='alice', active=true), dict(name='bob', active=false))",
     },
     {"key": "profile", "value": "$dict(name='ada', age=36)"},
+    {
+        "key": "posts",
+        "value": "$array(dict(author=dict(name='ada'), title='Intro', file='report', ext='pdf'), "
+        "dict(author='bob', title='Guide', file='notes', ext='txt'))",
+    },
 ]
 
 Expected = object | Callable[[Any], bool]
@@ -241,6 +250,21 @@ OPERATOR_CASES: list[tuple[str, str, Expected]] = [
     ("opBooleanAnd", "$sample.people.filter('item.age > 30 and item.name == \"ada\"').length", 1),
     ("opBooleanOr", "$sample.people.filter('item.age > 30 or item.name == \"bob\"').length", 2),
     ("opStringConcat", "$sample.text.trim() + '!'", "Heym Workflow!"),
+    (
+        "mapTemplateNestedPath",
+        "$sample.posts.map('- item.author.name: item.title')",
+        ["- ada: Intro", "- bob.name: Guide"],
+    ),
+    (
+        "mapTemplateDotJoinedRefs",
+        "$sample.posts.map('Download item.file.item.ext now')",
+        ["Download report.pdf now", "Download notes.txt now"],
+    ),
+    (
+        "mapTemplateNestedThenRef",
+        "$sample.posts.map('by item.author.name.item.title!')",
+        ["by ada.Intro!", "by bob.name.Guide!"],
+    ),
 ]
 
 # Roots the same expression body must resolve identically from.
@@ -264,6 +288,7 @@ def _sample_fixture() -> dict[str, Any]:
         "users": [dict(person) for person in SAMPLE_USERS],
         "profile": dict(SAMPLE_PROFILE),
         "flags": list(SAMPLE_FLAGS),
+        "posts": [dict(post) for post in SAMPLE_POSTS],
     }
 
 
