@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Literal
@@ -1875,10 +1875,30 @@ class FileUploadMintResponse(BaseModel):
     instructions: str
 
 
-class CreateFileShareRequest(BaseModel):
+MAX_FILE_SHARE_DOWNLOADS = 2_147_483_647
+
+
+class _FileShareSettingsBase(BaseModel):
     expires_hours: int | None = None
     basic_auth_password: str | None = None
-    max_downloads: int | None = None
+    max_downloads: int | None = Field(None, le=MAX_FILE_SHARE_DOWNLOADS)
+
+    @field_validator("expires_hours")
+    @classmethod
+    def _validate_expires_hours(cls, value: int | None) -> int | None:
+        if value is None or value <= 0:
+            return value
+        try:
+            expiry = datetime.now(timezone.utc) + timedelta(hours=value)
+        except OverflowError as exc:
+            raise ValueError("expires_hours puts the expiry date after year 9999") from exc
+        if expiry.year > 9999:
+            raise ValueError("expires_hours puts the expiry date after year 9999")
+        return value
+
+
+class CreateFileShareRequest(_FileShareSettingsBase):
+    pass
 
 
 class BulkFileTeamSharingRequest(BaseModel):
@@ -1886,11 +1906,8 @@ class BulkFileTeamSharingRequest(BaseModel):
     enabled: bool
 
 
-class BulkCreateFileShareRequest(BaseModel):
+class BulkCreateFileShareRequest(_FileShareSettingsBase):
     file_ids: list[uuid.UUID] = Field(min_length=1)
-    expires_hours: int | None = None
-    basic_auth_password: str | None = None
-    max_downloads: int | None = None
 
 
 class BulkFileOperationResponse(BaseModel):

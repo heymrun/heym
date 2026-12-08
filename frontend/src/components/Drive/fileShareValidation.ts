@@ -1,5 +1,14 @@
 import type { CreateShareRequest } from "@/types/file";
 
+export const MAX_SHARE_DOWNLOADS = 2_147_483_647;
+
+const MAX_EXPIRY_TIMESTAMP_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+const MS_PER_HOUR = 3_600_000;
+
+export function maxShareExpiresHours(now = new Date()): number {
+  return Math.max(1, Math.floor((MAX_EXPIRY_TIMESTAMP_MS - now.getTime()) / MS_PER_HOUR));
+}
+
 export interface ShareLimitsInput {
   expiresHours?: string | null;
   maxDownloads?: string | null;
@@ -23,12 +32,13 @@ export interface ShareLimitsValidationResult {
 
 /**
  * Validates a share limit field (e.g. expires_hours or max_downloads).
- * Accepts whole numbers >= 1. Blank/empty values are treated as optional (null value, no error).
- * Rejects decimals, zero, negative numbers, and non-numeric input.
+ * Accepts whole numbers between 1 and maxLimit. Blank/empty values are treated as optional (null value, no error).
+ * Rejects decimals, zero, negative numbers, values exceeding maxLimit, and non-numeric input.
  */
 export function validateShareLimit(
   raw: string | null | undefined,
   fieldLabel: string,
+  maxLimit = fieldLabel === "Max downloads" ? MAX_SHARE_DOWNLOADS : maxShareExpiresHours(),
 ): ShareLimitValidation {
   if (raw == null) {
     return { value: null, error: null };
@@ -48,7 +58,16 @@ export function validateShareLimit(
   }
 
   const num = Number(trimmed);
-  if (!Number.isFinite(num) || !Number.isInteger(num) || num < 1 || num > Number.MAX_SAFE_INTEGER) {
+  if (num > maxLimit) {
+    return {
+      value: null,
+      error:
+        fieldLabel === "Max downloads"
+          ? `${fieldLabel} must be ${maxLimit.toLocaleString()} or less`
+          : `${fieldLabel} must keep the expiry date in or before year 9999`,
+    };
+  }
+  if (!Number.isFinite(num) || !Number.isInteger(num) || num < 1) {
     return {
       value: null,
       error: `${fieldLabel} must be a whole number of 1 or more`,
@@ -62,8 +81,16 @@ export function validateShareLimit(
  * Validates both expires_hours and max_downloads fields for single or bulk file sharing.
  */
 export function validateShareLimits(input: ShareLimitsInput): ShareLimitsValidationResult {
-  const expires = validateShareLimit(input.expiresHours, "Expires (hours)");
-  const downloads = validateShareLimit(input.maxDownloads, "Max downloads");
+  const expires = validateShareLimit(
+    input.expiresHours,
+    "Expires (hours)",
+    maxShareExpiresHours(),
+  );
+  const downloads = validateShareLimit(
+    input.maxDownloads,
+    "Max downloads",
+    MAX_SHARE_DOWNLOADS,
+  );
 
   const errors: { expiresHours?: string; maxDownloads?: string } = {};
   if (expires.error) {

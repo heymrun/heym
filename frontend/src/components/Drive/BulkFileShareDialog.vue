@@ -9,7 +9,9 @@ import Label from "@/components/ui/Label.vue";
 import { filesApi } from "@/services/api";
 import { onDismissOverlays, pushOverlayState } from "@/composables/useOverlayBackHandler";
 import {
+  MAX_SHARE_DOWNLOADS,
   buildCreateSharePayload,
+  maxShareExpiresHours,
   validateShareLimits,
 } from "./fileShareValidation";
 
@@ -155,6 +157,7 @@ async function createShareLinks(): Promise<void> {
               type="number"
               min="1"
               step="1"
+              :max="maxShareExpiresHours()"
               placeholder="No expiry"
               class="text-xs"
               :error="Boolean(fieldErrors.expiresHours)"
@@ -182,6 +185,7 @@ async function createShareLinks(): Promise<void> {
               type="number"
               min="1"
               step="1"
+              :max="MAX_SHARE_DOWNLOADS"
               placeholder="Unlimited"
               class="text-xs"
               :error="Boolean(fieldErrors.maxDownloads)"

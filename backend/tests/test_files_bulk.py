@@ -7,12 +7,17 @@ import tempfile
 import unittest
 import uuid
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
+from app.api import files as files_api
+from app.api.deps import get_current_user, get_db
 from app.api.files import (
     bulk_create_share,
     bulk_delete_files,
@@ -20,10 +25,12 @@ from app.api.files import (
     bulk_update_file_team_sharing,
 )
 from app.models.schemas import (
+    MAX_FILE_SHARE_DOWNLOADS,
     BulkCreateFileShareRequest,
     BulkFileDeleteRequest,
     BulkFileDownloadRequest,
     BulkFileTeamSharingRequest,
+    CreateFileShareRequest,
 )
 
 
@@ -268,6 +275,111 @@ class BulkDownloadApiTests(unittest.IsolatedAsyncioTestCase):
                     db=_db(),
                 )
         self.assertEqual(ctx.exception.status_code, 404)
+
+
+class FileShareBoundsTests(unittest.TestCase):
+    def test_schemas_accept_valid_large_and_boundary_share_limits(self) -> None:
+        single = CreateFileShareRequest(
+            expires_hours=1_000_000,
+            max_downloads=MAX_FILE_SHARE_DOWNLOADS,
+        )
+        self.assertEqual(single.expires_hours, 1_000_000)
+        self.assertEqual(single.max_downloads, 2_147_483_647)
+
+        bulk = BulkCreateFileShareRequest(
+            file_ids=[uuid.uuid4()],
+            expires_hours=1_000_000,
+            max_downloads=MAX_FILE_SHARE_DOWNLOADS,
+        )
+        self.assertEqual(bulk.expires_hours, 1_000_000)
+        self.assertEqual(bulk.max_downloads, 2_147_483_647)
+
+        optional = CreateFileShareRequest()
+        self.assertIsNone(optional.expires_hours)
+        self.assertIsNone(optional.max_downloads)
+
+    def test_schemas_reject_int4_overflow_and_after_year_9999_expiry(self) -> None:
+        invalid_pairs = [
+            {"expires_hours": 100_000_000},
+            {"max_downloads": MAX_FILE_SHARE_DOWNLOADS + 1},
+        ]
+        fid = uuid.uuid4()
+        for bad in invalid_pairs:
+            with self.subTest(schema="single", bad=bad):
+                with self.assertRaises(ValidationError):
+                    CreateFileShareRequest(**bad)
+            with self.subTest(schema="bulk", bad=bad):
+                with self.assertRaises(ValidationError):
+                    BulkCreateFileShareRequest(file_ids=[fid], **bad)
+
+    def test_share_endpoints_enforce_upper_bounds_and_create_no_link_when_rejected(self) -> None:
+        owner = _user()
+        file_id = uuid.uuid4()
+        db = _db()
+
+        app = FastAPI()
+        app.include_router(files_api.router, prefix="/api/files")
+        app.dependency_overrides[get_current_user] = lambda: owner
+        app.dependency_overrides[get_db] = lambda: db
+        client = TestClient(app)
+
+        create_token = AsyncMock()
+        with (
+            patch(
+                "app.api.files._get_owned_file",
+                new=AsyncMock(return_value=SimpleNamespace(id=file_id, filename="a.txt")),
+            ),
+            patch("app.api.files.create_access_token", new=create_token),
+        ):
+            for payload in (
+                {"expires_hours": 100_000_000},
+                {"max_downloads": 2_147_483_648},
+            ):
+                with self.subTest(endpoint="single", payload=payload):
+                    resp = client.post(f"/api/files/{file_id}/share", json=payload)
+                    self.assertEqual(resp.status_code, 422)
+                with self.subTest(endpoint="bulk", payload=payload):
+                    resp = client.post(
+                        "/api/files/share/bulk",
+                        json={"file_ids": [str(file_id)], **payload},
+                    )
+                    self.assertEqual(resp.status_code, 422)
+            create_token.assert_not_called()
+            db.commit.assert_not_awaited()
+
+        fake_token = SimpleNamespace(
+            id=uuid.uuid4(),
+            file_id=file_id,
+            token="tok-123",
+            basic_auth_password_hash=None,
+            expires_at=datetime.now(timezone.utc),
+            download_count=0,
+            max_downloads=MAX_FILE_SHARE_DOWNLOADS,
+            created_at=datetime.now(timezone.utc),
+        )
+        with (
+            patch(
+                "app.api.files._get_owned_file",
+                new=AsyncMock(return_value=SimpleNamespace(id=file_id, filename="a.txt")),
+            ),
+            patch("app.api.files.create_access_token", new=AsyncMock(return_value=fake_token)),
+        ):
+            ok_single = client.post(
+                f"/api/files/{file_id}/share",
+                json={"expires_hours": 1_000_000, "max_downloads": 2_147_483_647},
+            )
+            self.assertEqual(ok_single.status_code, 200)
+
+            ok_bulk = client.post(
+                "/api/files/share/bulk",
+                json={
+                    "file_ids": [str(file_id)],
+                    "expires_hours": 1_000_000,
+                    "max_downloads": 2_147_483_647,
+                },
+            )
+            self.assertEqual(ok_bulk.status_code, 200)
+            self.assertEqual(ok_bulk.json()["succeeded"], [str(file_id)])
 
 
 if __name__ == "__main__":
