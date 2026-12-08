@@ -116,6 +116,14 @@ class MessageResponse(BaseModel):
     created_at: datetime
     tool_calls: list[ToolCallRecord] | None = None
     author_user_id: uuid.UUID | None = None
+    # A regenerated reply: the version it shows, 1-based, and how many it has.
+    version: int | None = None
+    version_count: int | None = None
+    # The latest reply only: the actions any of its versions took, which Regenerate never
+    # runs again. Empty when it only read.
+    taken_actions: list[str] | None = None
+    # The suggested next message after this reply: None until asked, "" when there is none.
+    next_prompt: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -234,6 +242,44 @@ class SendMessageResponse(BaseModel):
     status: Literal["started", "queued"]
     user_message: MessageResponse | None = None
     queued_message: QueuedMessageResponse | None = None
+
+
+class ReplyRegenerate(BaseModel):
+    """Answer the latest message again, keeping the earlier answer as a version."""
+
+    credential_id: str
+    model: str
+    allow_build: bool = Field(
+        default=False,
+        description=(
+            "Chat build mode, as for a new message. When an earlier version of the reply took "
+            "actions, the regenerated reply still only reads."
+        ),
+    )
+    allow_skill_write: bool = False
+    target_workflow_id: uuid.UUID | None = None
+
+
+class ReplyRegenerateResponse(BaseModel):
+    conversation_id: uuid.UUID
+    message_id: uuid.UUID
+    status: Literal["started"]
+
+
+class ReplyVersionSelect(BaseModel):
+    version: int = Field(ge=1, description="The version to show, 1-based.")
+
+
+class NextPromptRequest(BaseModel):
+    credential_id: str
+    model: str
+
+
+class NextPromptResponse(BaseModel):
+    """The suggested next message, or None; `message_id` is the reply it follows."""
+
+    suggestion: str | None = None
+    message_id: uuid.UUID | None = None
 
 
 class QuickPromptsResponse(BaseModel):

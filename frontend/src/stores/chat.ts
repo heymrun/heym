@@ -1,7 +1,7 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 
-import type { Conversation, ConversationDetail, ContextUsage, EvalSuitePreview, Message, QueuedMessage, ToolCall, WorkflowPreview } from "@/types/chat";
+import type { Conversation, ConversationDetail, ContextUsage, EvalSuitePreview, Message, QueuedMessage, ReplyVersionInfo, ToolCall, WorkflowPreview } from "@/types/chat";
 import type { FileAttachmentPayload } from "@/services/api";
 import { DRIVE_ATTACHMENT_MARKER } from "@/lib/chatAttachment";
 import { CHAT_CONTEXT_HEADER } from "@/lib/chatContext";
@@ -9,12 +9,15 @@ import { messagesBeforeEdit } from "@/lib/chatMessageEdit";
 import { applyChatLiveEvent, visibleDraft } from "@/lib/chatLive";
 import { mergeEvalSuite } from "@/lib/evalSuitePreview";
 import { withServerTimes } from "@/lib/messageTime";
+import { withServerVersions } from "@/lib/replyVersions";
 import { chatApi } from "@/services/api";
 import { useAuthStore } from "@/stores/auth";
 import { useWidgetRevertsStore } from "@/stores/widgetReverts";
 import { randomUUID } from "@/lib/uuid";
 
 const DEFAULT_CONVERSATION_TITLE = "New Chat";
+// A stopped regenerate is saved by the server just after the stop; read it back twice.
+const REPLY_SYNC_DELAYS_MS = [800, 1700];
 
 /** The list title shown the moment a message is sent, before the model answers. */
 export function titleFromContent(content: string): string {
@@ -104,6 +107,8 @@ export const useChatStore = defineStore("chat", () => {
   const backgroundSubscribedConvIds = new Set<string>();
   const foregroundSubscribedConvIds = new Set<string>();
   const userCancelledConvIds = new Set<string>();
+  // Regenerate: the reply being answered again, shown again if no new answer arrives.
+  const regeneratingReplies = new Map<string, Message>();
 
   function getStreamState(conversationId: string | null | undefined): StreamState {
     if (!conversationId) return EMPTY_STREAM_STATE;
@@ -443,6 +448,60 @@ export const useChatStore = defineStore("chat", () => {
     void _subscribeToStream(conversationId);
   }
 
+  /**
+   * Answer the latest message again. The reply leaves the thread while the new answer streams
+   * under its id; the earlier answer stays as a version. Throws when the server refuses.
+   */
+  async function regenerateReply(
+    conversationId: string,
+    messageId: string,
+    credentialId: string,
+    model: string,
+  ): Promise<void> {
+    const conversation = activeConversation.value;
+    if (conversation?.id !== conversationId || getStreamState(conversationId).isStreaming) return;
+    const reply = conversation.messages[conversation.messages.length - 1];
+    if (!reply || reply.id !== messageId || reply.role !== "assistant") return;
+    userCancelledConvIds.delete(conversationId);
+    await chatApi.regenerateReply(conversationId, messageId, credentialId, model);
+    if (activeConversation.value?.id !== conversationId) return;
+    regeneratingReplies.set(conversationId, reply);
+    activeConversation.value = {
+      ...activeConversation.value,
+      messages: activeConversation.value.messages.filter((message) => message.id !== messageId),
+    };
+    _refreshConversationTimestamp(conversationId);
+    _setStreamState(conversationId, _emptyStreamingPatch(true));
+    _patchConversationFlag(conversationId, "is_running", true);
+    void _subscribeToStream(conversationId);
+  }
+
+  /** Show another version of the latest reply; the next message continues from it. */
+  async function selectReplyVersion(
+    conversationId: string,
+    messageId: string,
+    version: number,
+  ): Promise<void> {
+    if (getStreamState(conversationId).isStreaming) return;
+    const shown = await chatApi.selectReplyVersion(conversationId, messageId, version);
+    if (activeConversation.value?.id !== conversationId) return;
+    activeConversation.value = {
+      ...activeConversation.value,
+      messages: activeConversation.value.messages.map((message) =>
+        message.id === messageId ? shown : message,
+      ),
+    };
+    void _writeCachedConversation(activeConversation.value);
+  }
+
+  /** A regenerate that saved no new answer shows the reply it had. */
+  function _settleRegeneration(conversationId: string): void {
+    const original = regeneratingReplies.get(conversationId);
+    if (!original) return;
+    regeneratingReplies.delete(conversationId);
+    _appendMessageIfMissing(conversationId, original);
+  }
+
   function _emptyStreamingPatch(isStreaming: boolean): Partial<StreamState> {
     return {
       messageId: null,
@@ -471,7 +530,12 @@ export const useChatStore = defineStore("chat", () => {
   }
 
   // `savedAt` is the time Heym stored the reply; the browser clock stands in when it is missing.
-  function _finalizeStreamingAssistant(conversationId: string, savedAt?: string): boolean {
+  // `reply` carries a regenerated reply's version and the actions the reply took.
+  function _finalizeStreamingAssistant(
+    conversationId: string,
+    savedAt?: string,
+    reply: ReplyVersionInfo = {},
+  ): boolean {
     const final = getStreamState(conversationId);
     const hasContent =
       final.content.length > 0 ||
@@ -489,6 +553,8 @@ export const useChatStore = defineStore("chat", () => {
         ...(final.evalSuites.length > 0 ? { evalSuites: [...final.evalSuites] } : {}),
         ...(final.toolCalls.length > 0 ? { tool_calls: [...final.toolCalls] } : {}),
         created_at: savedAt ?? new Date().toISOString(),
+        ...(reply.version ? { version: reply.version, version_count: reply.versionCount ?? reply.version } : {}),
+        ...(reply.takenActions ? { taken_actions: reply.takenActions } : {}),
       });
     }
     return hasContent;
@@ -549,6 +615,8 @@ export const useChatStore = defineStore("chat", () => {
         },
         () => {
           const hasContent = _finalizeStreamingAssistant(conversationId);
+          if (hasContent) regeneratingReplies.delete(conversationId);
+          _settleRegeneration(conversationId);
           _clearStreamState(conversationId);
           _patchConversationFlag(conversationId, "is_running", false);
           if (activeConversation.value?.id !== conversationId) {
@@ -561,6 +629,7 @@ export const useChatStore = defineStore("chat", () => {
           const cleanMessage = message.trim() || "Dashboard chat failed";
           _setStreamState(conversationId, { error: cleanMessage, isStreaming: false });
           _patchConversationFlag(conversationId, "is_running", false);
+          _settleRegeneration(conversationId);
         },
         (payload) => {
           const current = getStreamState(conversationId);
@@ -642,7 +711,13 @@ export const useChatStore = defineStore("chat", () => {
                 : tool),
             });
           }
-          const hasContent = _finalizeStreamingAssistant(conversationId, payload.createdAt);
+          const hasContent = _finalizeStreamingAssistant(
+            conversationId,
+            payload.createdAt,
+            payload.reply,
+          );
+          if (hasContent) regeneratingReplies.delete(conversationId);
+          _settleRegeneration(conversationId);
           _setStreamState(conversationId, _emptyStreamingPatch(true));
           _refreshConversationTimestamp(conversationId);
           if (hasContent) _playDing();
@@ -702,6 +777,7 @@ export const useChatStore = defineStore("chat", () => {
         });
         _patchConversationFlag(conversationId, "is_running", false);
       }
+      _settleRegeneration(conversationId);
     } finally {
       if (activeControllersByConv.get(conversationId) === controller) {
         foregroundSubscribedConvIds.delete(conversationId);
@@ -743,6 +819,7 @@ export const useChatStore = defineStore("chat", () => {
 
   function cancelStreaming(conversationId: string): void {
     const controller = activeControllersByConv.get(conversationId);
+    const regenerating = regeneratingReplies.get(conversationId);
     userCancelledConvIds.add(conversationId);
     controller?.abort();
     activeControllersByConv.delete(conversationId);
@@ -758,8 +835,35 @@ export const useChatStore = defineStore("chat", () => {
     });
     _clearQueuedMessages(conversationId);
     _patchConversationFlag(conversationId, "is_running", false);
+    if (regenerating) {
+      // Heym keeps what the stopped answer wrote as the reply's newest version.
+      if (_finalizeStreamingAssistant(conversationId)) regeneratingReplies.delete(conversationId);
+      _settleRegeneration(conversationId);
+    }
     // Tell the backend to stop the running agent task, not just the local reader.
-    void chatApi.cancelStream(conversationId).catch(() => {});
+    void chatApi
+      .cancelStream(conversationId)
+      .then(() => (regenerating ? _syncReply(conversationId, regenerating.id) : undefined))
+      .catch(() => {});
+  }
+
+  /** Take a reply's stored copy, after a stopped regenerate saved what it had written. */
+  async function _syncReply(conversationId: string, messageId: string): Promise<void> {
+    for (const delayMs of REPLY_SYNC_DELAYS_MS) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (activeConversation.value?.id !== conversationId) return;
+      if (getStreamState(conversationId).isStreaming) return;
+      const fetched = await chatApi.getConversation(conversationId);
+      const stored = fetched.messages.find((message) => message.id === messageId);
+      if (!stored || activeConversation.value?.id !== conversationId) return;
+      activeConversation.value = {
+        ...activeConversation.value,
+        messages: activeConversation.value.messages.map((message) =>
+          message.id === messageId ? stored : message,
+        ),
+      };
+      void _writeCachedConversation(activeConversation.value);
+    }
   }
 
   async function updateQueuedMessage(
@@ -873,7 +977,10 @@ export const useChatStore = defineStore("chat", () => {
       return { ...fetched, queued_messages: fetched.queued_messages ?? [] };
     }
     // The local copy keeps fields only the stream carried, but the saved times win.
-    const local = withServerTimes(current.messages, fetched.messages);
+    const local = withServerVersions(
+      withServerTimes(current.messages, fetched.messages),
+      fetched.messages,
+    );
     if (fetched.messages.length <= current.messages.length) {
       return {
         ...fetched,
@@ -1051,6 +1158,8 @@ export const useChatStore = defineStore("chat", () => {
     sendMessage,
     sendQueuedMessageNow,
     editMessage,
+    regenerateReply,
+    selectReplyVersion,
     cancelStreaming,
     updateQueuedMessage,
     deleteQueuedMessage,

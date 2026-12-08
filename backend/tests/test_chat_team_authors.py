@@ -25,6 +25,7 @@ class TurnPrincipalTests(unittest.IsolatedAsyncioTestCase):
         patch.object(chats.registry, "has_task", AsyncMock(return_value=True)).start()
         patch.object(chats.registry, "finish", AsyncMock()).start()
         patch.object(chats, "_finish_worker_state", AsyncMock()).start()
+        self.suggest = patch.object(chats, "_suggest_after_worker").start()
         self.addCleanup(patch.stopall)
 
     async def test_queue_worker_runs_each_item_as_its_author(self) -> None:
@@ -58,6 +59,12 @@ class TurnPrincipalTests(unittest.IsolatedAsyncioTestCase):
                 self.conv_id, self.ceren, "hi", uuid.uuid4(), "m", [], "https://heym.test", False
             )
         self.assertEqual([call.args[1] for call in run.await_args_list], [self.ceren, self.burak])
+        # The next message is suggested once, after the run's last reply, as its author.
+        self.suggest.assert_called_once()
+        conv_id, last_turn, _result, user_id = self.suggest.call_args.args
+        self.assertEqual(
+            (conv_id, last_turn.author_id, user_id), (self.conv_id, self.burak, self.ceren)
+        )
 
 
 class QueuedTextEditTests(unittest.IsolatedAsyncioTestCase):

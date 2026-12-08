@@ -19,13 +19,13 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
     releaseId: "2026.42",
     publishedAt: new Date("2026-12-07T12:00:00Z"),
-    headline: "Knowledge bases in clarification cards",
+    headline: "Knowledge bases in clarification cards, regenerated replies and suggested prompts",
     releaseTour: {
       label: "New in Heym",
       introTitle: "New in this release",
-      introDescription: "Choose or create a vector store while planning a RAG request.",
+      introDescription: "Choose or create a vector store while planning a RAG request, regenerate a reply, and take the suggested next message.",
       tourEnabled: false,
-      sectionOrder: ["clarify-knowledge-bases"],
+      sectionOrder: ["clarify-knowledge-bases", "chat-regenerate-next-prompt"],
     },
     sections: [{
       id: "clarify-knowledge-bases",
@@ -39,6 +39,19 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Point a RAG workflow at the company handbook", "Choose a shared store for a policy question", "Create a vector store while planning a new workflow"],
         tourVisual: "clarify-knowledge-bases",
         docTarget: { categoryId: "tabs", slug: "vectorstores-tab", title: "Vector Stores" },
+      },
+    }, {
+      id: "chat-regenerate-next-prompt",
+      title: "Regenerate replies, take the next prompt",
+      blocks: [{
+        type: "prose",
+        markdown: "**Regenerate** under the latest reply in Chat writes a new answer to the same message and keeps the earlier one: the arrows next to it switch between versions, and your next message continues from the version shown. Actions a reply already took, such as running or saving a workflow or changing a board, never run again: a reply that acted asks first and lists them, and its new answer gets read-only tools. When a reply finishes, the message field suggests a likely next message in grey, in the language you write in, and a reply that finished in the background has one ready when you open the chat. **Tab** takes it so you can edit it, **Escape** dismisses it, and nothing is sent until you press Enter. Heym Work's Chat has both.",
+      }],
+      tour: {
+        description: "Get a new answer without repeating what the old one did, and continue with a suggested next message.",
+        useCases: ["Ask for a shorter or clearer answer to the same question", "Compare two answers and continue from the better one", "Follow up on a run report with one key press"],
+        tourVisual: "chat-regenerate-next-prompt",
+        docTarget: { categoryId: "tabs", slug: "chat-tab", title: "Chat" },
       },
     }],
   },
@@ -119,29 +132,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Report which cards are in a column", "Link to a specific card from a workflow", "Ask Heym over MCP for a card's status"],
         tourVisual: "heym-board-reads",
         docTarget: { categoryId: "nodes", slug: "heym-node", title: "Heym" },
-      },
-    }],
-  },
-
-  {
-    releaseId: "2026.38",
-    publishedAt: new Date("2026-11-20T12:00:00Z"),
-    headline: "Encrypted run history",
-    releaseTour: {
-      label: "New in Heym", introTitle: "New in this release",
-      introDescription: "Keep a production workflow's runs encrypted, and open one only through an audited unlock.",
-      tourEnabled: true,
-      sectionOrder: ["run-history-encryption"],
-    },
-    sections: [{
-      id: "run-history-encryption", title: "Encrypted run history",
-      publishedAt: new Date("2026-11-20T12:00:00Z"),
-      blocks: [{ type: "prose", markdown: "Turn on **Encrypt run history** in a workflow's settings and every run from then on, editor test runs and sub-workflow runs included, stores its inputs, outputs and node results encrypted with AES-256-GCM under a key of the workflow owner's. History shows these runs with a lock. Anyone with access, the owner and instance administrators included, clicks **Unlock** and confirms to see a run; the server decrypts it for that request and writes the unlock to the audit log, as it does every change of the setting. Chat and MCP run history tools and the Heym node leave encrypted runs out and say how many they skipped, while counts, durations, analytics and alerts keep including them. Watching a still-running run on the canvas asks first and is audited too. Queued runs are sealed in the queue, and their status link returns outputs only with the run token the caller received. Heym Work shows and unlocks them the same way, and the Workflow Analysis report suggests the setting for workflows that handle personal data or are shared." }],
-      tour: {
-        description: "Store a workflow's runs encrypted and open one only through an unlock that is written to the audit log.",
-        useCases: ["Keep customer or patient data out of everyday run history", "Let admins inspect a production run only when there is a reason", "Prove who opened which run, and when, from the audit trail"],
-        tourVisual: "run-history-encryption",
-        docTarget: { categoryId: "reference", slug: "run-history-encryption", title: "Run History Encryption" },
       },
     }],
   },

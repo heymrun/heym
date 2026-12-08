@@ -59,6 +59,10 @@ class DashboardChatConcurrencyRaceTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self) -> None:
         await engine.dispose()
+        # The suggestion after a finished run is not part of these races.
+        suggest = patch("app.api.chats._suggest_after_worker")
+        suggest.start()
+        self.addCleanup(suggest.stop)
         self.user_id = uuid.uuid4()
         self.cred_id = uuid.uuid4()
         self.conv_id = uuid.uuid4()

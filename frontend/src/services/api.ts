@@ -210,7 +210,10 @@ import type {
   ContextUsage,
   EvalSuitePreview,
   Message,
+  NextPromptResponse,
   QueuedMessage,
+  ReplyRegenerateResponse,
+  ReplyVersionInfo,
   SendMessageResponse,
   ToolCallTerminalStatus,
   WorkflowPreview,
@@ -4177,6 +4180,17 @@ export const dataTablesApi = {
   },
 };
 
+/** The version fields `assistant_done` carries for the reply it saved. */
+function replyVersionInfo(parsed: Record<string, unknown>): ReplyVersionInfo {
+  const info: ReplyVersionInfo = {};
+  if (typeof parsed.version === "number") info.version = parsed.version;
+  if (typeof parsed.version_count === "number") info.versionCount = parsed.version_count;
+  if (Array.isArray(parsed.taken_actions)) {
+    info.takenActions = parsed.taken_actions.filter((item): item is string => typeof item === "string");
+  }
+  return info;
+}
+
 export const chatApi = {
   listConversations: async (): Promise<Conversation[]> => {
     const response = await api.get<{ conversations: Conversation[] }>("/chats");
@@ -4226,6 +4240,48 @@ export const chatApi = {
     return response.data;
   },
 
+  /** Answer the latest message again; the earlier answer stays as a version of the reply. */
+  regenerateReply: async (
+    conversationId: string,
+    messageId: string,
+    credentialId: string,
+    model: string,
+  ): Promise<ReplyRegenerateResponse> => {
+    const response = await api.post<ReplyRegenerateResponse>(
+      `/chats/${conversationId}/messages/${messageId}/regenerate`,
+      { credential_id: credentialId, model, allow_build: true },
+    );
+    return response.data;
+  },
+
+  /** Show another version of the latest reply; the next message continues from it. */
+  selectReplyVersion: async (
+    conversationId: string,
+    messageId: string,
+    version: number,
+  ): Promise<Message> => {
+    const response = await api.put<Message>(
+      `/chats/${conversationId}/messages/${messageId}/version`,
+      { version },
+    );
+    return response.data;
+  },
+
+  /** The message the user is likely to send next, for the composer's grey text. */
+  suggestNextPrompt: async (
+    conversationId: string,
+    credentialId: string,
+    model: string,
+    signal?: AbortSignal,
+  ): Promise<NextPromptResponse> => {
+    const response = await api.post<NextPromptResponse>(
+      `/chats/${conversationId}/suggestion`,
+      { credential_id: credentialId, model },
+      { signal },
+    );
+    return response.data;
+  },
+
   updateQueuedMessage: async (
     conversationId: string,
     itemId: string,
@@ -4262,7 +4318,7 @@ export const chatApi = {
     onWorkflowCreated?: (workflow: WorkflowPreview, messageId?: string) => void,
     onCompressed?: (payload: { messages_compressed: number; tokens_before: number; tokens_after: number; elapsed_ms: number; messageId?: string }) => void,
     onContext?: (payload: ContextUsage) => void,
-    onAssistantDone?: (payload: { messageId?: string; pausedForClarification: boolean; cancelled: boolean; createdAt?: string }) => void,
+    onAssistantDone?: (payload: { messageId?: string; pausedForClarification: boolean; cancelled: boolean; createdAt?: string; reply: ReplyVersionInfo }) => void,
     onQueuedMessageCreated?: (queuedMessage: QueuedMessage) => void,
     onQueuedMessageUpdated?: (queuedMessage: QueuedMessage) => void,
     onQueuedMessageDeleted?: (queuedMessageId: string) => void,
@@ -4331,6 +4387,7 @@ export const chatApi = {
               pausedForClarification: parsed.paused_for_clarification === true,
               cancelled: parsed.cancelled === true,
               createdAt: typeof parsed.created_at === "string" ? parsed.created_at : undefined,
+              reply: replyVersionInfo(parsed),
             });
           }
           else if (parsed.type === "error") {
