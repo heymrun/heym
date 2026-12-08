@@ -2796,3 +2796,112 @@ class TestOutputNodeTemplatesRenderJson(unittest.TestCase):
 
         self.assertEqual(out["status"], "success")
         self.assertEqual(out["output"]["result"], f"At {meta}")
+
+
+class TestArithmeticFirstNodesDialogRunParity(unittest.TestCase):
+    """At a Set, JSON Output Mapper, Variable or Output node the dialog returns what a run
+    stores, also when Python cannot evaluate the arithmetic and the run keeps it as text."""
+
+    BODY = {"s": "7", "n": 7, "t": "abc", "lst": [1, 2]}
+    CASES = {
+        "string_plus_int": ("$u.body.s + 1", "7 + 1"),
+        "missing_plus_int": ("$u.body.missing + 1", "$u.body.missing + 1"),
+        "division_by_zero": ("$u.body.n / 0", "7 / 0"),
+        "method_then_arithmetic": ("$u.body.t.length() + 1", 4),
+        "number_plus_int": ("$u.body.n + 1", 8),
+    }
+    TARGETS = ("set", "jsonOutputMapper", "output_schema", "output_message", "variable")
+
+    def _run_and_dialog(self, target: str, expression: str) -> tuple[object, object]:
+        """The value a run stores for the expression at the target node, and the dialog's."""
+        row = [{"key": "v", "value": expression}]
+        node_type, data, read = {
+            "set": ("set", {"mappings": row}, lambda out: out["v"]),
+            "jsonOutputMapper": ("jsonOutputMapper", {"mappings": row}, lambda out: out["v"]),
+            "output_schema": ("output", {"outputSchema": row}, lambda out: out["result"]["v"]),
+            "output_message": ("output", {"message": expression}, lambda out: out["result"]),
+            "variable": (
+                "variable",
+                {"variableName": "v", "variableValue": expression},
+                lambda out: out["value"],
+            ),
+        }[target]
+        nodes = [
+            {"id": "in", "type": "textInput", "data": {"label": "u"}},
+            {"id": "t", "type": node_type, "data": {"label": "t", **data}},
+        ]
+        edges = [{"id": "e1", "source": "in", "target": "t"}]
+        result = execute_workflow(
+            workflow_id=uuid.uuid4(),
+            nodes=nodes,
+            edges=edges,
+            inputs={"body": self.BODY},
+            test_run=True,
+        )
+        canvas = [
+            {"node_id": r["node_id"], "label": r["node_label"], "output": r["output"]}
+            for r in result.node_results
+        ]
+        context = build_eval_context(nodes, canvas, workflow_edges=edges, current_node_id="t")
+        service = ExpressionEvaluatorService(
+            workflow_nodes=nodes,
+            workflow_edges=edges,
+            vars_context=build_vars_context(
+                nodes, canvas, workflow_edges=edges, current_node_id="t"
+            ),
+        )
+        response = service.evaluate(expression, context, current_node_id="t")
+        self.assertIsNone(response.error)
+        run_output = next(r["output"] for r in result.node_results if r["node_id"] == "t")
+        return read(run_output), response.result
+
+    def test_dialog_matches_the_run_at_every_arithmetic_first_node(self) -> None:
+        for target in self.TARGETS:
+            for key, (expression, expected) in self.CASES.items():
+                with self.subTest(target=target, case=key):
+                    run_value, dialog_value = self._run_and_dialog(target, expression)
+                    self.assertEqual(run_value, expected)
+                    self.assertEqual(dialog_value, expected)
+
+    def test_output_message_keeps_a_list_result_as_text_like_the_run(self) -> None:
+        expected = {"output_message": "[1, 2, 3]", "output_schema": [1, 2, 3]}
+        for target, value in expected.items():
+            with self.subTest(target=target):
+                run_value, dialog_value = self._run_and_dialog(target, "$u.body.lst + [3]")
+                self.assertEqual(run_value, value)
+                self.assertEqual(dialog_value, value)
+
+    def test_a_response_that_already_matches_the_run_is_returned_as_is(self) -> None:
+        context = {"u": {"body": self.BODY}}
+        service = ExpressionEvaluatorService(
+            workflow_nodes=[{"id": "t", "type": "set", "data": {"label": "t"}}]
+        )
+        for expression in (
+            "Order $u.body.n - shipped",
+            "$u.body.n + 1",
+            "$u.body.s * 2",
+            "$u.body.n > 5 ? $u.body.n - 1 : 0",
+        ):
+            with self.subTest(expression=expression):
+                self.assertEqual(
+                    service.evaluate(expression, context, current_node_id="t").model_dump(),
+                    service._evaluate_general(
+                        expression, context, current_node_id="t"
+                    ).model_dump(),
+                )
+
+    def test_other_nodes_and_no_node_keep_the_dialog_result(self) -> None:
+        context = {"u": {"body": self.BODY}}
+        service = ExpressionEvaluatorService(
+            workflow_nodes=[{"id": "log", "type": "consoleLog", "data": {"label": "log"}}]
+        )
+        for current_node_id in ("log", None, "unknown"):
+            with self.subTest(current_node_id=current_node_id):
+                failing = service.evaluate(
+                    "$u.body.s + 1", context, current_node_id=current_node_id
+                )
+                working = service.evaluate(
+                    "$u.body.n + 1", context, current_node_id=current_node_id
+                )
+                self.assertIsNone(failing.result)
+                self.assertEqual(working.result, 8)
