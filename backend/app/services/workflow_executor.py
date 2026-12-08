@@ -115,7 +115,8 @@ _DOTDICT_BUILTIN_METHOD_NAMES: frozenset[str] = frozenset(
     }
 )
 _ITEM_DOT_PATH_RE = re.compile(r"^item(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+$")
-_ITEM_REF_IN_TEMPLATE_RE = re.compile(r"item(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+\b(?!\()")
+_ITEM_REF_IN_TEMPLATE_RE = re.compile(r"item\.[a-zA-Z_][a-zA-Z0-9_]*\b(?!\()")
+_ITEM_REF_SEGMENT_RE = re.compile(r"\.([a-zA-Z_][a-zA-Z0-9_]*)\b(?!\()")
 
 
 def _is_private_python_attr(name: str) -> bool:
@@ -1005,26 +1006,29 @@ class DotList(list):
         return DotList(result)
 
     @staticmethod
-    def _template_item_ref(path: str, item: object) -> str:
-        """Trim a dotted template match to the part that is a field path on ``item``.
+    def _template_item_ref_end(expr: str, match: re.Match[str], item: object) -> int:
+        """Return where the field path that starts at ``match`` ends for ``item``.
 
-        Nested segments count only when they are keys of the item, so literal text such
-        as the ``.pdf`` in ``item.name.pdf`` stays text.
+        The path grows one ``.segment`` at a time, only while the current value is a dict
+        that has that key, so literal text and a following ``item.`` ref are left alone.
         """
-        segments = path.split(".")
-        value = item.get(segments[1]) if isinstance(item, dict) else None
-        depth = 2
-        while depth < len(segments) and isinstance(value, dict) and segments[depth] in value:
-            value = value[segments[depth]]
-            depth += 1
-        return ".".join(segments[:depth])
+        end = match.end()
+        key = match.group(0).split(".", 1)[1]
+        value = item.get(key) if isinstance(item, dict) else None
+        while isinstance(value, dict):
+            segment = _ITEM_REF_SEGMENT_RE.match(expr, end)
+            if segment is None or segment.group(1) not in value:
+                break
+            value = value[segment.group(1)]
+            end = segment.end()
+        return end
 
-    def _template_to_concat(self, expr: str, matches: list[re.Match[str]], item: object) -> str:
+    def _template_to_concat(self, expr: str, item: object) -> str:
         """Rewrite a template-like string as a ``concat()`` call for one item."""
         # Split the string by item references and reconstruct as concat arguments
         parts = []
         last_end = 0
-        for match in matches:
+        while match := _ITEM_REF_IN_TEMPLATE_RE.search(expr, last_end):
             # Add text before this match
             if match.start() > last_end:
                 text_before = expr[last_end : match.start()]
@@ -1033,9 +1037,8 @@ class DotList(list):
                     text_before_escaped = text_before.replace('"', '\\"')
                     parts.append(f'"{text_before_escaped}"')
             # Add the item reference (without quotes - it's an expression)
-            item_ref = self._template_item_ref(match.group(0), item)
-            parts.append(item_ref)
-            last_end = match.start() + len(item_ref)
+            last_end = self._template_item_ref_end(expr, match, item)
+            parts.append(expr[match.start() : last_end])
         # Add remaining text
         if last_end < len(expr):
             text_after = expr[last_end:]
@@ -1049,7 +1052,7 @@ class DotList(list):
         return expr
 
     def map(self, expr: str) -> "DotList":
-        matches: list[re.Match[str]] = []
+        is_template = False
         if (
             isinstance(expr, str)
             and "item." in expr
@@ -1060,11 +1063,11 @@ class DotList(list):
         ):
             # Keep supporting template-like strings such as
             # "- item.source (Page: item.page): item.snippet".
-            matches = list(_ITEM_REF_IN_TEMPLATE_RE.finditer(expr))
+            is_template = _ITEM_REF_IN_TEMPLATE_RE.search(expr) is not None
 
         result = []
         for item in self:
-            item_expr = self._template_to_concat(expr, matches, item) if matches else expr
+            item_expr = self._template_to_concat(expr, item) if is_template else expr
             evaluated = self._evaluate_item_expression(item_expr, item)
             result.append(evaluated)
         return DotList(result)
