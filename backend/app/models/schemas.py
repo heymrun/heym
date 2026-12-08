@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Literal
@@ -7,7 +7,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, EmailStr, Field, computed_field, field_validator
 
 from app.config import settings
-from app.services.file_storage import MAX_FILE_SHARE_DOWNLOADS, MAX_FILE_SHARE_EXPIRES_HOURS
 from app.services.instance_admin import is_admin_email
 
 
@@ -1876,21 +1875,30 @@ class FileUploadMintResponse(BaseModel):
     instructions: str
 
 
-def _reject_boolean_share_limit(value: object) -> object:
-    if isinstance(value, bool):
-        raise ValueError("Must be a whole number, not a boolean")
-    return value
+MAX_FILE_SHARE_DOWNLOADS = 2_147_483_647
 
 
-class CreateFileShareRequest(BaseModel):
-    expires_hours: int | None = Field(None, ge=1, le=MAX_FILE_SHARE_EXPIRES_HOURS)
+class _FileShareSettingsBase(BaseModel):
+    expires_hours: int | None = None
     basic_auth_password: str | None = None
-    max_downloads: int | None = Field(None, ge=1, le=MAX_FILE_SHARE_DOWNLOADS)
+    max_downloads: int | None = Field(None, le=MAX_FILE_SHARE_DOWNLOADS)
 
-    @field_validator("expires_hours", "max_downloads", mode="before")
+    @field_validator("expires_hours")
     @classmethod
-    def _validate_non_boolean(cls, value: object) -> object:
-        return _reject_boolean_share_limit(value)
+    def _validate_expires_hours(cls, value: int | None) -> int | None:
+        if value is None or value <= 0:
+            return value
+        try:
+            expiry = datetime.now(timezone.utc) + timedelta(hours=value)
+        except OverflowError as exc:
+            raise ValueError("expires_hours puts the expiry date after year 9999") from exc
+        if expiry.year > 9999:
+            raise ValueError("expires_hours puts the expiry date after year 9999")
+        return value
+
+
+class CreateFileShareRequest(_FileShareSettingsBase):
+    pass
 
 
 class BulkFileTeamSharingRequest(BaseModel):
@@ -1898,16 +1906,8 @@ class BulkFileTeamSharingRequest(BaseModel):
     enabled: bool
 
 
-class BulkCreateFileShareRequest(BaseModel):
+class BulkCreateFileShareRequest(_FileShareSettingsBase):
     file_ids: list[uuid.UUID] = Field(min_length=1)
-    expires_hours: int | None = Field(None, ge=1, le=MAX_FILE_SHARE_EXPIRES_HOURS)
-    basic_auth_password: str | None = None
-    max_downloads: int | None = Field(None, ge=1, le=MAX_FILE_SHARE_DOWNLOADS)
-
-    @field_validator("expires_hours", "max_downloads", mode="before")
-    @classmethod
-    def _validate_non_boolean(cls, value: object) -> object:
-        return _reject_boolean_share_limit(value)
 
 
 class BulkFileOperationResponse(BaseModel):

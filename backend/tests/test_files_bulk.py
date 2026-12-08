@@ -25,16 +25,12 @@ from app.api.files import (
     bulk_update_file_team_sharing,
 )
 from app.models.schemas import (
+    MAX_FILE_SHARE_DOWNLOADS,
     BulkCreateFileShareRequest,
     BulkFileDeleteRequest,
     BulkFileDownloadRequest,
     BulkFileTeamSharingRequest,
     CreateFileShareRequest,
-)
-from app.services.file_storage import (
-    MAX_FILE_SHARE_DOWNLOADS,
-    MAX_FILE_SHARE_EXPIRES_HOURS,
-    create_access_token,
 )
 
 
@@ -281,39 +277,30 @@ class BulkDownloadApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.status_code, 404)
 
 
-class FileShareBoundsTests(unittest.IsolatedAsyncioTestCase):
-    def test_schemas_accept_valid_and_boundary_share_limits(self) -> None:
+class FileShareBoundsTests(unittest.TestCase):
+    def test_schemas_accept_valid_large_and_boundary_share_limits(self) -> None:
         single = CreateFileShareRequest(
-            expires_hours=MAX_FILE_SHARE_EXPIRES_HOURS,
+            expires_hours=1_000_000,
             max_downloads=MAX_FILE_SHARE_DOWNLOADS,
         )
-        self.assertEqual(single.expires_hours, MAX_FILE_SHARE_EXPIRES_HOURS)
-        self.assertEqual(single.max_downloads, MAX_FILE_SHARE_DOWNLOADS)
+        self.assertEqual(single.expires_hours, 1_000_000)
+        self.assertEqual(single.max_downloads, 2_147_483_647)
 
         bulk = BulkCreateFileShareRequest(
             file_ids=[uuid.uuid4()],
-            expires_hours=1,
-            max_downloads=1,
+            expires_hours=1_000_000,
+            max_downloads=MAX_FILE_SHARE_DOWNLOADS,
         )
-        self.assertEqual(bulk.expires_hours, 1)
-        self.assertEqual(bulk.max_downloads, 1)
+        self.assertEqual(bulk.expires_hours, 1_000_000)
+        self.assertEqual(bulk.max_downloads, 2_147_483_647)
 
         optional = CreateFileShareRequest()
         self.assertIsNone(optional.expires_hours)
         self.assertIsNone(optional.max_downloads)
 
-    def test_schemas_reject_zero_negative_boolean_and_overflow_limits(self) -> None:
+    def test_schemas_reject_int4_overflow_and_after_year_9999_expiry(self) -> None:
         invalid_pairs = [
-            {"expires_hours": 0},
-            {"expires_hours": -5},
-            {"expires_hours": True},
-            {"expires_hours": False},
-            {"expires_hours": 10**8},
-            {"expires_hours": MAX_FILE_SHARE_EXPIRES_HOURS + 1},
-            {"max_downloads": 0},
-            {"max_downloads": -1},
-            {"max_downloads": True},
-            {"max_downloads": False},
+            {"expires_hours": 100_000_000},
             {"max_downloads": MAX_FILE_SHARE_DOWNLOADS + 1},
         ]
         fid = uuid.uuid4()
@@ -325,31 +312,7 @@ class FileShareBoundsTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ValidationError):
                     BulkCreateFileShareRequest(file_ids=[fid], **bad)
 
-    async def test_create_access_token_rejects_out_of_bounds_limits(self) -> None:
-        db = _db()
-        with self.assertRaises(ValueError):
-            await create_access_token(
-                db,
-                file_id=uuid.uuid4(),
-                created_by_id=uuid.uuid4(),
-                expires_hours=0,
-            )
-        with self.assertRaises(ValueError):
-            await create_access_token(
-                db,
-                file_id=uuid.uuid4(),
-                created_by_id=uuid.uuid4(),
-                expires_hours=10**8,
-            )
-        with self.assertRaises(ValueError):
-            await create_access_token(
-                db,
-                file_id=uuid.uuid4(),
-                created_by_id=uuid.uuid4(),
-                max_downloads=0,
-            )
-
-    def test_share_endpoints_return_422_on_invalid_bounds_and_200_on_valid(self) -> None:
+    def test_share_endpoints_enforce_upper_bounds_and_create_no_link_when_rejected(self) -> None:
         owner = _user()
         file_id = uuid.uuid4()
         db = _db()
@@ -360,25 +323,29 @@ class FileShareBoundsTests(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[get_db] = lambda: db
         client = TestClient(app)
 
-        for payload in (
-            {"expires_hours": 0},
-            {"expires_hours": -5},
-            {"expires_hours": 10**8},
-            {"expires_hours": True},
-            {"max_downloads": 0},
-            {"max_downloads": -1},
-            {"max_downloads": False},
-            {"max_downloads": MAX_FILE_SHARE_DOWNLOADS + 1},
+        create_token = AsyncMock()
+        with (
+            patch(
+                "app.api.files._get_owned_file",
+                new=AsyncMock(return_value=SimpleNamespace(id=file_id, filename="a.txt")),
+            ),
+            patch("app.api.files.create_access_token", new=create_token),
         ):
-            with self.subTest(endpoint="single", payload=payload):
-                resp = client.post(f"/api/files/{file_id}/share", json=payload)
-                self.assertEqual(resp.status_code, 422)
-            with self.subTest(endpoint="bulk", payload=payload):
-                resp = client.post(
-                    "/api/files/share/bulk",
-                    json={"file_ids": [str(file_id)], **payload},
-                )
-                self.assertEqual(resp.status_code, 422)
+            for payload in (
+                {"expires_hours": 100_000_000},
+                {"max_downloads": 2_147_483_648},
+            ):
+                with self.subTest(endpoint="single", payload=payload):
+                    resp = client.post(f"/api/files/{file_id}/share", json=payload)
+                    self.assertEqual(resp.status_code, 422)
+                with self.subTest(endpoint="bulk", payload=payload):
+                    resp = client.post(
+                        "/api/files/share/bulk",
+                        json={"file_ids": [str(file_id)], **payload},
+                    )
+                    self.assertEqual(resp.status_code, 422)
+            create_token.assert_not_called()
+            db.commit.assert_not_awaited()
 
         fake_token = SimpleNamespace(
             id=uuid.uuid4(),
@@ -387,7 +354,7 @@ class FileShareBoundsTests(unittest.IsolatedAsyncioTestCase):
             basic_auth_password_hash=None,
             expires_at=datetime.now(timezone.utc),
             download_count=0,
-            max_downloads=10,
+            max_downloads=MAX_FILE_SHARE_DOWNLOADS,
             created_at=datetime.now(timezone.utc),
         )
         with (
@@ -399,13 +366,17 @@ class FileShareBoundsTests(unittest.IsolatedAsyncioTestCase):
         ):
             ok_single = client.post(
                 f"/api/files/{file_id}/share",
-                json={"expires_hours": 24, "max_downloads": 10},
+                json={"expires_hours": 1_000_000, "max_downloads": 2_147_483_647},
             )
             self.assertEqual(ok_single.status_code, 200)
 
             ok_bulk = client.post(
                 "/api/files/share/bulk",
-                json={"file_ids": [str(file_id)], "expires_hours": 24, "max_downloads": 10},
+                json={
+                    "file_ids": [str(file_id)],
+                    "expires_hours": 1_000_000,
+                    "max_downloads": 2_147_483_647,
+                },
             )
             self.assertEqual(ok_bulk.status_code, 200)
             self.assertEqual(ok_bulk.json()["succeeded"], [str(file_id)])

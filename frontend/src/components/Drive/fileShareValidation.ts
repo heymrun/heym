@@ -1,7 +1,13 @@
 import type { CreateShareRequest } from "@/types/file";
 
-export const MAX_SHARE_EXPIRES_HOURS = 87600;
-export const MAX_SHARE_DOWNLOADS = 1_000_000;
+export const MAX_SHARE_DOWNLOADS = 2_147_483_647;
+
+const MAX_EXPIRY_TIMESTAMP_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+const MS_PER_HOUR = 3_600_000;
+
+export function maxShareExpiresHours(now = new Date()): number {
+  return Math.max(1, Math.floor((MAX_EXPIRY_TIMESTAMP_MS - now.getTime()) / MS_PER_HOUR));
+}
 
 export interface ShareLimitsInput {
   expiresHours?: string | null;
@@ -32,7 +38,7 @@ export interface ShareLimitsValidationResult {
 export function validateShareLimit(
   raw: string | null | undefined,
   fieldLabel: string,
-  maxLimit = fieldLabel === "Max downloads" ? MAX_SHARE_DOWNLOADS : MAX_SHARE_EXPIRES_HOURS,
+  maxLimit = fieldLabel === "Max downloads" ? MAX_SHARE_DOWNLOADS : maxShareExpiresHours(),
 ): ShareLimitValidation {
   if (raw == null) {
     return { value: null, error: null };
@@ -52,16 +58,19 @@ export function validateShareLimit(
   }
 
   const num = Number(trimmed);
+  if (num > maxLimit) {
+    return {
+      value: null,
+      error:
+        fieldLabel === "Max downloads"
+          ? `${fieldLabel} must be ${maxLimit.toLocaleString()} or less`
+          : `${fieldLabel} must keep the expiry date in or before year 9999`,
+    };
+  }
   if (!Number.isFinite(num) || !Number.isInteger(num) || num < 1) {
     return {
       value: null,
       error: `${fieldLabel} must be a whole number of 1 or more`,
-    };
-  }
-  if (num > maxLimit) {
-    return {
-      value: null,
-      error: `${fieldLabel} must be ${maxLimit.toLocaleString()} or less`,
     };
   }
 
@@ -75,7 +84,7 @@ export function validateShareLimits(input: ShareLimitsInput): ShareLimitsValidat
   const expires = validateShareLimit(
     input.expiresHours,
     "Expires (hours)",
-    MAX_SHARE_EXPIRES_HOURS,
+    maxShareExpiresHours(),
   );
   const downloads = validateShareLimit(
     input.maxDownloads,
