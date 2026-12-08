@@ -3083,6 +3083,7 @@ Each row object includes **`rowIndex`**: the 1-based sheet row number (useful fo
 **Accessing BigQuery Output**:
 - `$fetchUsers.rows` — array of row objects; keys are column names from the schema
 - `$fetchUsers.rows[0].name` — first row, column `name`
+- ARRAY columns are lists and STRUCT columns are objects keyed by field name (e.g. `$fetchUsers.rows[0].items[0].sku`); values keep BigQuery's text form, so an INTEGER arrives as `"2"`
 - `$fetchUsers.totalRows` — row count of the whole query result (can be larger than `$fetchUsers.rows` when `bqMaxResults` caps returned rows; use `$fetchUsers.rows.length()` for the returned count)
 - `$fetchUsers.schema` — array of `{name, type}` objects describing the columns
 - `$logEvent.insertedCount` — number of rows inserted

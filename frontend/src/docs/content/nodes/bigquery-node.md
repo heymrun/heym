@@ -57,6 +57,8 @@ Tokens refresh automatically in the background — no manual token management re
 | `query` | `.schema` | array | Table schema fields (`name`, `type`) |
 | `insertRows` | `.insertedCount` | number | Number of rows successfully inserted |
 
+In `.rows`, ARRAY columns are lists and STRUCT columns are objects keyed by field name (for example `$fetchUsers.rows[0].items[0].sku`). Values keep BigQuery's text form, so an INTEGER arrives as `"2"`.
+
 All operations return `success: true` on success.
 
 ### Error Handling

@@ -55,6 +55,59 @@ class TestTokenRefresh(unittest.TestCase):
         self.assertEqual(token, "ya29.new-token")
 
 
+def _ga4_payload() -> dict:
+    """A GA4-style result: ARRAY<STRUCT<.., STRUCT>> and an ARRAY inside a STRUCT."""
+    value_fields = [
+        {"name": "string_value", "type": "STRING"},
+        {"name": "int_value", "type": "INTEGER"},
+    ]
+    return {
+        "schema": {
+            "fields": [
+                {
+                    "name": "event_params",
+                    "type": "RECORD",
+                    "mode": "REPEATED",
+                    "fields": [
+                        {"name": "key", "type": "STRING"},
+                        {"name": "value", "type": "RECORD", "fields": value_fields},
+                    ],
+                },
+                {
+                    "name": "user",
+                    "type": "RECORD",
+                    "fields": [{"name": "segments", "type": "STRING", "mode": "REPEATED"}],
+                },
+            ]
+        },
+        "rows": [
+            {
+                "f": [
+                    {
+                        "v": [
+                            {
+                                "v": {
+                                    "f": [
+                                        {"v": "page"},
+                                        {"v": {"f": [{"v": "/home"}, {"v": None}]}},
+                                    ]
+                                }
+                            },
+                            {
+                                "v": {
+                                    "f": [{"v": "session"}, {"v": {"f": [{"v": None}, {"v": "2"}]}}]
+                                }
+                            },
+                        ]
+                    },
+                    {"v": {"f": [{"v": [{"v": "new"}, {"v": "paid"}]}]}},
+                ]
+            }
+        ],
+        "totalRows": "1",
+    }
+
+
 class TestRunQuery(unittest.TestCase):
     def _make_service(self):
         from app.services.bigquery_service import BigQueryService
@@ -118,6 +171,23 @@ class TestRunQuery(unittest.TestCase):
                     "items": [{"sku": "y", "qty": None}],
                 },
                 {"tags": [], "item": None, "items": []},
+            ],
+        )
+
+    def test_nested_structs_and_arrays_are_unwrapped_at_every_level(self) -> None:
+        svc = self._make_service()
+        with patch("httpx.post", return_value=self._answer(_ga4_payload())):
+            result = svc.run_query("my-project", "SELECT event_params, user FROM d.events")
+        self.assertEqual(
+            result["rows"],
+            [
+                {
+                    "event_params": [
+                        {"key": "page", "value": {"string_value": "/home", "int_value": None}},
+                        {"key": "session", "value": {"string_value": None, "int_value": "2"}},
+                    ],
+                    "user": {"segments": ["new", "paid"]},
+                }
             ],
         )
 
@@ -503,6 +573,66 @@ class TestBigQueryExecutorBranch(unittest.TestCase):
         self.assertIsNotNone(bq_result)
         self.assertEqual(bq_result["status"], "error")
         self.assertIn("insertall errors", bq_result.get("error", "").lower())
+
+    def test_nested_cells_resolve_the_same_in_a_set_node_and_in_preview(self) -> None:
+        import uuid as _uuid
+
+        from app.services.expression_evaluator import ExpressionEvaluatorService
+        from app.services.workflow_executor import WorkflowExecutor
+
+        cases = [
+            ("page", "$bqNode.rows[0].event_params[0].value.string_value", "/home"),
+            ("session", "$bqNode.rows[0].event_params[1].value.int_value", "2"),
+            ("segment", "$bqNode.rows[0].user.segments[1]", "paid"),
+        ]
+        nodes = [
+            {
+                "id": "bq",
+                "type": "bigquery",
+                "data": {
+                    "label": "bqNode",
+                    "credentialId": "cred-1",
+                    "bqOperation": "query",
+                    "bqProjectId": "my-project",
+                    "bqQuery": "SELECT event_params, user FROM d.events",
+                },
+            },
+            {
+                "id": "pick",
+                "type": "set",
+                "data": {
+                    "label": "pick",
+                    "mappings": [{"key": key, "value": expr} for key, expr, _ in cases],
+                },
+            },
+        ]
+        edges = [{"id": "e1", "source": "bq", "target": "pick"}]
+        response = MagicMock(is_success=True)
+        response.json.return_value = _ga4_payload()
+        with patch("app.db.session.SessionLocal") as mock_session:
+            mock_db = MagicMock()
+            mock_db.__enter__ = MagicMock(return_value=mock_db)
+            mock_db.__exit__ = MagicMock(return_value=False)
+            mock_db.query.return_value.filter.return_value.first.return_value = MagicMock(
+                encrypted_config="{}"
+            )
+            mock_session.return_value = mock_db
+            with patch("app.services.encryption.decrypt_config", return_value=_make_config()):
+                with patch("httpx.post", return_value=response):
+                    executor = WorkflowExecutor(
+                        nodes=nodes, edges=edges, actor_user_id=_uuid.uuid4()
+                    )
+                    result = executor.execute(workflow_id=_uuid.uuid4(), initial_inputs={})
+
+        self.assertEqual(result.status, "success")
+        outputs = {r["node_label"]: r["output"] for r in result.node_results}
+        service = ExpressionEvaluatorService()
+        for key, expression, expected in cases:
+            with self.subTest(expression=expression):
+                preview = service.evaluate(expression, {"bqNode": outputs["bqNode"]})
+                self.assertIsNone(preview.error)
+                self.assertEqual(outputs["pick"][key], expected)
+                self.assertEqual(preview.result, expected)
 
 
 class TestBigQueryDslPromptContract(unittest.TestCase):
