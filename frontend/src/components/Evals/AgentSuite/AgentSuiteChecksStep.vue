@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, ref, watch } from "vue";
 import { RefreshCw } from "lucide-vue-next";
 
 import AgentSuiteToolAssertions from "@/components/Evals/AgentSuite/AgentSuiteToolAssertions.vue";
@@ -8,6 +9,7 @@ import {
   formatMs,
   formatRunTime,
   formatUsd,
+  validateThresholdInput,
 } from "@/components/Evals/AgentSuite/agentSuiteFormat";
 import Button from "@/components/ui/Button.vue";
 import Input from "@/components/ui/Input.vue";
@@ -32,21 +34,30 @@ const props = withDefaults(defineProps<Props>(), { savedBaseline: null, refreshi
 const emit = defineEmits<{
   (e: "update:assertions", value: ToolAssertion[]): void;
   (e: "update:thresholds", value: AgentThresholds): void;
+  (e: "update:valid", value: boolean): void;
   (e: "refresh-baseline"): void;
 }>();
 
-const THRESHOLD_FIELDS: {
+interface ThresholdFieldConfig {
   key: ThresholdKey;
   label: string;
   unit: string;
   integer: boolean;
+  positive: boolean;
+  min: string;
+  step: string;
   baselineText: (baseline: AgentBaseline) => string;
-}[] = [
+}
+
+const THRESHOLD_FIELDS: ThresholdFieldConfig[] = [
   {
     key: "latency_ms",
     label: "Latency",
     unit: "ms",
-    integer: true,
+    integer: false,
+    positive: true,
+    min: "0",
+    step: "any",
     baselineText: (b) => `Baseline p95 ${formatMs(b.latency_p95_ms)}`,
   },
   {
@@ -54,6 +65,9 @@ const THRESHOLD_FIELDS: {
     label: "Cost",
     unit: "USD",
     integer: false,
+    positive: false,
+    min: "0",
+    step: "0.0001",
     baselineText: (b) => `Baseline p95 ${formatUsd(b.cost_p95_usd)}`,
   },
   {
@@ -61,6 +75,9 @@ const THRESHOLD_FIELDS: {
     label: "Total tokens",
     unit: "tokens",
     integer: true,
+    positive: true,
+    min: "1",
+    step: "1",
     baselineText: (b) => `Baseline p95 ${formatCount(b.tokens_p95)}`,
   },
   {
@@ -68,22 +85,86 @@ const THRESHOLD_FIELDS: {
     label: "Tool calls",
     unit: "calls",
     integer: true,
+    positive: false,
+    min: "0",
+    step: "1",
     baselineText: (b) => `Baseline max ${formatCount(b.tool_calls_max)}`,
   },
 ];
 
+const draftInputs = ref<Partial<Record<ThresholdKey, string>>>({});
+const fieldErrors = ref<Partial<Record<ThresholdKey, string>>>({});
+
+const hasErrors = computed((): boolean => Object.keys(fieldErrors.value).length > 0);
+
+watch(
+  hasErrors,
+  (invalid) => {
+    emit("update:valid", !invalid);
+  },
+  { immediate: true, flush: "sync" },
+);
+
+watch(
+  () => props.thresholds,
+  (next) => {
+    for (const field of THRESHOLD_FIELDS) {
+      if (next[field.key] === null) {
+        delete draftInputs.value[field.key];
+        delete fieldErrors.value[field.key];
+      }
+    }
+  },
+  { deep: true, flush: "sync" },
+);
+
+function inputDisplayValue(key: ThresholdKey): string {
+  const draft = draftInputs.value[key];
+  if (draft !== undefined) return draft;
+  const val = props.thresholds[key];
+  return val === null ? "" : String(val);
+}
+
 function toggleThreshold(key: ThresholdKey, enabled: boolean): void {
   const fallback = key === "cost_usd" ? 0.01 : 1;
+  delete draftInputs.value[key];
+  delete fieldErrors.value[key];
+  if (enabled) {
+    const suggested = props.suggested[key];
+    const field = THRESHOLD_FIELDS.find((f) => f.key === key);
+    const validSuggested =
+      suggested !== null &&
+      suggested !== undefined &&
+      (!field?.positive || suggested > 0);
+    emit("update:thresholds", {
+      ...props.thresholds,
+      [key]: validSuggested ? suggested : fallback,
+    });
+    return;
+  }
   emit("update:thresholds", {
     ...props.thresholds,
-    [key]: enabled ? (props.suggested[key] ?? fallback) : null,
+    [key]: null,
   });
 }
 
-function setThreshold(key: ThresholdKey, raw: string, integer: boolean): void {
-  const parsed = integer ? parseInt(raw, 10) : parseFloat(raw);
-  if (Number.isNaN(parsed) || parsed < 0) return;
-  emit("update:thresholds", { ...props.thresholds, [key]: parsed });
+function setThreshold(field: ThresholdFieldConfig, raw: string): void {
+  draftInputs.value = { ...draftInputs.value, [field.key]: raw };
+  const result = validateThresholdInput(raw, field);
+  if (result.error !== null || result.value === null) {
+    fieldErrors.value = {
+      ...fieldErrors.value,
+      [field.key]: result.error ?? `${field.label} is invalid`,
+    };
+    return;
+  }
+  const nextErrors = { ...fieldErrors.value };
+  delete nextErrors[field.key];
+  fieldErrors.value = nextErrors;
+  const nextDrafts = { ...draftInputs.value };
+  delete nextDrafts[field.key];
+  draftInputs.value = nextDrafts;
+  emit("update:thresholds", { ...props.thresholds, [field.key]: result.value });
 }
 </script>
 
@@ -130,36 +211,47 @@ function setThreshold(key: ThresholdKey, raw: string, integer: boolean): void {
         <div
           v-for="field in THRESHOLD_FIELDS"
           :key="field.key"
-          class="flex flex-wrap items-center gap-3 px-3 py-2.5"
+          class="px-3 py-2.5"
         >
-          <label class="flex w-40 cursor-pointer items-center gap-2 text-sm text-foreground">
-            <input
-              type="checkbox"
-              :checked="thresholds[field.key] !== null"
-              :data-testid="`agent-suite-threshold-${field.key}`"
-              @change="toggleThreshold(field.key, ($event.target as HTMLInputElement).checked)"
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="flex w-40 cursor-pointer items-center gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                :checked="thresholds[field.key] !== null"
+                :data-testid="`agent-suite-threshold-${field.key}`"
+                @change="toggleThreshold(field.key, ($event.target as HTMLInputElement).checked)"
+              >
+              {{ field.label }}
+            </label>
+            <div class="flex items-center gap-2">
+              <span class="text-xs text-muted-foreground">≤</span>
+              <Input
+                :model-value="inputDisplayValue(field.key)"
+                type="number"
+                :min="field.min"
+                :step="field.step"
+                class="w-32"
+                :class="fieldErrors[field.key] ? 'border-destructive focus-visible:ring-destructive' : ''"
+                :disabled="thresholds[field.key] === null"
+                :data-testid="`agent-suite-threshold-input-${field.key}`"
+                @update:model-value="(v) => setThreshold(field, v)"
+              />
+              <span class="text-xs text-muted-foreground">{{ field.unit }}</span>
+            </div>
+            <span
+              v-if="baseline && baseline.run_count > 0"
+              class="ml-auto text-xs text-muted-foreground"
             >
-            {{ field.label }}
-          </label>
-          <div class="flex items-center gap-2">
-            <span class="text-xs text-muted-foreground">≤</span>
-            <Input
-              :model-value="thresholds[field.key] === null ? '' : String(thresholds[field.key])"
-              type="number"
-              min="0"
-              :step="field.integer ? '1' : '0.0001'"
-              class="w-32"
-              :disabled="thresholds[field.key] === null"
-              @update:model-value="(v) => setThreshold(field.key, v, field.integer)"
-            />
-            <span class="text-xs text-muted-foreground">{{ field.unit }}</span>
+              {{ field.baselineText(baseline) }}
+            </span>
           </div>
-          <span
-            v-if="baseline && baseline.run_count > 0"
-            class="ml-auto text-xs text-muted-foreground"
+          <p
+            v-if="fieldErrors[field.key]"
+            class="mt-1 pl-40 text-xs text-destructive"
+            :data-testid="`agent-suite-threshold-error-${field.key}`"
           >
-            {{ field.baselineText(baseline) }}
-          </span>
+            {{ fieldErrors[field.key] }}
+          </p>
         </div>
       </div>
     </section>

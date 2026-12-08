@@ -54,6 +54,7 @@ const thresholds = ref<AgentThresholds>({ ...EMPTY_THRESHOLDS });
 const saving = ref(false);
 const refreshing = ref(false);
 const saveError = ref<string | null>(null);
+const checksValid = ref(true);
 const reportKey = ref(0);
 // The newest suite run as the run panel sees it, and the results scope the user picked.
 const activeRun = ref<AgentSuiteRun | null>(null);
@@ -82,6 +83,7 @@ function reset(): void {
   metrics.value = null;
   assertions.value = [];
   thresholds.value = { ...EMPTY_THRESHOLDS };
+  checksValid.value = true;
   saveError.value = null;
   activeRun.value = null;
   reportScope.value = null;
@@ -135,6 +137,7 @@ function onAgentLabel(label: string): void {
 }
 
 async function createSuite(): Promise<void> {
+  if (!checksValid.value) return;
   saving.value = true;
   saveError.value = null;
   try {
@@ -156,7 +159,7 @@ async function createSuite(): Promise<void> {
 }
 
 async function saveChecks(): Promise<void> {
-  if (!suite.value) return;
+  if (!suite.value || !checksValid.value) return;
   saving.value = true;
   saveError.value = null;
   try {
@@ -264,6 +267,7 @@ const { pushStep } = useStepQuery(applyStep, () => isNew.value);
         :baseline="metrics?.baseline ?? null"
         :saved-baseline="suite?.baseline ?? null"
         :refreshing="refreshing"
+        @update:valid="(v) => { checksValid = v; }"
         @refresh-baseline="refreshBaseline"
       />
       <div
@@ -289,6 +293,7 @@ const { pushStep } = useStepQuery(applyStep, () => isNew.value);
       :step="step"
       :is-new="isNew"
       :can-continue="!!nodeId"
+      :can-save="checksValid"
       :saving="saving"
       :error="saveError"
       @go="goTo"
