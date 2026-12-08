@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from app.services.llm_chat_bridge import completion_caller
 from app.services.llm_provider import is_reasoning_model
 from app.services.openai_client import create_guarded_openai_client, create_openai_client
 
@@ -265,7 +266,9 @@ def _check_llm_classification(
             sampling_kwargs: dict = {} if "-chat" in model.lower() else {"reasoning_effort": "low"}
         else:
             sampling_kwargs = {"temperature": 0, "max_tokens": 200}
-        response = client.chat.completions.create(
+        # Some models are only served on Responses or Messages, so the call is not
+        # always a Chat Completions one.
+        response = completion_caller(client, model)(
             model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
