@@ -139,6 +139,8 @@ class SavedWorkflowLinkTests(unittest.IsolatedAsyncioTestCase):
             patch.object(chats, "owned_suite_name", suite_name),
             patch.object(chats.registry, "create_task", AsyncMock()),
             patch.object(chats.registry, "finish", AsyncMock()),
+            patch.object(chats.registry, "publish", AsyncMock()),
+            patch.object(chats, "_start_intent_title", MagicMock()),
         ):
             return await chats.run_agent_chat_turn(
                 user_id=uuid.uuid4(),

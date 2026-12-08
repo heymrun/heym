@@ -78,6 +78,8 @@ export interface Conversation {
    * workflow's Heym node (Send Chat Message). A Heym node's chat without history is never listed.
    */
   source: 'chat' | 'mcp' | 'a2a' | 'workflow' | 'space'
+  /** The app or MCP client that started it; null for Heym's Chat tab and when unknown. */
+  client?: ConversationClient | null
   /** Set when the conversation is shared with a team (Heym Work's Spaces). */
   team_id?: string | null
   is_pinned: boolean
@@ -85,6 +87,19 @@ export interface Conversation {
   has_unread: boolean
   created_at: string
   updated_at: string
+  /** Search results only: message text around the match, when the title did not match. */
+  match_snippet?: string | null
+}
+
+export type ConversationClient = 'work' | 'claude' | 'chatgpt'
+
+/**
+ * What a conversation started with. `integration`: the first message is an integration's
+ * instruction (MCP, A2A, a workflow), not the person's own words.
+ */
+export interface FirstRequest {
+  text: string
+  kind: 'user' | 'integration'
 }
 
 export interface QueuedMessage {
@@ -121,6 +136,8 @@ export interface ConversationDetail extends Conversation {
   last_model: string | null
   messages: Message[]
   queued_messages: QueuedMessage[]
+  /** Null when nothing was recorded; older conversations are not guessed. */
+  first_request?: FirstRequest | null
 }
 
 export interface ConversationCreate {

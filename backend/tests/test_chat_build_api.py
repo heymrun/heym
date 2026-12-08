@@ -256,7 +256,6 @@ class RunChatTurnBuildTests(unittest.IsolatedAsyncioTestCase):
             credential_id=credential.id,
             model="gpt-5.5",
             attachments=[],
-            should_generate_title=False,
             build=BuildRequest(),
         )
         with (
@@ -328,7 +327,6 @@ class RunChatTurnBuildTests(unittest.IsolatedAsyncioTestCase):
             credential_id=credential.id,
             model="gpt-5.5",
             attachments=[],
-            should_generate_title=False,
         )
         with (
             patch.object(chats, "async_session_maker", _fake_session_maker(db)),

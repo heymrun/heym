@@ -9,12 +9,12 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from threading import Event
-from typing import Any
+from typing import Annotated, Any
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -36,7 +36,7 @@ from app.api.chat_knowledge_bases import (
     knowledge_bases_prompt_block,
 )
 from app.api.chat_work import ChatWorkTools
-from app.api.deps import get_current_user, get_current_user_id, get_db
+from app.api.deps import get_current_user, get_current_user_id, get_db, get_token_client
 from app.api.workflows import get_workflow_for_user
 from app.db.models import (
     LLM_CREDENTIAL_TYPES,
@@ -58,6 +58,7 @@ from app.models.chat_schemas import (
     ConversationResponse,
     ConversationTitleGenerate,
     ConversationUpdate,
+    FirstRequest,
     InstructionsDraftRequest,
     InstructionsDraftResponse,
     MessageCreate,
@@ -74,6 +75,14 @@ from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS, stored_attachmen
 from app.services.chat_build_mode import BuildRequest
 from app.services.chat_eval_mode import EVAL_SUITE_SAVED_EVENT
 from app.services.chat_history import INTERRUPTED_TURN_INSTRUCTIONS, messages_for_chat_turn
+from app.services.chat_history_search import (
+    SEARCH_QUERY_MAX_CHARS,
+    first_request_of,
+    match_snippets,
+    normalized_query,
+    title_matches,
+    with_search,
+)
 from app.services.chat_instructions_draft import draft_instructions, draft_prompt
 from app.services.chat_message_edit import (
     EDIT_NOT_FOUND,
@@ -83,6 +92,11 @@ from app.services.chat_message_edit import (
     messages_from_edit,
 )
 from app.services.chat_skill_turn import conversation_skill_names
+from app.services.chat_title import (
+    DEFAULT_CONVERSATION_TITLE,
+    fallback_title,
+    generate_intent_title,
+)
 from app.services.credential_access import get_accessible_credential
 from app.services.credential_catalog import CredentialPromptMode, build_credentials_prompt
 from app.services.credential_setup import CredentialFormTool
@@ -108,13 +122,19 @@ from app.services.mcp_elicitation import MCPClientChannel
 from app.services.prompt_suite_service import owned_suite_name
 from app.services.run_history import record_run_history
 from app.services.streamed_operations import run_ai_operation
+from app.services.work_integration import WORK_CLIENT
 from app.services.workflow_access import user_can_write_workflow
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-DEFAULT_CONVERSATION_TITLE = "New Chat"
-_TITLE_COLUMN_CHARS = 255
+# Conversations Heym Work started (`dashboard_conversations.client`).
+WORK_CONVERSATION_CLIENT = WORK_CLIENT
+# How long a finished turn waits for its conversation's title before it reports done, so open
+# streams receive the title. The title is still saved when it comes later.
+TITLE_WAIT_SECONDS = 8.0
+# How long deleting a conversation waits for its running turn to stop before it deletes.
+DELETE_STOP_WAIT_SECONDS = 10.0
 DEFAULT_QUICK_PROMPTS: list[str] = [
     "List my workflows",
     "Show recent runs",
@@ -137,7 +157,6 @@ class ChatTurn:
     model: str
     # Each attachment as stored, in the order it was attached.
     attachments: list[dict]
-    should_generate_title: bool
     # UI turns open the credential dialog; MCP turns open a Heym page instead.
     credential_mode: CredentialPromptMode = CredentialPromptMode.ASK_AND_CREATE
     # Set when the turn may build (chat build mode); None keeps the classic chat.
@@ -448,6 +467,94 @@ def request_chat_cancel(conv_id: str) -> bool:
     return found
 
 
+async def _stop_turn_before_delete(*conv_ids: str) -> None:
+    """Stop conversations' running turns, as Stop does, and let them finish before deleting.
+
+    Without this the model and its tools kept working (saving and test-running workflows)
+    for a conversation that no longer existed, then failed to save the reply. The cancel
+    event also stops a workflow test run the turn started, at its next node.
+    """
+    running: set[asyncio.Task[None]] = set()
+    for conv_id in conv_ids:
+        task = _chat_tasks.get(conv_id)
+        request_chat_cancel(conv_id)
+        if task is not None and not task.done():
+            running.add(task)
+    if running:
+        await asyncio.wait(running, timeout=DELETE_STOP_WAIT_SECONDS)
+
+
+# The model call naming each new conversation, while it runs.
+_title_tasks: dict[str, "asyncio.Task[None]"] = {}
+
+
+def _start_intent_title(
+    conv_id: str,
+    user_id: uuid.UUID,
+    credential_id: uuid.UUID,
+    model: str,
+    text: str,
+    provisional: str,
+) -> None:
+    """Name the conversation after what `text` asks for, beside its first turn.
+
+    It runs on its own task: stopping the turn does not stop it, and a slow model never
+    holds up the reply.
+    """
+    task = asyncio.create_task(
+        _write_intent_title(conv_id, user_id, credential_id, model, text, provisional)
+    )
+    _title_tasks[conv_id] = task
+
+    def forget(done: "asyncio.Task[None]") -> None:
+        if _title_tasks.get(conv_id) is done:
+            _title_tasks.pop(conv_id, None)
+
+    task.add_done_callback(forget)
+
+
+async def _write_intent_title(
+    conv_id: str,
+    user_id: uuid.UUID,
+    credential_id: uuid.UUID,
+    model: str,
+    text: str,
+    provisional: str,
+) -> None:
+    """Replace the provisional title with the model's, unless the user renamed it meanwhile."""
+    try:
+        async with async_session_maker() as db:
+            credential = await get_accessible_credential(db, credential_id, user_id)
+        if credential is None:
+            return
+        title = await generate_intent_title(credential, user_id, model, text, conv_id)
+        if not title or title == provisional:
+            return
+        async with async_session_maker() as db:
+            result = await db.execute(
+                update(DashboardConversation)
+                .where(
+                    DashboardConversation.id == uuid.UUID(conv_id),
+                    # A rename in between wins: only the title Heym set is replaced.
+                    DashboardConversation.title == provisional,
+                )
+                # Naming a conversation does not move it in the list.
+                .values(title=title, updated_at=DashboardConversation.updated_at)
+            )
+            await db.commit()
+        if result.rowcount:
+            await registry.publish(conv_id, {"type": "title", "title": title})
+    except Exception:  # noqa: BLE001 - a title never breaks a conversation
+        logger.warning("Could not save the title of conversation %s", conv_id, exc_info=True)
+
+
+async def _wait_for_title(conv_id: str) -> None:
+    """Give a conversation's title a few seconds, so open streams receive it with the reply."""
+    task = _title_tasks.get(conv_id)
+    if task is not None and not task.done():
+        await asyncio.wait({task}, timeout=TITLE_WAIT_SECONDS)
+
+
 async def _notify_turn_event(on_event: Callable[[dict], Awaitable[None]], payload: dict) -> None:
     """Tell an agent client about a stream event; a broken client never stops the turn."""
     try:
@@ -692,13 +799,8 @@ async def _run_chat_turn(
                 if paused_for_clarification:
                     conversation.is_running = False
                     conversation.queue_paused_by_message_id = assistant_message_id
-                if turn.should_generate_title and conversation.title == DEFAULT_CONVERSATION_TITLE:
-                    conversation.title = _fallback_title_from_content(turn.content)
-                    await registry.publish(
-                        conv_id,
-                        {"type": "title", "title": conversation.title},
-                    )
             await db.commit()
+            await _wait_for_title(conv_id)
             await registry.publish(
                 conv_id,
                 {
@@ -853,7 +955,6 @@ async def _dequeue_next_turn(conv_id: str, item_id: uuid.UUID | None = None) -> 
             credential_id=item.credential_id,
             model=item.model,
             attachments=queued_attachments,
-            should_generate_title=False,
             build=queued_build,
             author_id=item.author_user_id,
         )
@@ -907,7 +1008,6 @@ async def _process_chat(
     model: str,
     attachments: list[dict],
     public_base_url: str,
-    should_generate_title: bool,
     build: BuildRequest | None = None,
 ) -> None:
     """Background coroutine: streams assistant replies and drains queued messages."""
@@ -921,7 +1021,6 @@ async def _process_chat(
         credential_id=credential_id,
         model=model,
         attachments=attachments,
-        should_generate_title=should_generate_title,
         build=build,
     )
 
@@ -1068,12 +1167,14 @@ async def _get_or_create_agent_conversation(
     conversation_id: uuid.UUID | None,
     *,
     source: str = MCP_CONVERSATION_SOURCE,
+    client_label: str | None = None,
     for_update: bool = False,
 ) -> tuple[DashboardConversation, bool]:
     """Resolve the conversation an agent turn writes into.
 
     Returns the conversation and whether it was just created, so the caller
-    knows if the turn should also generate a title.
+    knows if the turn should also generate a title. A new conversation records
+    `client_label`, the MCP client that started it ("claude", "chatgpt"), when known.
     """
     if conversation_id is not None:
         query = select(DashboardConversation).where(
@@ -1093,6 +1194,7 @@ async def _get_or_create_agent_conversation(
         user_id=user_id,
         title=DEFAULT_CONVERSATION_TITLE,
         source=source,
+        client=client_label,
     )
     db.add(conversation)
     return conversation, True
@@ -1118,6 +1220,7 @@ async def run_agent_chat_turn(
     source: str = MCP_CONVERSATION_SOURCE,
     on_event: Callable[[dict], Awaitable[None]] | None = None,
     a2a_task_id: uuid.UUID | None = None,
+    user_request: str | None = None,
 ) -> AgentTurnResult:
     """Run one dashboard chat turn for the Heym Agent (MCP `heym_chat` or A2A).
 
@@ -1126,10 +1229,19 @@ async def run_agent_chat_turn(
     `client` lets a credential form open in the user's browser while the turn waits.
     The turn runs as its own task, registered like a Chat tab turn, so Stop in the
     Chat tab and A2A `CancelTask` interrupt it right away.
+
+    On the conversation's first turn, `user_request` (the user's own words, when the
+    client passed them) is kept as its first request and names it; otherwise the
+    integration's `message` does.
     """
     async with async_session_maker() as db:
         conversation, is_new = await _get_or_create_agent_conversation(
-            db, user_id, conversation_id, source=source, for_update=True
+            db,
+            user_id,
+            conversation_id,
+            source=source,
+            client_label=client.client if client is not None else None,
+            for_update=True,
         )
         if conversation.is_running:
             raise AgentError(
@@ -1138,7 +1250,13 @@ async def run_agent_chat_turn(
             )
 
         conv_uuid = conversation.id
-        should_generate_title = is_new or conversation.title == DEFAULT_CONVERSATION_TITLE
+        first_turn = is_new or conversation.title == DEFAULT_CONVERSATION_TITLE
+        title_text = (user_request or message) if first_turn else ""
+        provisional = fallback_title(title_text) if first_turn else DEFAULT_CONVERSATION_TITLE
+        if first_turn and user_request and not conversation.first_request:
+            conversation.first_request = user_request
+        if provisional != DEFAULT_CONVERSATION_TITLE:
+            conversation.title = provisional
         user_message = _build_user_message(message)
         db.add(
             DashboardMessage(
@@ -1169,7 +1287,6 @@ async def run_agent_chat_turn(
         credential_id=credential_id,
         model=model,
         attachments=[],
-        should_generate_title=should_generate_title,
         credential_mode=CredentialPromptMode.ASK_AND_LINK,
         # Agent turns exist only while the agent is enabled, and they always build.
         build=BuildRequest(),
@@ -1178,6 +1295,9 @@ async def run_agent_chat_turn(
         a2a_task_id=a2a_task_id,
     )
     await registry.create_task(conv_id)
+    if provisional != DEFAULT_CONVERSATION_TITLE:
+        await registry.publish(conv_id, {"type": "title", "title": provisional})
+        _start_intent_title(conv_id, user_id, credential_id, model, title_text, provisional)
     turn_task = asyncio.create_task(_run_chat_turn(conv_id, user_id, turn, public_base_url))
     _chat_tasks[conv_id] = turn_task
     cancelled = False
@@ -1284,9 +1404,14 @@ async def _saved_workflow_links(
 async def list_conversations(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    q: Annotated[str | None, Query(max_length=SEARCH_QUERY_MAX_CHARS)] = None,
 ) -> ConversationListResponse:
-    """List all conversations for the current user, pinned first then newest."""
-    result = await db.execute(
+    """List the current user's conversations, pinned first then newest.
+
+    With `q`, only those whose title or the visible text of a message contains it; a
+    conversation found by a message carries a snippet of it.
+    """
+    query = (
         select(DashboardConversation)
         .where(DashboardConversation.user_id == current_user.id)
         # Never list a Heym node's chat without history, nor a Space's shared conversation.
@@ -1300,10 +1425,16 @@ async def list_conversations(
             DashboardConversation.updated_at.desc(),
         )
     )
-    conversations = result.scalars().all()
-    return ConversationListResponse(
-        conversations=[ConversationResponse.model_validate(c) for c in conversations]
-    )
+    search = normalized_query(q)
+    if search is not None:
+        query = with_search(query, search)
+    conversations = (await db.execute(query)).scalars().all()
+    items = [ConversationResponse.model_validate(c) for c in conversations]
+    if search is not None:
+        by_message = [item.id for item in items if not title_matches(item.title, search)]
+        snippets = await match_snippets(db, by_message, search)
+        items = [item.model_copy(update={"match_snippet": snippets.get(item.id)}) for item in items]
+    return ConversationListResponse(conversations=items)
 
 
 @router.post("", response_model=ConversationResponse, status_code=status.HTTP_201_CREATED)
@@ -1311,8 +1442,12 @@ async def create_conversation(
     body: ConversationCreate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    token_client: str | None = Depends(get_token_client),
 ) -> ConversationResponse:
-    """Create a conversation; a Space's is shared with a team its creator belongs to."""
+    """Create a conversation; a Space's is shared with a team its creator belongs to.
+
+    One created with Heym Work's token is marked as Work's; the body cannot claim it.
+    """
     shared = body.source == SPACE_CONVERSATION_SOURCE
     if not shared and (body.team_id is not None or body.instructions is not None):
         raise HTTPException(
@@ -1329,6 +1464,7 @@ async def create_conversation(
         user_id=current_user.id,
         title=body.title or DEFAULT_CONVERSATION_TITLE,
         source=body.source,
+        client=WORK_CONVERSATION_CLIENT if token_client == WORK_CLIENT else None,
         team_id=body.team_id,
         instructions=(body.instructions or "").strip() or None,
     )
@@ -1343,7 +1479,18 @@ async def clear_conversations(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Delete the current user's conversations; a Space's shared ones stay with the Space."""
+    """Delete the current user's conversations; a Space's shared ones stay with the Space.
+
+    Running replies stop first, as when one conversation is deleted.
+    """
+    running = await db.execute(
+        select(DashboardConversation.id).where(
+            DashboardConversation.user_id == current_user.id,
+            DashboardConversation.source != SPACE_CONVERSATION_SOURCE,
+            DashboardConversation.is_running.is_(True),
+        )
+    )
+    await _stop_turn_before_delete(*(str(running_id) for running_id in running.scalars().all()))
     await db.execute(
         delete(DashboardConversation).where(
             DashboardConversation.user_id == current_user.id,
@@ -1471,6 +1618,7 @@ async def get_conversation(
         id=conversation.id,
         title=conversation.title,
         source=conversation.source,
+        client=conversation.client,
         team_id=conversation.team_id,
         is_pinned=conversation.is_pinned,
         is_running=conversation.is_running,
@@ -1481,7 +1629,15 @@ async def get_conversation(
         updated_at=conversation.updated_at,
         messages=[MessageResponse.model_validate(m) for m in sorted_messages],
         queued_messages=[_queued_message_response(item) for item in sorted_queue],
+        first_request=_first_request_response(conversation, sorted_messages),
     )
+
+
+def _first_request_response(
+    conversation: DashboardConversation, messages: list[DashboardMessage]
+) -> FirstRequest | None:
+    found = first_request_of(conversation, messages)
+    return FirstRequest(text=found.text, kind=found.kind) if found is not None else None
 
 
 @router.put("/{conversation_id}", response_model=ConversationResponse)
@@ -1592,10 +1748,15 @@ async def delete_conversation(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Delete a conversation, its messages and the chat workspace of everyone who wrote in it."""
+    """Delete a conversation, its messages and the chat workspace of everyone who wrote in it.
+
+    A running reply stops first, with the workflow test run it started. Workflows, eval
+    suites, pages and Drive files it saved stay, and so does run history.
+    """
     conversation = await _get_conversation_or_404(
         conversation_id, current_user.id, db, owner_only=True
     )
+    await _stop_turn_before_delete(str(conversation_id))
     authors = await db.execute(
         select(DashboardMessage.author_user_id)
         .where(
@@ -1609,26 +1770,6 @@ async def delete_conversation(
     await db.commit()
     for owner_id in workspace_owners:
         await asyncio.to_thread(delete_chat_workspace, owner_id, conversation_id)
-
-
-def _fallback_title_from_content(content: str) -> str:
-    cleaned = " ".join(content.replace("\n", " ").split())
-    cleaned = cleaned.split("[ATTACHED", maxsplit=1)[0]
-    # Context chips (workflow / run ids) from the Chat UI are not part of the question.
-    cleaned = cleaned.split("[HEYM CONTEXT]", maxsplit=1)[0].strip()
-    if not cleaned:
-        return DEFAULT_CONVERSATION_TITLE
-    title_source = cleaned.strip("\"'`“”‘’")
-    if len(title_source) > 50:
-        word_boundary = title_source.find(" ", 50)
-        # dashboard_conversations.title is VARCHAR(255), "..." included. A long unbroken word
-        # (a signed link, a token) can put the next space past that, so cut at 50 as when
-        # there is no space at all.
-        if word_boundary > _TITLE_COLUMN_CHARS - len("..."):
-            word_boundary = -1
-        title_source = title_source[: word_boundary if word_boundary != -1 else 50]
-    title = title_source.rstrip(".,:;!?")
-    return f"{title}..." if title else DEFAULT_CONVERSATION_TITLE
 
 
 @router.post("/{conversation_id}/title", response_model=ConversationResponse)
@@ -1652,8 +1793,8 @@ async def generate_conversation_title(
     user_message = next((m for m in messages if m.role == "user" and m.content.strip()), None)
     if user_message is None:
         return ConversationResponse.model_validate(conversation)
-    title = _fallback_title_from_content(user_message.content)
-    if title is not None and conversation.title == DEFAULT_CONVERSATION_TITLE:
+    title = fallback_title(user_message.content)
+    if title != DEFAULT_CONVERSATION_TITLE and conversation.title == DEFAULT_CONVERSATION_TITLE:
         conversation.title = title
         await db.commit()
         await db.refresh(conversation)
@@ -1907,17 +2048,19 @@ async def send_message(
     # Name a new chat before the model runs, so the list shows the title while it answers.
     named_now = len(existing_messages) == 0 and conversation.title == DEFAULT_CONVERSATION_TITLE
     if named_now:
-        conversation.title = _fallback_title_from_content(content)
+        conversation.title = fallback_title(content)
         named_now = conversation.title != DEFAULT_CONVERSATION_TITLE
+    provisional_title = conversation.title
     await db.commit()
     await db.refresh(message)
-    if named_now:
-        await registry.publish(conv_id_str, {"type": "title", "title": conversation.title})
 
-    should_generate_title = (
-        len(existing_messages) == 0 and conversation.title == DEFAULT_CONVERSATION_TITLE
-    )
     await registry.create_task(conv_id_str)
+    if named_now:
+        # After create_task, which starts this turn's stream afresh.
+        await registry.publish(conv_id_str, {"type": "title", "title": provisional_title})
+        _start_intent_title(
+            conv_id_str, current_user.id, credential.id, body.model, content, provisional_title
+        )
     public_base_url = build_public_base_url(http_request)
 
     task = asyncio.create_task(
@@ -1929,7 +2072,6 @@ async def send_message(
             model=body.model,
             attachments=attachments_data,
             public_base_url=public_base_url,
-            should_generate_title=should_generate_title,
             build=build,
         )
     )

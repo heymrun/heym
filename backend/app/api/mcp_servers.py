@@ -29,6 +29,7 @@ from app.api.mcp import (
     _schedule_legacy_sse_jsonrpc_response,
     _session_user_from_id,
     _stream_mcp_jsonrpc_response,
+    _streamable_client_name,
     _streamable_elicitation_modes,
     _with_client_session,
     build_tools_with_chat,
@@ -540,6 +541,7 @@ async def named_server_sse_post(
             client_elicitation_modes=_streamable_elicitation_modes(
                 request, user_id=user.id, server_id=mcp_server.id
             ),
+            client_name=_streamable_client_name(request, user_id=user.id, server_id=mcp_server.id),
         )
 
     response = await _run_mcp_protocol_limited_with_session(

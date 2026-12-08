@@ -365,6 +365,7 @@ class ChatToolDispatchTests(unittest.IsolatedAsyncioTestCase):
                     source="mcp",
                     on_event=ANY,
                     a2a_task_id=None,
+                    user_request=None,
                 )
 
     async def test_config_error_becomes_an_error_result_not_a_500(self) -> None:

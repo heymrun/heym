@@ -2421,6 +2421,12 @@ class DashboardConversation(Base):
     # tool), "a2a" (an A2A client), "workflow" (a Heym node's Send Chat Message) or
     # "workflow_temp" (the same without chat history: never listed, deleted after its turn).
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="chat")
+    # The app or MCP client that started it: "work" (Heym Work), "claude" or "chatgpt".
+    # Null for Heym's own Chat tab, other clients and conversations from before it was kept.
+    client: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # The user's own words an integration passed with its first call (`heym_chat`
+    # `user_request`); the first message is then the integration's instruction.
+    first_request: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Set for a conversation shared with a team (Heym Work's Spaces): its members may open it.
     team_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("teams.id", ondelete="SET NULL"), nullable=True, index=True

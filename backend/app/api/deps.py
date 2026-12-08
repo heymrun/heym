@@ -121,6 +121,22 @@ async def get_current_user(
     return user
 
 
+async def get_token_client(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(security_optional),
+) -> str | None:
+    """The app a request's token was issued to (`work` for Heym Work), or None for Heym's own.
+
+    Read from the verified token, with Heym Work's key binding enforced, so a request body can
+    never claim it.
+    """
+    token = _extract_token(request, credentials)
+    if not token:
+        return None
+    claims = await resolve_token_claims(request, token)
+    return claims.client if claims is not None else None
+
+
 async def get_current_user_id(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(security_optional),

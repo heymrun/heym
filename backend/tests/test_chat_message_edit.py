@@ -223,7 +223,6 @@ class TestSendEditedMessage(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["content"], "Second question, rephrased")
         self.assertEqual(kwargs["model"], "gpt-4o")
         self.assertEqual(kwargs["credential_id"], self.credential.id)
-        self.assertFalse(kwargs["should_generate_title"])
         self.assertEqual(conversation.last_model, "gpt-4o")
 
     async def test_editing_the_first_message_of_a_new_chat_titles_it_again(self) -> None:
@@ -238,7 +237,6 @@ class TestSendEditedMessage(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(_deleted_ids(db), {first.id, reply.id})
         self.assertEqual(conversation.title, "Hello there...")
-        self.assertFalse(process_chat.call_args.kwargs["should_generate_title"])
 
     async def test_edit_keeps_the_original_drive_attachment(self) -> None:
         conversation = _conversation(self.user_id)

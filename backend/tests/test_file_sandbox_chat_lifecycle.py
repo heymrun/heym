@@ -378,7 +378,8 @@ class DeleteHookTests(IsolatedAsyncioTestCase):
     async def test_clearing_conversations_deletes_all_workspaces(self) -> None:
         user = SimpleNamespace(id=uuid.uuid4())
         db = MagicMock()
-        db.execute = AsyncMock()
+        # The first read lists running conversations to stop; none here.
+        db.execute = AsyncMock(return_value=MagicMock())
         db.commit = AsyncMock()
         with patch.object(chats, "delete_all_chat_workspaces") as remove:
             await chats.clear_conversations(current_user=user, db=db)

@@ -87,7 +87,12 @@ class A2AOpenCodeSessionTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch.object(chats, "_run_chat_turn", run_chat_turn),
             patch.object(chats, "_finish_worker_state", AsyncMock()),
-            patch.object(chats, "registry", MagicMock(create_task=AsyncMock(), finish=AsyncMock())),
+            patch.object(
+                chats,
+                "registry",
+                MagicMock(create_task=AsyncMock(), finish=AsyncMock(), publish=AsyncMock()),
+            ),
+            patch.object(chats, "_start_intent_title", MagicMock()) as start_title,
         ):
             with self.assertRaises(AgentError):
                 # The fake session returns no assistant message, so the turn ends with AgentError.
@@ -104,3 +109,5 @@ class A2AOpenCodeSessionTests(unittest.IsolatedAsyncioTestCase):
         # `_run_chat_turn` passes conv_id to resolve_model_binding(session_id=...) and to
         # ChatBuildSession(llm_session_id=...), so the OpenCode session is the context id.
         self.assertEqual(seen["conv_id"], str(conversation.id))
+        # The title call is named after the same conversation, its OpenCode session too.
+        self.assertEqual(start_title.call_args.args[0], str(conversation.id))

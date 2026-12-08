@@ -52,6 +52,15 @@ def build_chat_mcp_tool() -> MCPTool:
                         "language. Include everything it needs in one message."
                     ),
                 ),
+                "user_request": MCPToolInputProperty(
+                    type="string",
+                    description=(
+                        "Optional. The user's own words that led to this call, verbatim and in "
+                        "their language, when you have them. Heym names the conversation "
+                        "after them and shows them as its original request. Leave it out "
+                        "when you are acting on your own."
+                    ),
+                ),
                 "conversation_id": MCPToolInputProperty(
                     type="string",
                     description=(
@@ -92,6 +101,21 @@ def normalize_chat_arguments(arguments: dict) -> tuple[str, uuid.UUID | None]:
         raise AgentError("`conversation_id` must be a UUID.") from exc
 
 
+def normalize_user_request(arguments: dict) -> str | None:
+    """The optional `user_request`: the user's own words, or None when not given."""
+    raw = arguments.get("user_request")
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise AgentError("`user_request` must be a string.")
+    text = raw.strip()
+    if len(text) > _MAX_MCP_CHAT_MESSAGE_LENGTH:
+        raise AgentError(
+            f"`user_request` is too long (max {_MAX_MCP_CHAT_MESSAGE_LENGTH} characters)."
+        )
+    return text or None
+
+
 def wants_form_wait(arguments: dict) -> bool:
     """Whether a `heym_chat` call asked to wait for the conversation's credential forms."""
     return arguments.get("wait_for_credential_form") is True
@@ -115,6 +139,7 @@ async def run_chat_tool(
     from app.api.chats import MCP_CONVERSATION_SOURCE
 
     message, conversation_id = normalize_chat_arguments(arguments)
+    user_request = normalize_user_request(arguments)
     if conversation_id is not None and wants_form_wait(arguments):
         # Fail on a broken configuration before waiting minutes for a form.
         await resolve_agent_llm(db, user_id, settings)
@@ -138,6 +163,7 @@ async def run_chat_tool(
             public_base_url=public_base_url,
             source=MCP_CONVERSATION_SOURCE,
             client=client,
+            user_request=user_request,
         ),
         on_progress=on_progress,
         db=db,

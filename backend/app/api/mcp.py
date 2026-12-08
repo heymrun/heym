@@ -87,6 +87,8 @@ from app.services.k8s_credentials.store import CredentialUnavailableError
 from app.services.mcp_elicitation import (
     MCP_SESSION_HEADER,
     MCPClientChannel,
+    client_label,
+    decode_client_label,
     decode_client_session,
     elicitation_modes,
     encode_client_session,
@@ -306,7 +308,10 @@ async def _send_legacy_sse_jsonrpc_response(
 
     progress = MCPProgress(_mcp_progress_token(msg), send_progress, message=_progress_message(msg))
     client = MCPClientChannel(
-        mcp_sse_channels.elicitation_modes(session_token), send_progress, progress=progress
+        mcp_sse_channels.elicitation_modes(session_token),
+        send_progress,
+        progress=progress,
+        client=mcp_sse_channels.client_label(session_token),
     )
     async with async_session_maker() as bg_db:
         try:
@@ -344,6 +349,7 @@ def _stream_mcp_jsonrpc_response(
     msg: MCPJSONRPCRequest,
     operation: Callable[[MCPClientChannel], Awaitable[dict[str, Any]]],
     client_elicitation_modes: frozenset[str] = frozenset(),
+    client_name: str | None = None,
 ) -> StreamingResponse:
     async def event_generator() -> AsyncGenerator[str, None]:
         queue: asyncio.Queue[str | None] = asyncio.Queue()
@@ -358,7 +364,9 @@ def _stream_mcp_jsonrpc_response(
             _mcp_progress_token(msg), send_progress, message=_progress_message(msg)
         )
         # Requests to the client, such as an elicitation, travel on this call's stream.
-        client = MCPClientChannel(client_elicitation_modes, send_progress, progress=progress)
+        client = MCPClientChannel(
+            client_elicitation_modes, send_progress, progress=progress, client=client_name
+        )
 
         async def worker() -> None:
             try:
@@ -518,6 +526,7 @@ def _initialize_response(request: Request, msg: MCPJSONRPCRequest) -> dict[str, 
     modes = elicitation_modes(msg.params.get("capabilities"))
     if session_token:
         mcp_sse_channels.set_elicitation_modes(session_token, modes)
+        mcp_sse_channels.set_client_label(session_token, client_label(msg.params.get("clientInfo")))
     requested = msg.params.get("protocolVersion")
     result = MCPInitializeResult(protocolVersion=negotiate_protocol_version(requested))
     client_info = msg.params.get("clientInfo")
@@ -548,6 +557,7 @@ def _with_client_session(
         user_id=user_id,
         server_id=server_id,
         modes=elicitation_modes(msg.params.get("capabilities")),
+        client=client_label(msg.params.get("clientInfo")),
     )
     return JSONResponse(response, headers={MCP_SESSION_HEADER: token})
 
@@ -556,6 +566,15 @@ def _streamable_elicitation_modes(
     request: Request, *, user_id: uuid.UUID, server_id: uuid.UUID | None
 ) -> frozenset[str]:
     return decode_client_session(
+        request.headers.get(MCP_SESSION_HEADER), user_id=user_id, server_id=server_id
+    )
+
+
+def _streamable_client_name(
+    request: Request, *, user_id: uuid.UUID, server_id: uuid.UUID | None
+) -> str | None:
+    """The client ("claude", "chatgpt") the session id this request carries names."""
+    return decode_client_label(
         request.headers.get(MCP_SESSION_HEADER), user_id=user_id, server_id=server_id
     )
 
@@ -1916,6 +1935,7 @@ async def mcp_sse_post_endpoint(
             client_elicitation_modes=_streamable_elicitation_modes(
                 request, user_id=mcp_user.id, server_id=None
             ),
+            client_name=_streamable_client_name(request, user_id=mcp_user.id, server_id=None),
         )
 
     response = await _run_mcp_protocol_limited_with_session(

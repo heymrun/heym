@@ -202,7 +202,6 @@ class DashboardChatConcurrencyRaceTests(unittest.IsolatedAsyncioTestCase):
                         "gpt-4o",
                         [],
                         "http://localhost",
-                        False,
                     )
                 )
                 _chat_tasks[conv_id] = previous
@@ -788,7 +787,6 @@ class DashboardChatConcurrencyRaceTests(unittest.IsolatedAsyncioTestCase):
                     model="gpt-4o",
                     attachments=[],
                     public_base_url="http://localhost:10105",
-                    should_generate_title=False,
                 )
 
             # Invariants on real PostgreSQL:
@@ -837,7 +835,6 @@ class DashboardChatConcurrencyRaceTests(unittest.IsolatedAsyncioTestCase):
                     model="gpt-4o",
                     attachments=[],
                     public_base_url="http://localhost:10105",
-                    should_generate_title=False,
                 )
 
             # Invariants on real PostgreSQL after current worker failure:

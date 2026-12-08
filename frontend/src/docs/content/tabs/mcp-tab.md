@@ -154,6 +154,7 @@ LLM and Agent nodes in a workflow `heym_chat` builds run on this credential and 
 | Argument | Required | Description |
 |----------|----------|-------------|
 | `message` | Yes | The instruction or question, in natural language. |
+| `user_request` | No | Your own words that led to the call, verbatim. On the first call of a conversation, Heym names the conversation after them, in their language, and Heym Work shows them as its original request. Without it, the conversation is named after `message`, with technical prefixes such as `READ ONLY` or `DEBUG` left out. |
 | `conversation_id` | No | A `conversation_id` from a previous `heym_chat` result, to continue that thread. |
 | `wait_for_credential_form` | No | With `conversation_id`: wait until the user saves or declines the credential form the thread opened, then send `message`. |
 

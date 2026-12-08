@@ -75,7 +75,12 @@ class AgentChatTurnTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch.object(chats, "_run_chat_turn", run_chat_turn),
             patch.object(chats, "_finish_worker_state", AsyncMock()),
-            patch.object(chats, "registry", MagicMock(create_task=AsyncMock(), finish=AsyncMock())),
+            patch.object(
+                chats,
+                "registry",
+                MagicMock(create_task=AsyncMock(), finish=AsyncMock(), publish=AsyncMock()),
+            ),
+            patch.object(chats, "_start_intent_title", MagicMock()),
             patch.object(chats, "_saved_workflow_links", AsyncMock(return_value=())),
             patch.object(chats, "_saved_eval_suite_links", AsyncMock(return_value=())),
         ):

@@ -13,7 +13,6 @@ def _turn(author: uuid.UUID | None) -> chats.ChatTurn:
         credential_id=uuid.uuid4(),
         model="m",
         attachments=[],
-        should_generate_title=False,
         author_id=author,
     )
 

@@ -66,12 +66,16 @@ class ConversationResponse(BaseModel):
     id: uuid.UUID
     title: str
     source: str = "chat"
+    # Who started it: "work" (Heym Work), "claude" or "chatgpt"; None when unknown.
+    client: str | None = None
     team_id: uuid.UUID | None = None
     is_pinned: bool
     is_running: bool
     has_unread: bool
     created_at: datetime
     updated_at: datetime
+    # Search only: the message text around the first match, when the title did not match.
+    match_snippet: str | None = None
 
     _normalize_source = field_validator("source", mode="before")(_coerce_source)
 
@@ -130,10 +134,18 @@ class QueuedMessageResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class FirstRequest(BaseModel):
+    """What a conversation started with: a person's words, or an integration's instruction."""
+
+    text: str
+    kind: Literal["user", "integration"]
+
+
 class ConversationDetailResponse(BaseModel):
     id: uuid.UUID
     title: str
     source: str = "chat"
+    client: str | None = None
     team_id: uuid.UUID | None = None
     is_pinned: bool
     is_running: bool
@@ -144,6 +156,8 @@ class ConversationDetailResponse(BaseModel):
     updated_at: datetime
     messages: list[MessageResponse]
     queued_messages: list[QueuedMessageResponse] = Field(default_factory=list)
+    # None when nothing was recorded; older conversations are not guessed.
+    first_request: FirstRequest | None = None
 
     _normalize_source = field_validator("source", mode="before")(_coerce_source)
 
