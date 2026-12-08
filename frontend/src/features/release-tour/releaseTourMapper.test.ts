@@ -385,7 +385,6 @@ describe("shipped release registry", () => {
       "history-rerun-bar",
       "heym-board-reads",
       "run-history-encryption",
-      "mail-send",
     ]);
   });
 
@@ -399,7 +398,7 @@ describe("shipped release registry", () => {
     );
 
     expect(tours.map((tour) => tour.tourVisual)).toContain("history-rerun-bar");
-    expect(tours.map((tour) => tour.tourVisual)).toContain("mail-send");
+    expect(tours.map((tour) => tour.tourVisual)).toContain("clarify-knowledge-bases");
     expect(tours.map((tour) => tour.tourVisual)).toContain("heym-board-reads");
     expect(tours.map((tour) => tour.tourVisual)).toContain("mcp-oauth-login");
     expect(tours.map((tour) => tour.tourVisual)).toContain("run-history-encryption");

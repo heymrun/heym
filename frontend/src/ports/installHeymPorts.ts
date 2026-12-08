@@ -2,6 +2,7 @@ import type { App } from "vue";
 import type { Router } from "vue-router";
 import axios from "axios";
 
+import CreateVectorStoreDialog from "@/components/VectorStores/CreateVectorStoreDialog.vue";
 import { useClarifyDataTables } from "@/composables/useClarifyDataTables";
 import { useInteractiveVoice } from "@/composables/useInteractiveVoice";
 import { useTextToSpeech } from "@/composables/useTextToSpeech";
@@ -14,7 +15,7 @@ import {
   voicePortKey,
   type ChatUploadedFile,
 } from "@/ports";
-import { credentialsApi, filesApi, getErrorDetail, hitlApi, workflowApi } from "@/services/api";
+import { credentialsApi, filesApi, getErrorDetail, hitlApi, vectorStoresApi, workflowApi } from "@/services/api";
 
 async function uploadChatFile(file: File): Promise<ChatUploadedFile> {
   try {
@@ -45,7 +46,12 @@ export function installHeymPorts(app: App, router: Router): void {
     },
   });
   app.provide(voicePortKey, { useTextToSpeech, useInteractiveVoice });
-  app.provide(clarifyPortKey, { useClarifyDataTables });
+  app.provide(clarifyPortKey, {
+    useClarifyDataTables,
+    getVectorStore: (id) => vectorStoresApi.get(id),
+    vectorStoreDialog: CreateVectorStoreDialog,
+    canCreateVectorStore: () => true,
+  });
   app.provide(credentialsPortKey, credentialsApi);
   app.provide(chatFilesPortKey, { upload: uploadChatFile });
   app.provide(agentMemoryPortKey, { workflowApi, getErrorDetail });

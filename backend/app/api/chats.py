@@ -31,7 +31,10 @@ from app.api.ai_assistant import (
 )
 from app.api.chat_build import ChatBuildSession
 from app.api.chat_files import ChatFileTools
-from app.api.chat_knowledge_bases import knowledge_bases_prompt_block
+from app.api.chat_knowledge_bases import (
+    knowledge_base_clarification_prompt,
+    knowledge_bases_prompt_block,
+)
 from app.api.chat_work import ChatWorkTools
 from app.api.deps import get_current_user, get_current_user_id, get_db
 from app.api.workflows import get_workflow_for_user
@@ -324,6 +327,7 @@ async def _assemble_system_prompt_parts(
     *,
     include_attachment_instructions: bool,
     credential_mode: CredentialPromptMode = CredentialPromptMode.ASK_AND_CREATE,
+    allow_knowledge_base_creation: bool = True,
     build_reference: str = "",
     file_rules: str = "",
     conversation_instructions: str = "",
@@ -332,6 +336,10 @@ async def _assemble_system_prompt_parts(
     workflows = await get_workflows_for_user_with_inputs(db, user.id)
     workflows_block = _format_workflows_for_prompt(workflows)
     knowledge_bases_block = await knowledge_bases_prompt_block(db, user.id)
+    if credential_mode is CredentialPromptMode.ASK_AND_CREATE:
+        knowledge_bases_block += knowledge_base_clarification_prompt(
+            allow_create=allow_knowledge_base_creation
+        )
     user_rules = (user.user_rules or "").strip()
     credentials_block = (
         ""
@@ -555,6 +563,7 @@ async def _run_chat_turn(
                 db,
                 include_attachment_instructions=bool(turn.attachments),
                 credential_mode=turn.credential_mode,
+                allow_knowledge_base_creation=turn.build is not None and not turn.build.skill_only,
                 build_reference=build.reference() if build is not None else "",
                 file_rules=files.instructions(),
                 conversation_instructions=(

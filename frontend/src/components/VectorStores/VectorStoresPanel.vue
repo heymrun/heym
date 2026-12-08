@@ -1,25 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
 import { AlertTriangle, ChevronDown, ChevronRight, Copy, Database, File, FileUp, Pencil, Plus, Share2, Trash2, Upload, Users, Workflow, X } from "lucide-vue-next";
-
-import type { CredentialListItem } from "@/types/credential";
 
 import Button from "@/components/ui/Button.vue";
 import Card from "@/components/ui/Card.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import Input from "@/components/ui/Input.vue";
 import Label from "@/components/ui/Label.vue";
-import Select from "@/components/ui/Select.vue";
 import Textarea from "@/components/ui/Textarea.vue";
+import CreateVectorStoreDialog from "@/components/VectorStores/CreateVectorStoreDialog.vue";
 import VectorStoreIngestJobs from "@/components/VectorStores/VectorStoreIngestJobs.vue";
 import VectorStoreShareDialog from "@/components/VectorStores/VectorStoreShareDialog.vue";
 import { onDismissOverlays } from "@/composables/useOverlayBackHandler";
 import { RAG_FORMATS_LINE } from "@/lib/ragFileTypes";
 import { formatDate, formatFileSize } from "@/lib/utils";
 import {
-  credentialsApi,
   vectorStoresApi,
   type DuplicateFile,
+  type VectorStore,
   type VectorStoreListItem,
   type VectorStoreSourceGroup,
 } from "@/services/api";
@@ -44,20 +42,6 @@ const editStoreDescription = ref("");
 const editSaving = ref(false);
 const editError = ref("");
 
-const newStoreName = ref("");
-const newStoreDescription = ref("");
-const newStoreCredentialId = ref("");
-const newStoreCollectionName = ref("");
-const newStoreDbType = ref<"qdrant" | "pgvector">("qdrant");
-const vectorCredentials = ref<CredentialListItem[]>([]);
-const saving = ref(false);
-const createError = ref("");
-
-const dbTypeOptions = [
-  { value: "qdrant", label: "Qdrant" },
-  { value: "pgvector", label: "Postgres (pgvector)" },
-];
-
 const uploadFiles = ref<File[]>([]);
 const uploading = ref(false);
 const uploadError = ref("");
@@ -77,30 +61,6 @@ const expandedSources = ref<Set<string>>(new Set());
 const deletingSource = ref<string | null>(null);
 const deletingItem = ref<string | null>(null);
 
-function credentialBackend(credential: CredentialListItem): string {
-  // Legacy credentials imply their backend by type; a RAG credential names it.
-  if (credential.type === "rag") {
-    return credential.public_fields?.db_type === "pgvector" ? "pgvector" : "qdrant";
-  }
-  return credential.type;
-}
-
-const filteredCredentials = computed(() =>
-  vectorCredentials.value.filter(
-    (c) => credentialBackend(c) === newStoreDbType.value,
-  ),
-);
-
-const credentialOptions = computed(() => {
-  return [
-    { value: "", label: "Select a credential" },
-    ...filteredCredentials.value.map((c) => ({
-      value: c.id,
-      label: c.type === "rag" ? `${c.name} (custom embeddings)` : c.name,
-    })),
-  ];
-});
-
 const unsubDismissOverlays = onDismissOverlays(() => {
   showCreateDialog.value = false;
   showDeleteDialog.value = false;
@@ -110,9 +70,7 @@ const unsubDismissOverlays = onDismissOverlays(() => {
   showItemsDialog.value = false;
 });
 
-onMounted(async () => {
-  await Promise.all([loadVectorStores(), loadCredentials()]);
-});
+onMounted(loadVectorStores);
 
 onUnmounted(() => {
   unsubDismissOverlays();
@@ -127,62 +85,25 @@ async function loadVectorStores(): Promise<void> {
   }
 }
 
-async function loadCredentials(): Promise<void> {
-  const [qdrant, pgvector, rag] = await Promise.all([
-    credentialsApi.listByType("qdrant").catch(() => []),
-    credentialsApi.listByType("pgvector").catch(() => []),
-    credentialsApi.listByType("rag").catch(() => []),
-  ]);
-  vectorCredentials.value = [...qdrant, ...pgvector, ...rag];
+function onStoreCreated(store: VectorStore): void {
+  addOwnedStore(store);
+  showCreateDialog.value = false;
 }
 
-function openCreateDialog(): void {
-  newStoreName.value = "";
-  newStoreDescription.value = "";
-  newStoreCredentialId.value = "";
-  newStoreCollectionName.value = "";
-  newStoreDbType.value = "qdrant";
-  createError.value = "";
-  showCreateDialog.value = true;
-}
-
-function onDbTypeChange(value: string | undefined): void {
-  newStoreDbType.value = value === "pgvector" ? "pgvector" : "qdrant";
-  newStoreCredentialId.value = "";
-}
-
-async function createVectorStore(): Promise<void> {
-  if (!newStoreName.value.trim() || !newStoreCredentialId.value) return;
-
-  saving.value = true;
-  createError.value = "";
-  try {
-    const store = await vectorStoresApi.create({
-      name: newStoreName.value.trim(),
-      description: newStoreDescription.value.trim() || undefined,
-      credential_id: newStoreCredentialId.value,
-      collection_name: newStoreCollectionName.value.trim() || undefined,
-    });
-    vectorStores.value.unshift({
-      id: store.id,
-      name: store.name,
-      description: store.description,
-      collection_name: store.collection_name,
-      created_at: store.created_at,
-      updated_at: store.updated_at,
-      is_shared: false,
-      shared_by: null,
-      stats: store.stats,
-      backend: store.backend,
-      permission: "owner",
-    });
-    showCreateDialog.value = false;
-  } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } };
-    createError.value = err.response?.data?.detail || "Failed to create vector store";
-  } finally {
-    saving.value = false;
-  }
+function addOwnedStore(store: VectorStore): void {
+  vectorStores.value.unshift({
+    id: store.id,
+    name: store.name,
+    description: store.description,
+    collection_name: store.collection_name,
+    created_at: store.created_at,
+    updated_at: store.updated_at,
+    is_shared: false,
+    shared_by: null,
+    stats: store.stats,
+    backend: store.backend,
+    permission: "owner",
+  });
 }
 
 function openDeleteDialog(store: VectorStoreListItem, event: Event): void {
@@ -203,27 +124,14 @@ async function confirmDelete(): Promise<void> {
     deletingStore.value = null;
     deleteWarning.value = result.warning ?? "";
   } catch {
-    createError.value = "Failed to delete vector store";
+    deleteWarning.value = "Failed to delete vector store";
   }
 }
 
 async function cloneVectorStore(store: VectorStoreListItem, event: Event): Promise<void> {
   event.stopPropagation();
   try {
-    const cloned = await vectorStoresApi.clone(store.id);
-    vectorStores.value.unshift({
-      id: cloned.id,
-      name: cloned.name,
-      description: cloned.description,
-      collection_name: cloned.collection_name,
-      created_at: cloned.created_at,
-      updated_at: cloned.updated_at,
-      is_shared: false,
-      shared_by: null,
-      stats: cloned.stats,
-      backend: cloned.backend,
-      permission: "owner",
-    });
+    addOwnedStore(await vectorStoresApi.clone(store.id));
   } catch {
     alert("Failed to clone vector store");
   }
@@ -489,7 +397,7 @@ async function deleteItem(pointId: string): Promise<void> {
           Manage vector stores (Qdrant or Postgres) for RAG workflows
         </p>
       </div>
-      <Button @click="openCreateDialog">
+      <Button @click="showCreateDialog = true">
         <Plus class="w-4 h-4" />
         New Vector Store
       </Button>
@@ -530,7 +438,7 @@ async function deleteItem(pointId: string): Promise<void> {
       <p class="text-muted-foreground mb-6">
         Create a vector store to start using RAG in your workflows
       </p>
-      <Button @click="openCreateDialog">
+      <Button @click="showCreateDialog = true">
         <Plus class="w-4 h-4" />
         Create Vector Store
       </Button>
@@ -650,110 +558,11 @@ async function deleteItem(pointId: string): Promise<void> {
       </Card>
     </div>
 
-    <Dialog
+    <CreateVectorStoreDialog
       :open="showCreateDialog"
-      title="New Vector Store"
       @close="showCreateDialog = false"
-    >
-      <form
-        class="space-y-4"
-        @submit.prevent="createVectorStore"
-      >
-        <div class="space-y-2">
-          <Label for="store-name">Name <span class="text-destructive">*</span></Label>
-          <Input
-            id="store-name"
-            v-model="newStoreName"
-            placeholder="My Vector Store"
-            :disabled="saving"
-          />
-        </div>
-
-        <div class="space-y-2">
-          <Label for="store-description">Description</Label>
-          <Textarea
-            id="store-description"
-            v-model="newStoreDescription"
-            placeholder="Optional description"
-            :rows="2"
-            :disabled="saving"
-          />
-        </div>
-
-        <div class="space-y-2">
-          <Label for="store-dbtype">Database <span class="text-destructive">*</span></Label>
-          <Select
-            id="store-dbtype"
-            :model-value="newStoreDbType"
-            :options="dbTypeOptions"
-            :disabled="saving"
-            @update:model-value="onDbTypeChange"
-          />
-          <p class="text-xs text-muted-foreground">
-            Qdrant uses an external server; Postgres (pgvector) stores vectors in Heym's own database.
-          </p>
-        </div>
-
-        <div class="space-y-2">
-          <Label for="store-credential">Credential <span class="text-destructive">*</span></Label>
-          <Select
-            id="store-credential"
-            v-model="newStoreCredentialId"
-            :options="credentialOptions"
-            :disabled="saving"
-          />
-          <p
-            v-if="filteredCredentials.length === 0"
-            class="text-xs text-amber-500"
-          >
-            No {{ newStoreDbType === "pgvector" ? "Postgres (pgvector)" : "Qdrant" }} credentials found.
-            <a
-              href="/?tab=credentials"
-              class="text-primary hover:underline"
-              @click.prevent="$router.push('/?tab=credentials')"
-            >Create one</a> first.
-          </p>
-        </div>
-
-        <div class="space-y-2">
-          <Label for="store-collection">Collection Name (optional)</Label>
-          <Input
-            id="store-collection"
-            v-model="newStoreCollectionName"
-            placeholder="heym_vs_auto_generated"
-            :disabled="saving"
-          />
-          <p class="text-xs text-muted-foreground">
-            Leave empty for auto-generated name
-          </p>
-        </div>
-
-        <p
-          v-if="createError"
-          class="text-sm text-destructive"
-        >
-          {{ createError }}
-        </p>
-
-        <div class="flex justify-end gap-3 pt-4">
-          <Button
-            variant="outline"
-            type="button"
-            :disabled="saving"
-            @click="showCreateDialog = false"
-          >
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            :loading="saving"
-            :disabled="!newStoreName.trim() || !newStoreCredentialId"
-          >
-            Create
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+      @created="onStoreCreated"
+    />
 
     <Dialog
       :open="showDeleteDialog"

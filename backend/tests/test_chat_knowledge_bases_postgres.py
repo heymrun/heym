@@ -4,6 +4,8 @@ import unittest
 import uuid
 from unittest.mock import MagicMock, patch
 
+from fastapi import HTTPException
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.api import chat_knowledge_bases as chat
@@ -71,7 +73,11 @@ class ChatKnowledgeBaseAccessTests(unittest.IsolatedAsyncioTestCase):
             db.add(
                 TeamMember(team_id=self.team.id, user_id=self.member.id, added_by_id=self.owner.id)
             )
-            db.add(VectorStoreTeamShare(vector_store_id=self.handbook.id, team_id=self.team.id))
+            db.add(
+                VectorStoreTeamShare(
+                    vector_store_id=self.handbook.id, team_id=self.team.id, permission="write"
+                )
+            )
             # A direct share on top of team access must not list the store twice.
             db.add(VectorStoreShare(vector_store_id=self.handbook.id, user_id=self.member.id))
             await db.commit()
@@ -101,7 +107,9 @@ class ChatKnowledgeBaseAccessTests(unittest.IsolatedAsyncioTestCase):
             member_block = await chat.knowledge_bases_prompt_block(db, self.member.id)
             outsider_block = await chat.knowledge_bases_prompt_block(db, self.outsider.id)
 
-        self.assertIn(f"- handbook (id {self.handbook.id}): HR handbook", member_block)
+        self.assertIn(
+            f"- handbook (id {self.handbook.id}, permission write): HR handbook", member_block
+        )
         self.assertNotIn("Policies", member_block)
         self.assertEqual(outsider_block, "")
 
@@ -124,6 +132,34 @@ class ChatKnowledgeBaseAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(documents, {"error": "Knowledge base not found"})
         service.search.assert_not_called()
         service.list_items.assert_not_called()
+
+    async def test_store_detail_refuses_a_revoked_share(self) -> None:
+        service = MagicMock(get_collection_stats=MagicMock(return_value=None))
+        with (
+            patch("app.api.vector_stores.decrypt_config", return_value={}),
+            patch(
+                "app.api.vector_stores.get_vector_store_service_from_config", return_value=service
+            ) as store_service,
+        ):
+            async with AsyncSession(self.engine) as db:
+                details = await chat.vector_stores_api.get_vector_store(
+                    self.policies.id, current_user=self.direct, db=db
+                )
+                self.assertEqual((details.id, details.permission), (self.policies.id, "read"))
+                store_service.reset_mock()
+                await db.execute(
+                    delete(VectorStoreShare).where(
+                        VectorStoreShare.vector_store_id == self.policies.id
+                    )
+                )
+                await db.commit()
+                with self.assertRaises(HTTPException) as refused:
+                    await chat.vector_stores_api.get_vector_store(
+                        self.policies.id, current_user=self.direct, db=db
+                    )
+
+        self.assertEqual(refused.exception.status_code, 404)
+        store_service.assert_not_called()
 
     async def test_a_team_member_searches_through_the_route(self) -> None:
         service = MagicMock()

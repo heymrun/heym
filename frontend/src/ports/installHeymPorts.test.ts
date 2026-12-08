@@ -14,11 +14,12 @@ import {
   voicePortKey,
 } from "@/ports";
 import { installHeymPorts } from "@/ports/installHeymPorts";
-import { credentialsApi, getErrorDetail, hitlApi, workflowApi } from "@/services/api";
+import { credentialsApi, getErrorDetail, hitlApi, vectorStoresApi, workflowApi } from "@/services/api";
 
 vi.mock("@/services/api", () => ({
   credentialsApi: { get: vi.fn(), create: vi.fn(), update: vi.fn() },
   workflowApi: { getAgentMemoryGraph: vi.fn() },
+  vectorStoresApi: { get: vi.fn() },
   getErrorDetail: vi.fn(),
   hitlApi: {
     inbox: vi.fn(async () => ({ items: [], pending_total: 0 })),
@@ -71,10 +72,14 @@ describe("installHeymPorts", () => {
     });
   });
 
-  it("gives clarify cards Heym's data table composable", () => {
+  it("gives clarify cards Heym's data table and vector store calls", async () => {
     const { app } = heymApp();
 
-    expect(app.runWithContext(() => usePort(clarifyPortKey))).toEqual({ useClarifyDataTables });
+    const clarify = app.runWithContext(() => usePort(clarifyPortKey));
+    expect(clarify.useClarifyDataTables).toBe(useClarifyDataTables);
+    expect(clarify.canCreateVectorStore()).toBe(true);
+    await clarify.getVectorStore("store-1");
+    expect(vectorStoresApi.get).toHaveBeenCalledWith("store-1");
   });
 
   it("gives the credential dialog Heym's credentials API", () => {

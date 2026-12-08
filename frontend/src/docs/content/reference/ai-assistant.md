@@ -178,6 +178,12 @@ Pick the new table and press **Submit answers**: the card creates the table, and
 
 The canvas assistant sees table names, descriptions and columns, never rows. It configures workflow nodes from that metadata; add columns in the [DataTable tab](../tabs/datatable-tab.md) or ask [Chat](../tabs/chat-tab.md). Chat and `heym_chat` can inspect rows and directly add or remove columns and insert, update or delete rows on tables you own or have write access to, including team shares. Removing columns and clearing all rows ask for confirmation before deleting data.
 
+### Knowledge bases
+
+When AI Builder needs a knowledge base for a [RAG node](../nodes/rag-node.md), the clarification card offers suitable vector stores you own or can access through a share. For insert, upsert or delete, it offers stores you can write to.
+
+Choose a store or click **Create Vector Store** to open the existing form with the database, credential and optional collection name. After saving, the new store is selected in the card. Click **Submit answers** to continue building with that store.
+
 ## Related
 
 - [Why Heym](../getting-started/why-heym.md) – Natural-language building as the first stage of the agent lifecycle

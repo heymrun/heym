@@ -1,4 +1,4 @@
-import { inject, type InjectionKey } from "vue";
+import { inject, type Component, type InjectionKey } from "vue";
 
 import type {
   CodexDeviceSignInPoll,
@@ -21,6 +21,7 @@ import type {
   AgentMemoryNodeDTO,
 } from "@/types/agentMemory";
 import type { HitlFilter } from "@/types/dashboard";
+import type { ClarifyKnowledgeBase } from "@/types/clarify";
 import type { HITLDecisionPayload, HITLInbox } from "@/types/workflow";
 import type { ClarifyDataTables } from "@/composables/clarifyDataTables";
 import type { InteractiveVoice } from "@/composables/interactiveVoice";
@@ -69,11 +70,13 @@ export interface VoicePort {
 export const voicePortKey: InjectionKey<VoicePort> = Symbol("voicePort");
 
 /**
- * The data tables a clarify card shows and creates. Heym provides its composable; a host builds
- * the same state over its own API with `createClarifyDataTables`.
+ * The data tables and vector stores a clarification card can show or create.
  */
 export interface ClarifyPort {
   useClarifyDataTables: () => ClarifyDataTables;
+  getVectorStore: (id: string) => Promise<ClarifyKnowledgeBase>;
+  vectorStoreDialog: Component;
+  canCreateVectorStore: () => boolean;
 }
 
 export const clarifyPortKey: InjectionKey<ClarifyPort> = Symbol("clarifyPort");

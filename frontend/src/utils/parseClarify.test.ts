@@ -408,3 +408,55 @@ describe("data table options", () => {
     expect(text).toBe("[Plan answers]\n- Which table should the leads go to? → leads_2025");
   });
 });
+
+describe("knowledge base options", () => {
+  const id = "22222222-2222-4222-8222-222222222222";
+  const createdId = "33333333-3333-4333-8333-333333333333";
+  const question: ClarifyQuestion = {
+    id: "rag",
+    text: "Which knowledge base?",
+    type: "single",
+    options: [
+      { label: "Company handbook", knowledgeBase: { id } },
+      { label: "Create Vector Store", createKnowledgeBase: true },
+    ],
+  };
+
+  it("keeps typed options for single choice and drops invalid references", () => {
+    const questions = extractClarifyBlock(clarifyMessage({
+      questions: [
+        question,
+        { ...question, id: "multi", type: "multi" },
+        { ...question, id: "invalid", options: [{ label: "Bad reference", knowledgeBase: { id: "bad" } }] },
+      ],
+    }));
+
+    expect(questions?.[0].options).toEqual(question.options);
+    expect(questions?.[1].options).toEqual([{ label: "Company handbook" }, { label: "Create Vector Store" }]);
+    expect(questions?.[2].options).toEqual([{ label: "Bad reference" }]);
+  });
+
+  it("includes the chosen store ID and uses the saved store name after creation", () => {
+    const answer: ClarifyAnswer = { id: question.id, text: question.text, selected: [], other: "" };
+    expect(serializeAnswers([question], [{
+      ...answer,
+      selected: ["Company handbook"],
+      knowledgeBase: { id, name: "Canonical name" },
+    }])).toContain(`Knowledge base "Canonical name" (id ${id})`);
+    expect(serializeAnswers([question], [{
+      ...answer,
+      selected: ["Create Vector Store"],
+      knowledgeBase: { id: createdId, name: "New policies" },
+    }])).toContain(`Created knowledge base "New policies" (id ${createdId})`);
+  });
+
+  it("does not serialize a model-supplied ID without a matching verified store", () => {
+    const answer: ClarifyAnswer = {
+      id: question.id, text: question.text, selected: ["Company handbook"], other: "",
+    };
+    expect(serializeAnswers([question], [answer])).toContain("(no answer)");
+    expect(serializeAnswers([question], [{
+      ...answer, knowledgeBase: { id: createdId, name: "Some other store" },
+    }])).toContain("(no answer)");
+  });
+});

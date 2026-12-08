@@ -17,6 +17,33 @@ import type { ReleaseEntry } from "@/features/release-tour/releaseTour.types";
  */
 export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
+    releaseId: "2026.42",
+    publishedAt: new Date("2026-12-07T12:00:00Z"),
+    headline: "Knowledge bases in clarification cards",
+    releaseTour: {
+      label: "New in Heym",
+      introTitle: "New in this release",
+      introDescription: "Choose or create a vector store while planning a RAG request.",
+      tourEnabled: false,
+      sectionOrder: ["clarify-knowledge-bases"],
+    },
+    sections: [{
+      id: "clarify-knowledge-bases",
+      title: "Choose a knowledge base",
+      blocks: [{
+        type: "prose",
+        markdown: "Heym Chat, AI Builder and Heym Work Chat offer accessible knowledge bases when a RAG request needs a source. **Create Vector Store** opens the same form as the Vector Stores or Knowledge page. Saving selects the new store in the clarification card so you can submit your answers and continue. AI Assistant replies also use tighter spacing between paragraphs and list items.",
+      }],
+      tour: {
+        description: "Choose an existing knowledge base or create one from the clarification card.",
+        useCases: ["Point a RAG workflow at the company handbook", "Choose a shared store for a policy question", "Create a vector store while planning a new workflow"],
+        tourVisual: "clarify-knowledge-bases",
+        docTarget: { categoryId: "tabs", slug: "vectorstores-tab", title: "Vector Stores" },
+      },
+    }],
+  },
+
+  {
     releaseId: "2026.41",
     publishedAt: new Date("2026-12-03T12:00:00Z"),
     headline: "OAuth Login for remote MCP servers",
@@ -118,28 +145,4 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
       },
     }],
   },
-
-  {
-    releaseId: "2026.37",
-    publishedAt: new Date("2026-11-19T12:00:00Z"),
-    headline: "Gmail Send and Outlook Send",
-    releaseTour: {
-      label: "New in Heym", introTitle: "New in this release",
-      introDescription: "Send email from Gmail and Outlook accounts, without an SMTP password.",
-      tourEnabled: true,
-      sectionOrder: ["mail-send"],
-    },
-    sections: [{
-      id: "mail-send", title: "Gmail Send and Outlook Send",
-      publishedAt: new Date("2026-11-19T12:00:00Z"),
-      blocks: [{ type: "prose", markdown: "Two new nodes send email from the accounts your triggers already read. **Gmail Send** uses a **Gmail (OAuth2)** credential and **Outlook Send** an **Outlook Mail (OAuth2)** credential, so no App Password or SMTP server is needed. Both have every **Send Email** field: To, Cc and Bcc, Subject, a text or HTML Body, and Drive attachments, all with expressions, the expression dialog and agent tool fields. **From** sends as one of the account's addresses, such as a Gmail Send mail as alias or an Outlook shared mailbox; the account's own addresses show as chips under the field. The sent email lands in the account's Sent folder. Outlook credentials connected before this release need one **Reconnect** to allow sending; the node shows a reminder until then. In Heym Work, a flow's **Email sending** connection now lists Gmail and Outlook accounts next to SMTP." }],
-      tour: {
-        description: "Send from a Gmail or Outlook account with the same fields as Send Email, plus From, and no SMTP password.",
-        useCases: ["Answer each support email from the inbox it arrived in", "Send a quote with a Drive PDF from your Microsoft 365 mailbox", "Reply as support@ through a Gmail Send mail as alias"],
-        tourVisual: "mail-send",
-        docTarget: { categoryId: "nodes", slug: "gmail-send-node", title: "Gmail Send" },
-      },
-    }],
-  },
-
 ];
