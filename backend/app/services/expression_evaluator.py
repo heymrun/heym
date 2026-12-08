@@ -1123,6 +1123,41 @@ def build_vars_context(
     return vars_context
 
 
+def _arithmetic_first_preserve_type(
+    workflow_nodes: list[dict[str, Any]], current_node_id: str | None
+) -> bool | None:
+    """The ``preserve_type`` the current node passes to ``resolve_arithmetic_expression``.
+
+    ``set``, ``jsonOutputMapper``, ``variable`` and ``output`` resolve a value with arithmetic
+    after a ``$`` ref through that call before any other path; other nodes give ``None``.
+    """
+    if not current_node_id:
+        return None
+    node = next(
+        (n for n in workflow_nodes if isinstance(n, dict) and n.get("id") == current_node_id),
+        None,
+    )
+    if node is None:
+        return None
+    node_type = node.get("type")
+    if node_type in ("set", "jsonOutputMapper", "variable"):
+        return True
+    if node_type == "output":
+        # Schema values keep their type; the message, used without schema rows, does not.
+        return bool((node.get("data") or {}).get("outputSchema"))
+    return None
+
+
+def _same_json(left: Any, right: Any) -> bool:
+    """Whether two values serialize alike, so True and 1 or 1 and 1.0 stay different."""
+    try:
+        return json.dumps(left, sort_keys=True, default=str) == json.dumps(
+            right, sort_keys=True, default=str
+        )
+    except (TypeError, ValueError):
+        return False
+
+
 class ExpressionEvaluatorService:
     """Evaluate expressions using the workflow executor's existing semantics."""
 
@@ -1151,27 +1186,8 @@ class ExpressionEvaluatorService:
         self.public_base_url = public_base_url
         self.page_params = page_params
 
-    def evaluate(
-        self,
-        expression: str,
-        context: dict[str, Any],
-        *,
-        current_node_id: str | None = None,
-    ) -> ExpressionEvaluateResponse:
-        """Evaluate a unified expression/template string against the provided context."""
-        if len(expression) > EXPRESSION_MAX_LENGTH:
-            raise ExpressionTooLongError(
-                f"Expression length {len(expression)} exceeds maximum {EXPRESSION_MAX_LENGTH}"
-            )
-
-        if expression == "":
-            return ExpressionEvaluateResponse(
-                result="",
-                result_type="string",
-                preserved_type=False,
-                error=None,
-            )
-
+    def _executor(self) -> Any:
+        """A workflow executor carrying this request's credentials, variables and page params."""
         from app.services.workflow_executor import WorkflowExecutor
 
         executor = WorkflowExecutor(
@@ -1186,6 +1202,71 @@ class ExpressionEvaluatorService:
         )
         executor.vars = dict(self.vars_context)
         executor.page_params = dict(self.page_params) if self.page_params is not None else None
+        return executor
+
+    def evaluate(
+        self,
+        expression: str,
+        context: dict[str, Any],
+        *,
+        current_node_id: str | None = None,
+    ) -> ExpressionEvaluateResponse:
+        """Evaluate a unified expression/template string against the provided context.
+
+        At a node whose handler resolves arithmetic first, a value the general path shows
+        differently from a run is replaced by the value the run stores.
+        """
+        response = self._evaluate_general(expression, context, current_node_id=current_node_id)
+        preserve_type = _arithmetic_first_preserve_type(self.workflow_nodes, current_node_id)
+        if preserve_type is None:
+            return response
+        executor = self._executor()
+        if not executor._has_arithmetic(expression):
+            return response
+        try:
+            value = executor.resolve_arithmetic_expression(
+                expression, context, current_node_id, preserve_type=preserve_type
+            )
+        except Exception as exc:  # noqa: BLE001
+            return ExpressionEvaluateResponse(
+                result=None,
+                result_type="null",
+                preserved_type=False,
+                error=str(exc),
+            )
+        if callable(value):
+            value = None
+        if response.error is None and _same_json(response.result, value):
+            return response
+        return ExpressionEvaluateResponse(
+            result=value,
+            result_type=classify_type(value),
+            preserved_type=not isinstance(value, str),
+            error=None,
+        )
+
+    def _evaluate_general(
+        self,
+        expression: str,
+        context: dict[str, Any],
+        *,
+        current_node_id: str | None = None,
+    ) -> ExpressionEvaluateResponse:
+        """Evaluate without knowing how the current node resolves its fields."""
+        if len(expression) > EXPRESSION_MAX_LENGTH:
+            raise ExpressionTooLongError(
+                f"Expression length {len(expression)} exceeds maximum {EXPRESSION_MAX_LENGTH}"
+            )
+
+        if expression == "":
+            return ExpressionEvaluateResponse(
+                result="",
+                result_type="string",
+                preserved_type=False,
+                error=None,
+            )
+
+        executor = self._executor()
         raw_trimmed = expression.strip()
         if "\n" in raw_trimmed or "\r" in raw_trimmed:
             trimmed = raw_trimmed
