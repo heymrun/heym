@@ -53,6 +53,8 @@ class AgentTurnRequest:
     source: str
     client: MCPClientChannel | None = None
     a2a_task_id: uuid.UUID | None = None
+    # MCP: the user's own words that led to the call, when the client passed them.
+    user_request: str | None = None
 
 
 def outcome_of(
@@ -98,4 +100,5 @@ async def run_agent_turn(
         source=request.source,
         on_event=progress.observe if progress is not None else None,
         a2a_task_id=request.a2a_task_id,
+        user_request=request.user_request,
     )

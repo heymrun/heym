@@ -9,12 +9,12 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from threading import Event
-from typing import Any
+from typing import Annotated, Any
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -36,7 +36,7 @@ from app.api.chat_knowledge_bases import (
     knowledge_bases_prompt_block,
 )
 from app.api.chat_work import ChatWorkTools
-from app.api.deps import get_current_user, get_current_user_id, get_db
+from app.api.deps import get_current_user, get_current_user_id, get_db, get_token_client
 from app.api.workflows import get_workflow_for_user
 from app.db.models import (
     LLM_CREDENTIAL_TYPES,
@@ -44,6 +44,7 @@ from app.db.models import (
     DashboardChatQuickPrompts,
     DashboardConversation,
     DashboardMessage,
+    DashboardMessageVersion,
     TeamMember,
     User,
 )
@@ -58,14 +59,20 @@ from app.models.chat_schemas import (
     ConversationResponse,
     ConversationTitleGenerate,
     ConversationUpdate,
+    FirstRequest,
     InstructionsDraftRequest,
     InstructionsDraftResponse,
     MessageCreate,
     MessageResponse,
+    NextPromptRequest,
+    NextPromptResponse,
     QueuedMessageResponse,
     QueuedMessageUpdate,
     QuickPromptsResponse,
     QuickPromptsUpdate,
+    ReplyRegenerate,
+    ReplyRegenerateResponse,
+    ReplyVersionSelect,
     SendMessageResponse,
 )
 from app.services import chat_task_registry as registry
@@ -74,6 +81,14 @@ from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS, stored_attachmen
 from app.services.chat_build_mode import BuildRequest
 from app.services.chat_eval_mode import EVAL_SUITE_SAVED_EVENT
 from app.services.chat_history import INTERRUPTED_TURN_INSTRUCTIONS, messages_for_chat_turn
+from app.services.chat_history_search import (
+    SEARCH_QUERY_MAX_CHARS,
+    first_request_of,
+    match_snippets,
+    normalized_query,
+    title_matches,
+    with_search,
+)
 from app.services.chat_instructions_draft import draft_instructions, draft_prompt
 from app.services.chat_message_edit import (
     EDIT_NOT_FOUND,
@@ -81,8 +96,31 @@ from app.services.chat_message_edit import (
     FORK_POINT_ROLES,
     carried_attachments,
     messages_from_edit,
+    split_attachment_block,
+)
+from app.services.chat_next_prompt import generate_next_prompt, suggestion_context
+from app.services.chat_reply_versions import (
+    REGENERATE_WHILE_RUNNING,
+    REPLY_NOT_FOUND,
+    SWITCH_NOT_LATEST,
+    SWITCH_WHILE_RUNNING,
+    VERSION_NOT_FOUND,
+    EarlierReply,
+    add_version,
+    hidden_markers,
+    keep_shown_version,
+    regenerable_reply,
+    reply_versions,
+    show_version,
+    taken_actions,
+    with_markers,
 )
 from app.services.chat_skill_turn import conversation_skill_names
+from app.services.chat_title import (
+    DEFAULT_CONVERSATION_TITLE,
+    fallback_title,
+    generate_intent_title,
+)
 from app.services.credential_access import get_accessible_credential
 from app.services.credential_catalog import CredentialPromptMode, build_credentials_prompt
 from app.services.credential_setup import CredentialFormTool
@@ -108,13 +146,19 @@ from app.services.mcp_elicitation import MCPClientChannel
 from app.services.prompt_suite_service import owned_suite_name
 from app.services.run_history import record_run_history
 from app.services.streamed_operations import run_ai_operation
+from app.services.work_integration import WORK_CLIENT
 from app.services.workflow_access import user_can_write_workflow
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-DEFAULT_CONVERSATION_TITLE = "New Chat"
-_TITLE_COLUMN_CHARS = 255
+# Conversations Heym Work started (`dashboard_conversations.client`).
+WORK_CONVERSATION_CLIENT = WORK_CLIENT
+# How long a finished turn waits for its conversation's title before it reports done, so open
+# streams receive the title. The title is still saved when it comes later.
+TITLE_WAIT_SECONDS = 8.0
+# How long deleting a conversation waits for its running turn to stop before it deletes.
+DELETE_STOP_WAIT_SECONDS = 10.0
 DEFAULT_QUICK_PROMPTS: list[str] = [
     "List my workflows",
     "Show recent runs",
@@ -137,7 +181,6 @@ class ChatTurn:
     model: str
     # Each attachment as stored, in the order it was attached.
     attachments: list[dict]
-    should_generate_title: bool
     # UI turns open the credential dialog; MCP turns open a Heym page instead.
     credential_mode: CredentialPromptMode = CredentialPromptMode.ASK_AND_CREATE
     # Set when the turn may build (chat build mode); None keeps the classic chat.
@@ -151,6 +194,8 @@ class ChatTurn:
     interrupted: bool = False
     # Who wrote the message; the turn runs as this person (None: the worker's user).
     author_id: uuid.UUID | None = None
+    # Regenerate: the latest reply this turn answers again, as a new version of it.
+    regenerate_of: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -448,6 +493,201 @@ def request_chat_cancel(conv_id: str) -> bool:
     return found
 
 
+async def _stop_turn_before_delete(*conv_ids: str) -> None:
+    """Stop conversations' running turns, as Stop does, and let them finish before deleting.
+
+    Without this the model and its tools kept working (saving and test-running workflows)
+    for a conversation that no longer existed, then failed to save the reply. The cancel
+    event also stops a workflow test run the turn started, at its next node.
+    """
+    running: set[asyncio.Task[None]] = set()
+    for conv_id in conv_ids:
+        task = _chat_tasks.get(conv_id)
+        request_chat_cancel(conv_id)
+        if task is not None and not task.done():
+            running.add(task)
+    if running:
+        await asyncio.wait(running, timeout=DELETE_STOP_WAIT_SECONDS)
+
+
+# The model call naming each new conversation, while it runs.
+_title_tasks: dict[str, "asyncio.Task[None]"] = {}
+
+
+def _start_intent_title(
+    conv_id: str,
+    user_id: uuid.UUID,
+    credential_id: uuid.UUID,
+    model: str,
+    text: str,
+    provisional: str,
+) -> None:
+    """Name the conversation after what `text` asks for, beside its first turn.
+
+    It runs on its own task: stopping the turn does not stop it, and a slow model never
+    holds up the reply.
+    """
+    task = asyncio.create_task(
+        _write_intent_title(conv_id, user_id, credential_id, model, text, provisional)
+    )
+    _title_tasks[conv_id] = task
+
+    def forget(done: "asyncio.Task[None]") -> None:
+        if _title_tasks.get(conv_id) is done:
+            _title_tasks.pop(conv_id, None)
+
+    task.add_done_callback(forget)
+
+
+async def _write_intent_title(
+    conv_id: str,
+    user_id: uuid.UUID,
+    credential_id: uuid.UUID,
+    model: str,
+    text: str,
+    provisional: str,
+) -> None:
+    """Replace the provisional title with the model's, unless the user renamed it meanwhile."""
+    try:
+        async with async_session_maker() as db:
+            credential = await get_accessible_credential(db, credential_id, user_id)
+        if credential is None:
+            return
+        title = await generate_intent_title(credential, user_id, model, text, conv_id)
+        if not title or title == provisional:
+            return
+        async with async_session_maker() as db:
+            result = await db.execute(
+                update(DashboardConversation)
+                .where(
+                    DashboardConversation.id == uuid.UUID(conv_id),
+                    # A rename in between wins: only the title Heym set is replaced.
+                    DashboardConversation.title == provisional,
+                )
+                # Naming a conversation does not move it in the list.
+                .values(title=title, updated_at=DashboardConversation.updated_at)
+            )
+            await db.commit()
+        if result.rowcount:
+            await registry.publish(conv_id, {"type": "title", "title": title})
+    except Exception:  # noqa: BLE001 - a title never breaks a conversation
+        logger.warning("Could not save the title of conversation %s", conv_id, exc_info=True)
+
+
+# Next-message suggestions being asked, by reply id: a request while a finished turn is still
+# asking waits for that answer instead of asking the model again.
+_next_prompt_tasks: dict[str, "asyncio.Task[str | None]"] = {}
+
+
+def _start_next_prompt(
+    conv_id: str,
+    message_id: uuid.UUID,
+    user_id: uuid.UUID,
+    credential_id: uuid.UUID,
+    model: str,
+    *,
+    chat_only: bool = False,
+) -> "asyncio.Task[str | None]":
+    """Ask once for the suggestion after a reply, or join the asking already under way."""
+    key = str(message_id)
+    task = _next_prompt_tasks.get(key)
+    if task is None or task.done():
+        task = asyncio.create_task(
+            _write_next_prompt(conv_id, message_id, user_id, credential_id, model, chat_only)
+        )
+        _next_prompt_tasks[key] = task
+
+        def _forget(done: "asyncio.Task[str | None]") -> None:
+            if _next_prompt_tasks.get(key) is done:
+                _next_prompt_tasks.pop(key, None)
+
+        task.add_done_callback(_forget)
+    return task
+
+
+async def _write_next_prompt(
+    conv_id: str,
+    message_id: uuid.UUID,
+    user_id: uuid.UUID,
+    credential_id: uuid.UUID,
+    model: str,
+    chat_only: bool,
+) -> str | None:
+    """The suggestion after the conversation's latest reply, kept on the reply.
+
+    `chat_only`: a turn that just finished asks only for conversations people read in the
+    Chat tab or Heym Work, not for MCP, A2A, workflow or Space conversations.
+    """
+    try:
+        async with async_session_maker() as db:
+            conv_uuid = uuid.UUID(conv_id)
+            if chat_only:
+                conversation = await db.get(DashboardConversation, conv_uuid)
+                if conversation is None or conversation.source != "chat" or conversation.team_id:
+                    return None
+            messages = await _ordered_messages(db, conv_uuid)
+            if not messages or messages[-1].id != message_id:
+                return None
+            reply = messages[-1]
+            if reply.next_prompt is not None:
+                return reply.next_prompt or None
+            context = suggestion_context(messages)
+            if context is None:
+                return None
+            credential = await get_accessible_credential(db, credential_id, user_id)
+            if credential is None or credential.type not in LLM_CREDENTIAL_TYPES:
+                return None
+            asked_about = reply.content
+        suggestion = await generate_next_prompt(
+            credential, user_id, model, context, session_id=conv_id
+        )
+        if suggestion is None:
+            return None
+        async with async_session_maker() as db:
+            # Only for the answer it read: a regenerate or a version switch clears it.
+            await db.execute(
+                update(DashboardMessage)
+                .where(
+                    DashboardMessage.id == message_id,
+                    DashboardMessage.next_prompt.is_(None),
+                    DashboardMessage.content == asked_about,
+                )
+                .values(next_prompt=suggestion)
+            )
+            await db.commit()
+        return suggestion or None
+    except Exception:  # noqa: BLE001 - a suggestion never breaks the chat
+        logger.warning("Next prompt suggestion failed for conv_id=%s", conv_id, exc_info=True)
+        return None
+
+
+def _suggest_after_worker(
+    conv_id: str, turn: ChatTurn | None, result: ChatTurnResult | None, user_id: uuid.UUID
+) -> None:
+    """After the last turn of a run, ask for the next message while nobody may be watching.
+
+    A reply that finished in the background then shows its suggestion as soon as the chat is
+    opened. Nothing is asked after a stop, a questions card or a turn that saved no reply.
+    """
+    if turn is None or result is None or result.stop_worker or result.paused_for_clarification:
+        return
+    _start_next_prompt(
+        conv_id,
+        result.assistant_message_id,
+        turn.author_id or user_id,
+        turn.credential_id,
+        turn.model,
+        chat_only=True,
+    )
+
+
+async def _wait_for_title(conv_id: str) -> None:
+    """Give a conversation's title a few seconds, so open streams receive it with the reply."""
+    task = _title_tasks.get(conv_id)
+    if task is not None and not task.done():
+        await asyncio.wait({task}, timeout=TITLE_WAIT_SECONDS)
+
+
 async def _notify_turn_event(on_event: Callable[[dict], Awaitable[None]], payload: dict) -> None:
     """Tell an agent client about a stream event; a broken client never stops the turn."""
     try:
@@ -462,9 +702,13 @@ async def _run_chat_turn(
     turn: ChatTurn,
     public_base_url: str,
 ) -> ChatTurnResult:
-    """Stream and persist one assistant turn for a conversation worker."""
+    """Stream and persist one assistant turn for a conversation worker.
+
+    A regenerate turn (`turn.regenerate_of`) answers the request before the latest reply again
+    and saves the answer as that reply's newest version, under the reply's own id.
+    """
     conv_uuid = uuid.UUID(conv_id)
-    assistant_message_id = uuid.uuid4()
+    assistant_message_id = turn.regenerate_of or uuid.uuid4()
     assistant_chunks: list[str] = []
     workflow_context_markers: list[str] = []
     tool_calls_for_message: list[dict] = []
@@ -479,6 +723,8 @@ async def _run_chat_turn(
         session_id=conv_id,
     )
     history: list[dict[str, str]] = []
+    # Regenerate: what the reply's versions already said and did.
+    earlier: EarlierReply | None = None
 
     try:
         async with async_session_maker() as db:
@@ -503,6 +749,14 @@ async def _run_chat_turn(
                 .order_by(DashboardMessage.created_at)
             )
             all_messages = msg_result.scalars().all()
+            if turn.regenerate_of is not None:
+                reply = next((m for m in all_messages if m.id == turn.regenerate_of), None)
+                if reply is None:
+                    await registry.publish(conv_id, {"type": "error", "text": REPLY_NOT_FOUND})
+                    return ChatTurnResult(False, assistant_message_id, stop_worker=True)
+                earlier = EarlierReply.of(reply, await reply_versions(db, reply.id))
+                # The model answers the request again, without the reply it replaces.
+                all_messages = [m for m in all_messages if m.id != reply.id]
             conversation_row = await db.get(DashboardConversation, conv_uuid)
             author_names: dict[uuid.UUID, str] | None = None
             if conversation_row is not None and conversation_row.team_id is not None:
@@ -596,6 +850,10 @@ async def _run_chat_turn(
                     parts,
                     full_system_prompt=parts.full_system_prompt + INTERRUPTED_TURN_INSTRUCTIONS,
                 )
+            if earlier is not None:
+                parts = replace(
+                    parts, full_system_prompt=parts.full_system_prompt + earlier.prompt_block()
+                )
             # A Model Router decision is a blocking model call; keep it off the event loop.
             client, provider, model, trace_context = await asyncio.to_thread(
                 resolve_model_binding,
@@ -627,6 +885,7 @@ async def _run_chat_turn(
                 build=build,
                 files=files,
                 work=work,
+                repeat_guard=earlier,
             ):
                 if chunk.startswith("data: "):
                     try:
@@ -668,19 +927,19 @@ async def _run_chat_turn(
 
             paused_for_clarification = _has_clarify_block(assistant_content)
             saved_at: datetime | None = None
+            reply_fields: dict[str, Any] = {}
             if assistant_content or tool_calls_for_message:
                 # Explicit: the column default is the transaction start, i.e. the turn start.
                 saved_at = datetime.now(timezone.utc)
-                db.add(
-                    DashboardMessage(
-                        id=assistant_message_id,
-                        conversation_id=conv_uuid,
-                        role="assistant",
-                        content=assistant_content,
-                        created_at=saved_at,
-                        tool_calls=tool_calls_for_message or None,
-                        a2a_task_id=turn.a2a_task_id,
-                    )
+                reply_fields = await _store_reply(
+                    db,
+                    turn,
+                    assistant_message_id,
+                    conv_uuid,
+                    assistant_content,
+                    tool_calls_for_message or None,
+                    saved_at,
+                    earlier,
                 )
 
             conv_result = await db.execute(
@@ -692,13 +951,8 @@ async def _run_chat_turn(
                 if paused_for_clarification:
                     conversation.is_running = False
                     conversation.queue_paused_by_message_id = assistant_message_id
-                if turn.should_generate_title and conversation.title == DEFAULT_CONVERSATION_TITLE:
-                    conversation.title = _fallback_title_from_content(turn.content)
-                    await registry.publish(
-                        conv_id,
-                        {"type": "title", "title": conversation.title},
-                    )
             await db.commit()
+            await _wait_for_title(conv_id)
             await registry.publish(
                 conv_id,
                 {
@@ -706,6 +960,7 @@ async def _run_chat_turn(
                     "message_id": str(assistant_message_id),
                     "paused_for_clarification": paused_for_clarification,
                     **_saved_at_field(saved_at),
+                    **reply_fields,
                 },
             )
             return ChatTurnResult(
@@ -749,19 +1004,19 @@ async def _run_chat_turn(
                 if not entry.get("response_summary"):
                     entry["response_summary"] = "Cancelled"
         cancelled_saved_at: datetime | None = None
+        cancelled_fields: dict[str, Any] = {}
         async with async_session_maker() as cancel_db:
             if assistant_content or tool_calls_for_message:
                 cancelled_saved_at = datetime.now(timezone.utc)
-                cancel_db.add(
-                    DashboardMessage(
-                        id=assistant_message_id,
-                        conversation_id=conv_uuid,
-                        role="assistant",
-                        content=assistant_content,
-                        created_at=cancelled_saved_at,
-                        tool_calls=tool_calls_for_message or None,
-                        a2a_task_id=turn.a2a_task_id,
-                    )
+                cancelled_fields = await _store_reply(
+                    cancel_db,
+                    turn,
+                    assistant_message_id,
+                    conv_uuid,
+                    assistant_content,
+                    tool_calls_for_message or None,
+                    cancelled_saved_at,
+                    earlier,
                 )
             conv_result = await cancel_db.execute(
                 select(DashboardConversation).where(DashboardConversation.id == conv_uuid)
@@ -786,9 +1041,52 @@ async def _run_chat_turn(
                 "message_id": str(assistant_message_id),
                 "cancelled": True,
                 **_saved_at_field(cancelled_saved_at),
+                **cancelled_fields,
             },
         )
         raise
+
+
+async def _store_reply(
+    db: AsyncSession,
+    turn: ChatTurn,
+    message_id: uuid.UUID,
+    conv_uuid: uuid.UUID,
+    content: str,
+    tool_calls: list[dict] | None,
+    saved_at: datetime,
+    earlier: EarlierReply | None,
+) -> dict[str, Any]:
+    """Save the turn's reply; returns what `assistant_done` adds about it.
+
+    A regenerated reply becomes the newest version of the reply it answers again. It keeps
+    the workflow and eval suite markers of the earlier versions: those were saved, and later
+    turns find them by these ids.
+    """
+    if turn.regenerate_of is None:
+        db.add(
+            DashboardMessage(
+                id=message_id,
+                conversation_id=conv_uuid,
+                role="assistant",
+                content=content,
+                created_at=saved_at,
+                tool_calls=tool_calls,
+                a2a_task_id=turn.a2a_task_id,
+            )
+        )
+        return {"taken_actions": taken_actions([tool_calls])}
+    reply = await db.get(DashboardMessage, turn.regenerate_of)
+    if reply is None:
+        return {}
+    markers = earlier.markers if earlier is not None else tuple(hidden_markers([reply.content]))
+    position = add_version(db, reply, with_markers(content, markers), tool_calls, saved_at)
+    earlier_lists = earlier.tool_call_lists if earlier is not None else ()
+    return {
+        "version": position,
+        "version_count": position,
+        "taken_actions": taken_actions([*earlier_lists, tool_calls]),
+    }
 
 
 async def _dequeue_next_turn(conv_id: str, item_id: uuid.UUID | None = None) -> ChatTurn | None:
@@ -853,7 +1151,6 @@ async def _dequeue_next_turn(conv_id: str, item_id: uuid.UUID | None = None) -> 
             credential_id=item.credential_id,
             model=item.model,
             attachments=queued_attachments,
-            should_generate_title=False,
             build=queued_build,
             author_id=item.author_user_id,
         )
@@ -907,10 +1204,13 @@ async def _process_chat(
     model: str,
     attachments: list[dict],
     public_base_url: str,
-    should_generate_title: bool,
     build: BuildRequest | None = None,
+    regenerate_of: uuid.UUID | None = None,
 ) -> None:
-    """Background coroutine: streams assistant replies and drains queued messages."""
+    """Background coroutine: streams assistant replies and drains queued messages.
+
+    With `regenerate_of`, the first turn answers the request before that reply again.
+    """
     if not await registry.has_task(conv_id) or not _worker_has_ownership(conv_id):
         return
 
@@ -921,17 +1221,21 @@ async def _process_chat(
         credential_id=credential_id,
         model=model,
         attachments=attachments,
-        should_generate_title=should_generate_title,
         build=build,
+        regenerate_of=regenerate_of,
     )
 
+    last_turn: ChatTurn | None = None
+    result: ChatTurnResult | None = None
     try:
         while turn is not None:
+            last_turn = turn
             result = await _run_chat_turn(conv_id, turn.author_id or user_id, turn, public_base_url)
             if result.stop_worker or result.paused_for_clarification:
                 break
             turn = await _dequeue_next_turn(conv_id)
         await _finish_worker_state(conv_id)
+        _suggest_after_worker(conv_id, last_turn, result, user_id)
         if _worker_has_ownership(conv_id):
             await registry.finish(conv_id)
     except asyncio.CancelledError:
@@ -1000,14 +1304,18 @@ async def _process_chat_queue(
         if turn is not None and first_item_id is not None:
             turn = replace(turn, interrupted=True)
         _queue_interrupt_tasks.discard(asyncio.current_task())
+        last_turn: ChatTurn | None = None
+        result: ChatTurnResult | None = None
         while turn is not None:
             turn_started = True
+            last_turn = turn
             result = await _run_chat_turn(conv_id, turn.author_id or user_id, turn, public_base_url)
             turn_started = False
             if result.stop_worker or result.paused_for_clarification:
                 break
             turn = await _dequeue_next_turn(conv_id)
         await _finish_worker_state(conv_id)
+        _suggest_after_worker(conv_id, last_turn, result, user_id)
         if _worker_has_ownership(conv_id):
             await registry.finish(conv_id)
     except asyncio.CancelledError:
@@ -1068,12 +1376,14 @@ async def _get_or_create_agent_conversation(
     conversation_id: uuid.UUID | None,
     *,
     source: str = MCP_CONVERSATION_SOURCE,
+    client_label: str | None = None,
     for_update: bool = False,
 ) -> tuple[DashboardConversation, bool]:
     """Resolve the conversation an agent turn writes into.
 
     Returns the conversation and whether it was just created, so the caller
-    knows if the turn should also generate a title.
+    knows if the turn should also generate a title. A new conversation records
+    `client_label`, the MCP client that started it ("claude", "chatgpt"), when known.
     """
     if conversation_id is not None:
         query = select(DashboardConversation).where(
@@ -1093,6 +1403,7 @@ async def _get_or_create_agent_conversation(
         user_id=user_id,
         title=DEFAULT_CONVERSATION_TITLE,
         source=source,
+        client=client_label,
     )
     db.add(conversation)
     return conversation, True
@@ -1118,6 +1429,7 @@ async def run_agent_chat_turn(
     source: str = MCP_CONVERSATION_SOURCE,
     on_event: Callable[[dict], Awaitable[None]] | None = None,
     a2a_task_id: uuid.UUID | None = None,
+    user_request: str | None = None,
 ) -> AgentTurnResult:
     """Run one dashboard chat turn for the Heym Agent (MCP `heym_chat` or A2A).
 
@@ -1126,10 +1438,19 @@ async def run_agent_chat_turn(
     `client` lets a credential form open in the user's browser while the turn waits.
     The turn runs as its own task, registered like a Chat tab turn, so Stop in the
     Chat tab and A2A `CancelTask` interrupt it right away.
+
+    On the conversation's first turn, `user_request` (the user's own words, when the
+    client passed them) is kept as its first request and names it; otherwise the
+    integration's `message` does.
     """
     async with async_session_maker() as db:
         conversation, is_new = await _get_or_create_agent_conversation(
-            db, user_id, conversation_id, source=source, for_update=True
+            db,
+            user_id,
+            conversation_id,
+            source=source,
+            client_label=client.client if client is not None else None,
+            for_update=True,
         )
         if conversation.is_running:
             raise AgentError(
@@ -1138,7 +1459,13 @@ async def run_agent_chat_turn(
             )
 
         conv_uuid = conversation.id
-        should_generate_title = is_new or conversation.title == DEFAULT_CONVERSATION_TITLE
+        first_turn = is_new or conversation.title == DEFAULT_CONVERSATION_TITLE
+        title_text = (user_request or message) if first_turn else ""
+        provisional = fallback_title(title_text) if first_turn else DEFAULT_CONVERSATION_TITLE
+        if first_turn and user_request and not conversation.first_request:
+            conversation.first_request = user_request
+        if provisional != DEFAULT_CONVERSATION_TITLE:
+            conversation.title = provisional
         user_message = _build_user_message(message)
         db.add(
             DashboardMessage(
@@ -1169,7 +1496,6 @@ async def run_agent_chat_turn(
         credential_id=credential_id,
         model=model,
         attachments=[],
-        should_generate_title=should_generate_title,
         credential_mode=CredentialPromptMode.ASK_AND_LINK,
         # Agent turns exist only while the agent is enabled, and they always build.
         build=BuildRequest(),
@@ -1178,6 +1504,9 @@ async def run_agent_chat_turn(
         a2a_task_id=a2a_task_id,
     )
     await registry.create_task(conv_id)
+    if provisional != DEFAULT_CONVERSATION_TITLE:
+        await registry.publish(conv_id, {"type": "title", "title": provisional})
+        _start_intent_title(conv_id, user_id, credential_id, model, title_text, provisional)
     turn_task = asyncio.create_task(_run_chat_turn(conv_id, user_id, turn, public_base_url))
     _chat_tasks[conv_id] = turn_task
     cancelled = False
@@ -1284,9 +1613,14 @@ async def _saved_workflow_links(
 async def list_conversations(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    q: Annotated[str | None, Query(max_length=SEARCH_QUERY_MAX_CHARS)] = None,
 ) -> ConversationListResponse:
-    """List all conversations for the current user, pinned first then newest."""
-    result = await db.execute(
+    """List the current user's conversations, pinned first then newest.
+
+    With `q`, only those whose title or the visible text of a message contains it; a
+    conversation found by a message carries a snippet of it.
+    """
+    query = (
         select(DashboardConversation)
         .where(DashboardConversation.user_id == current_user.id)
         # Never list a Heym node's chat without history, nor a Space's shared conversation.
@@ -1300,10 +1634,16 @@ async def list_conversations(
             DashboardConversation.updated_at.desc(),
         )
     )
-    conversations = result.scalars().all()
-    return ConversationListResponse(
-        conversations=[ConversationResponse.model_validate(c) for c in conversations]
-    )
+    search = normalized_query(q)
+    if search is not None:
+        query = with_search(query, search)
+    conversations = (await db.execute(query)).scalars().all()
+    items = [ConversationResponse.model_validate(c) for c in conversations]
+    if search is not None:
+        by_message = [item.id for item in items if not title_matches(item.title, search)]
+        snippets = await match_snippets(db, by_message, search)
+        items = [item.model_copy(update={"match_snippet": snippets.get(item.id)}) for item in items]
+    return ConversationListResponse(conversations=items)
 
 
 @router.post("", response_model=ConversationResponse, status_code=status.HTTP_201_CREATED)
@@ -1311,8 +1651,12 @@ async def create_conversation(
     body: ConversationCreate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    token_client: str | None = Depends(get_token_client),
 ) -> ConversationResponse:
-    """Create a conversation; a Space's is shared with a team its creator belongs to."""
+    """Create a conversation; a Space's is shared with a team its creator belongs to.
+
+    One created with Heym Work's token is marked as Work's; the body cannot claim it.
+    """
     shared = body.source == SPACE_CONVERSATION_SOURCE
     if not shared and (body.team_id is not None or body.instructions is not None):
         raise HTTPException(
@@ -1329,6 +1673,7 @@ async def create_conversation(
         user_id=current_user.id,
         title=body.title or DEFAULT_CONVERSATION_TITLE,
         source=body.source,
+        client=WORK_CONVERSATION_CLIENT if token_client == WORK_CLIENT else None,
         team_id=body.team_id,
         instructions=(body.instructions or "").strip() or None,
     )
@@ -1343,7 +1688,18 @@ async def clear_conversations(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Delete the current user's conversations; a Space's shared ones stay with the Space."""
+    """Delete the current user's conversations; a Space's shared ones stay with the Space.
+
+    Running replies stop first, as when one conversation is deleted.
+    """
+    running = await db.execute(
+        select(DashboardConversation.id).where(
+            DashboardConversation.user_id == current_user.id,
+            DashboardConversation.source != SPACE_CONVERSATION_SOURCE,
+            DashboardConversation.is_running.is_(True),
+        )
+    )
+    await _stop_turn_before_delete(*(str(running_id) for running_id in running.scalars().all()))
     await db.execute(
         delete(DashboardConversation).where(
             DashboardConversation.user_id == current_user.id,
@@ -1467,10 +1823,16 @@ async def get_conversation(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
     sorted_messages = sorted(conversation.messages, key=lambda m: m.created_at)
     sorted_queue = sorted(conversation.queue_items, key=lambda item: (item.created_at, item.id))
+    message_responses = [MessageResponse.model_validate(m) for m in sorted_messages]
+    if sorted_messages and sorted_messages[-1].role == "assistant":
+        latest = sorted_messages[-1]
+        versions = await reply_versions(db, latest.id) if latest.version_count else []
+        message_responses[-1] = _latest_reply_response(latest, versions)
     return ConversationDetailResponse(
         id=conversation.id,
         title=conversation.title,
         source=conversation.source,
+        client=conversation.client,
         team_id=conversation.team_id,
         is_pinned=conversation.is_pinned,
         is_running=conversation.is_running,
@@ -1479,9 +1841,17 @@ async def get_conversation(
         last_model=conversation.last_model,
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
-        messages=[MessageResponse.model_validate(m) for m in sorted_messages],
+        messages=message_responses,
         queued_messages=[_queued_message_response(item) for item in sorted_queue],
+        first_request=_first_request_response(conversation, sorted_messages),
     )
+
+
+def _first_request_response(
+    conversation: DashboardConversation, messages: list[DashboardMessage]
+) -> FirstRequest | None:
+    found = first_request_of(conversation, messages)
+    return FirstRequest(text=found.text, kind=found.kind) if found is not None else None
 
 
 @router.put("/{conversation_id}", response_model=ConversationResponse)
@@ -1592,10 +1962,15 @@ async def delete_conversation(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Delete a conversation, its messages and the chat workspace of everyone who wrote in it."""
+    """Delete a conversation, its messages and the chat workspace of everyone who wrote in it.
+
+    A running reply stops first, with the workflow test run it started. Workflows, eval
+    suites, pages and Drive files it saved stay, and so does run history.
+    """
     conversation = await _get_conversation_or_404(
         conversation_id, current_user.id, db, owner_only=True
     )
+    await _stop_turn_before_delete(str(conversation_id))
     authors = await db.execute(
         select(DashboardMessage.author_user_id)
         .where(
@@ -1609,26 +1984,6 @@ async def delete_conversation(
     await db.commit()
     for owner_id in workspace_owners:
         await asyncio.to_thread(delete_chat_workspace, owner_id, conversation_id)
-
-
-def _fallback_title_from_content(content: str) -> str:
-    cleaned = " ".join(content.replace("\n", " ").split())
-    cleaned = cleaned.split("[ATTACHED", maxsplit=1)[0]
-    # Context chips (workflow / run ids) from the Chat UI are not part of the question.
-    cleaned = cleaned.split("[HEYM CONTEXT]", maxsplit=1)[0].strip()
-    if not cleaned:
-        return DEFAULT_CONVERSATION_TITLE
-    title_source = cleaned.strip("\"'`“”‘’")
-    if len(title_source) > 50:
-        word_boundary = title_source.find(" ", 50)
-        # dashboard_conversations.title is VARCHAR(255), "..." included. A long unbroken word
-        # (a signed link, a token) can put the next space past that, so cut at 50 as when
-        # there is no space at all.
-        if word_boundary > _TITLE_COLUMN_CHARS - len("..."):
-            word_boundary = -1
-        title_source = title_source[: word_boundary if word_boundary != -1 else 50]
-    title = title_source.rstrip(".,:;!?")
-    return f"{title}..." if title else DEFAULT_CONVERSATION_TITLE
 
 
 @router.post("/{conversation_id}/title", response_model=ConversationResponse)
@@ -1652,8 +2007,8 @@ async def generate_conversation_title(
     user_message = next((m for m in messages if m.role == "user" and m.content.strip()), None)
     if user_message is None:
         return ConversationResponse.model_validate(conversation)
-    title = _fallback_title_from_content(user_message.content)
-    if title is not None and conversation.title == DEFAULT_CONVERSATION_TITLE:
+    title = fallback_title(user_message.content)
+    if title != DEFAULT_CONVERSATION_TITLE and conversation.title == DEFAULT_CONVERSATION_TITLE:
         conversation.title = title
         await db.commit()
         await db.refresh(conversation)
@@ -1680,7 +2035,7 @@ async def cancel_conversation_stream(
 
 
 async def _resolve_build_request(
-    db: AsyncSession, user_id: uuid.UUID, body: MessageCreate
+    db: AsyncSession, user_id: uuid.UUID, body: MessageCreate | ReplyRegenerate
 ) -> BuildRequest | None:
     """The turn's build mode, after checking that an AI edit target is writable."""
     skill_only = body.allow_skill_write and not body.allow_build
@@ -1907,17 +2262,19 @@ async def send_message(
     # Name a new chat before the model runs, so the list shows the title while it answers.
     named_now = len(existing_messages) == 0 and conversation.title == DEFAULT_CONVERSATION_TITLE
     if named_now:
-        conversation.title = _fallback_title_from_content(content)
+        conversation.title = fallback_title(content)
         named_now = conversation.title != DEFAULT_CONVERSATION_TITLE
+    provisional_title = conversation.title
     await db.commit()
     await db.refresh(message)
-    if named_now:
-        await registry.publish(conv_id_str, {"type": "title", "title": conversation.title})
 
-    should_generate_title = (
-        len(existing_messages) == 0 and conversation.title == DEFAULT_CONVERSATION_TITLE
-    )
     await registry.create_task(conv_id_str)
+    if named_now:
+        # After create_task, which starts this turn's stream afresh.
+        await registry.publish(conv_id_str, {"type": "title", "title": provisional_title})
+        _start_intent_title(
+            conv_id_str, current_user.id, credential.id, body.model, content, provisional_title
+        )
     public_base_url = build_public_base_url(http_request)
 
     task = asyncio.create_task(
@@ -1929,7 +2286,6 @@ async def send_message(
             model=body.model,
             attachments=attachments_data,
             public_base_url=public_base_url,
-            should_generate_title=should_generate_title,
             build=build,
         )
     )
@@ -1940,6 +2296,182 @@ async def send_message(
         status="started",
         user_message=_message_response(message),
     )
+
+
+async def _ordered_messages(db: AsyncSession, conversation_id: uuid.UUID) -> list[DashboardMessage]:
+    result = await db.execute(
+        select(DashboardMessage)
+        .where(DashboardMessage.conversation_id == conversation_id)
+        .order_by(DashboardMessage.created_at, DashboardMessage.id)
+    )
+    return list(result.scalars().all())
+
+
+async def _chat_credential(db: AsyncSession, credential_id: str, user_id: uuid.UUID) -> Any:
+    """An LLM credential the user can use, or the error send_message answers with."""
+    credential = await get_accessible_credential(db, uuid.UUID(credential_id), user_id)
+    if credential is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Credential not found")
+    if credential.type not in LLM_CREDENTIAL_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Credential must be an LLM type (OpenAI, Google, or Custom)",
+        )
+    return credential
+
+
+async def _request_drive_files(
+    db: AsyncSession, user_id: uuid.UUID, request_content: str
+) -> list[dict]:
+    """The Drive files a stored request carried, checked again; inline files stay its text."""
+    files: list[dict] = []
+    for carried in carried_attachments(request_content):
+        if carried.drive_file_id is None:
+            continue
+        data = await _drive_attachment_data(db, user_id, carried.drive_file_id)
+        if data is not None:
+            files.append(data)
+    return files
+
+
+def _latest_reply_response(
+    reply: DashboardMessage, versions: list[DashboardMessageVersion]
+) -> MessageResponse:
+    """The latest reply with the actions its versions took, which Regenerate never repeats."""
+    actions = taken_actions([reply.tool_calls, *(version.tool_calls for version in versions)])
+    return MessageResponse.model_validate(reply).model_copy(update={"taken_actions": actions})
+
+
+@router.post(
+    "/{conversation_id}/messages/{message_id}/regenerate",
+    response_model=ReplyRegenerateResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def regenerate_reply(
+    http_request: Request,
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    body: ReplyRegenerate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ReplyRegenerateResponse:
+    """Answer the latest message again; the earlier answer stays as a version of the reply.
+
+    Only the latest reply can be regenerated, and not while a reply runs. When a version of
+    the reply took actions (ran or saved a workflow, changed a board), the new answer gets
+    read-only tools only, so nothing it did happens twice. The stream carries the new answer
+    under the reply's id.
+    """
+    conversation = await _get_conversation_or_404(
+        conversation_id, current_user.id, db, for_update=True
+    )
+    if conversation.is_running:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=REGENERATE_WHILE_RUNNING)
+    found = regenerable_reply(await _ordered_messages(db, conversation_id), message_id)
+    if isinstance(found, str):
+        code = status.HTTP_404_NOT_FOUND if found == REPLY_NOT_FOUND else status.HTTP_409_CONFLICT
+        raise HTTPException(status_code=code, detail=found)
+    reply, request = found
+    credential = await _chat_credential(db, body.credential_id, current_user.id)
+    build = await _resolve_build_request(db, current_user.id, body)
+    drive_files = await _request_drive_files(db, current_user.id, request.content)
+    keep_shown_version(db, reply)
+    conversation.is_running = True
+    conversation.has_unread = False
+    conversation.queue_paused_by_message_id = None
+    conversation.last_credential_id = credential.id
+    conversation.last_model = body.model
+    await db.commit()
+
+    conv_id_str = str(conversation_id)
+    await registry.create_task(conv_id_str)
+    task = asyncio.create_task(
+        _process_chat(
+            conv_id=conv_id_str,
+            user_id=current_user.id,
+            content=split_attachment_block(request.content)[0],
+            credential_id=credential.id,
+            model=body.model,
+            attachments=drive_files,
+            public_base_url=build_public_base_url(http_request),
+            build=build,
+            regenerate_of=reply.id,
+        )
+    )
+    _chat_tasks[conv_id_str] = task
+    return ReplyRegenerateResponse(
+        conversation_id=conversation_id, message_id=reply.id, status="started"
+    )
+
+
+@router.put(
+    "/{conversation_id}/messages/{message_id}/version",
+    response_model=MessageResponse,
+)
+async def select_reply_version(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    body: ReplyVersionSelect,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    """Show another version of the latest reply; the next message continues from it."""
+    conversation = await _get_conversation_or_404(
+        conversation_id, current_user.id, db, for_update=True
+    )
+    if conversation.is_running:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=SWITCH_WHILE_RUNNING)
+    messages = await _ordered_messages(db, conversation_id)
+    reply = next((m for m in messages if m.id == message_id and m.role == "assistant"), None)
+    if reply is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=REPLY_NOT_FOUND)
+    if messages[-1].id != reply.id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=SWITCH_NOT_LATEST)
+    versions = await reply_versions(db, reply.id)
+    chosen = next((version for version in versions if version.position == body.version), None)
+    if chosen is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=VERSION_NOT_FOUND)
+    show_version(reply, chosen)
+    response = _latest_reply_response(reply, versions)
+    await db.commit()
+    return response
+
+
+@router.post("/{conversation_id}/suggestion", response_model=NextPromptResponse)
+async def suggest_next_prompt(
+    conversation_id: uuid.UUID,
+    body: NextPromptRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> NextPromptResponse:
+    """The message the user is likely to send next, for the composer to offer as grey text.
+
+    Empty while a reply runs, after a questions card, or when the model sees no likely
+    follow-up. Each reply is asked once: the answer is kept on it, and a request while a
+    finished turn is still asking waits for that answer. Nothing is sent: the user takes the
+    suggestion with Tab and sends it.
+    """
+    conversation = await _get_conversation_or_404(conversation_id, current_user.id, db)
+    if conversation.is_running:
+        return NextPromptResponse()
+    messages = await _ordered_messages(db, conversation_id)
+    last = messages[-1] if messages else None
+    if last is None or last.role != "assistant":
+        return NextPromptResponse()
+    if last.next_prompt is not None:
+        return NextPromptResponse(suggestion=last.next_prompt or None, message_id=last.id)
+    if suggestion_context(messages) is None:
+        return NextPromptResponse()
+    credential = await _chat_credential(db, body.credential_id, current_user.id)
+    # Nothing to write: give the connection back while the model answers.
+    await db.commit()
+    # Shielded: a client that leaves does not cancel an answer other readers wait for.
+    suggestion = await asyncio.shield(
+        _start_next_prompt(
+            str(conversation_id), last.id, current_user.id, credential.id, body.model
+        )
+    )
+    return NextPromptResponse(suggestion=suggestion, message_id=last.id)
 
 
 async def _get_queue_item_or_404(

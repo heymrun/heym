@@ -2421,6 +2421,12 @@ class DashboardConversation(Base):
     # tool), "a2a" (an A2A client), "workflow" (a Heym node's Send Chat Message) or
     # "workflow_temp" (the same without chat history: never listed, deleted after its turn).
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="chat")
+    # The app or MCP client that started it: "work" (Heym Work), "claude" or "chatgpt".
+    # Null for Heym's own Chat tab, other clients and conversations from before it was kept.
+    client: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # The user's own words an integration passed with its first call (`heym_chat`
+    # `user_request`); the first message is then the integration's instruction.
+    first_request: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Set for a conversation shared with a team (Heym Work's Spaces): its members may open it.
     team_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("teams.id", ondelete="SET NULL"), nullable=True, index=True
@@ -2479,12 +2485,39 @@ class DashboardMessage(Base):
         nullable=True,
         index=True,
     )
+    # A regenerated reply: the version it shows (1-based) and how many there are. None for a
+    # reply that was never regenerated. Every version is in dashboard_message_versions.
+    version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    version_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The suggested next message after this reply: None until asked, "" when there is none.
+    next_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     conversation: Mapped["DashboardConversation"] = relationship(
         "DashboardConversation",
         back_populates="messages",
         foreign_keys=[conversation_id],
     )
+
+
+class DashboardMessageVersion(Base):
+    """One version of a regenerated reply; the reply's own row holds the version it shows."""
+
+    __tablename__ = "dashboard_message_versions"
+    __table_args__ = (
+        UniqueConstraint("message_id", "position", name="uq_dashboard_message_version"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("dashboard_messages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    tool_calls: Mapped[list | None] = mapped_column(JSONB, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class A2ATask(Base):

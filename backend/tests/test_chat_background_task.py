@@ -139,6 +139,7 @@ class TestSendMessage(unittest.IsolatedAsyncioTestCase):
             patch("app.api.chats.registry.create_task", new_callable=AsyncMock),
             patch("app.api.chats.registry.publish", publish),
             patch("app.api.chats._process_chat", process),
+            patch("app.api.chats._start_intent_title") as start_title,
             patch("asyncio.create_task", side_effect=_close_created_task),
         ):
             await send_message(
@@ -150,7 +151,15 @@ class TestSendMessage(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(conv.title, "Summarize the open runs...")
-        self.assertFalse(process.call_args.kwargs["should_generate_title"])
+        # The model names it beside the turn, from the message, replacing only this title.
+        start_title.assert_called_once_with(
+            str(conv.id),
+            user.id,
+            cred.id,
+            "gpt-4o",
+            "Summarize the open runs",
+            "Summarize the open runs...",
+        )
         publish.assert_awaited_once_with(
             str(conv.id), {"type": "title", "title": "Summarize the open runs..."}
         )
@@ -402,7 +411,6 @@ class TestWorkerOwnershipExceptionCleanup(unittest.IsolatedAsyncioTestCase):
                     model="gpt-4o",
                     attachments=[],
                     public_base_url="http://localhost",
-                    should_generate_title=False,
                 )
 
             # Invariant: Newer worker's state is completely preserved
@@ -436,7 +444,6 @@ class TestWorkerOwnershipExceptionCleanup(unittest.IsolatedAsyncioTestCase):
                     model="gpt-4o",
                     attachments=[],
                     public_base_url="http://localhost",
-                    should_generate_title=False,
                 )
 
             # Invariant: Superseded worker aborts before starting; newer state untouched
@@ -480,7 +487,6 @@ class TestWorkerOwnershipExceptionCleanup(unittest.IsolatedAsyncioTestCase):
                 model="gpt-4o",
                 attachments=[],
                 public_base_url="http://localhost",
-                should_generate_title=False,
             )
 
         # Invariant: Current worker cleans up on failure

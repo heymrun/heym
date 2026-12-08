@@ -29,6 +29,8 @@ import ChatEvalSuiteCards from "@/components/Chat/ChatEvalSuiteCards.vue";
 import ChatMessageEditor from "@/components/Chat/ChatMessageEditor.vue";
 import ChatMessageQueue from "@/components/Chat/ChatMessageQueue.vue";
 import ChatMessageTime from "@/components/Chat/ChatMessageTime.vue";
+import ChatPromptGhost from "@/components/Chat/ChatPromptGhost.vue";
+import ChatReplyVersions from "@/components/Chat/ChatReplyVersions.vue";
 import ReadonlyCanvasPreview from "@/components/Canvas/ReadonlyCanvasPreview.vue";
 import Button from "@/components/ui/Button.vue";
 import ClarifyCard from "@/components/ui/ClarifyCard.vue";
@@ -54,7 +56,9 @@ import { editableMessage, editedMessageContent } from "@/lib/chatMessageEdit";
 import { estimateTokens } from "@/lib/contextEstimator";
 import { markdownToPlainText, renderMarkdown } from "@/lib/markdown";
 import { replyStartedAt } from "@/lib/messageTime";
-import { aiApi, getErrorDetail } from "@/services/api";
+import { aiApi, chatApi, getErrorDetail } from "@/services/api";
+import { canRegenerate } from "@/lib/replyVersions";
+import { useNextPromptSuggestion } from "@/composables/useNextPromptSuggestion";
 import { useChatModelSelection } from "@/composables/useChatModelSelection";
 import { useDictation } from "@/composables/useDictation";
 import { splitAttachmentBlocks } from "@/lib/chatAttachment";
@@ -835,7 +839,81 @@ async function send(): Promise<void> {
   focusInputWhenReady();
 }
 
+// Regenerate and the version switcher of the latest reply.
+const regeneratingReply = ref(false);
+const replyError = ref<string | null>(null);
+const replyBlockedReason = computed((): string | null => {
+  if (isThisConvStreaming.value) return "Wait for the reply to finish, or stop it.";
+  if (!selectedCredentialId.value || !selectedModel.value || modelsLoadFailed.value) {
+    return "Choose a model above first.";
+  }
+  return null;
+});
+
+async function regenerateReply(msg: Message): Promise<void> {
+  if (regeneratingReply.value || replyBlockedReason.value) return;
+  regeneratingReply.value = true;
+  replyError.value = null;
+  try {
+    await chatStore.regenerateReply(
+      props.conversationId,
+      msg.id,
+      selectedCredentialId.value,
+      selectedModel.value,
+    );
+  } catch (error: unknown) {
+    replyError.value = getErrorDetail(error, "The reply could not be regenerated.");
+  } finally {
+    regeneratingReply.value = false;
+  }
+}
+
+async function selectReplyVersion(msg: Message, version: number): Promise<void> {
+  replyError.value = null;
+  try {
+    await chatStore.selectReplyVersion(props.conversationId, msg.id, version);
+  } catch (error: unknown) {
+    replyError.value = getErrorDetail(error, "That version could not be shown.");
+  }
+}
+
+// The next message, offered as grey text once a reply finishes: Tab takes it, Escape drops it.
+const CHAT_INPUT_TEXT_CLASS = "px-0.5 sm:px-1 py-2 sm:py-3 text-sm leading-5 text-left";
+const nextPrompt = useNextPromptSuggestion({
+  conversationId: computed(() => props.conversationId),
+  messages,
+  streaming: isThisConvStreaming,
+  blocked: computed(
+    () =>
+      Boolean(streamState.value.error) ||
+      queuedMessages.value.length > 0 ||
+      editingMessageId.value !== null ||
+      interactiveVoiceOpen.value,
+  ),
+  input,
+  credentialId: selectedCredentialId,
+  model: selectedModel,
+  suggest: chatApi.suggestNextPrompt,
+});
+const { ghost: nextPromptGhost, suggestion: nextPromptSuggestion } = nextPrompt;
+// The field grows to show a whole suggestion, not only the lines the typed text needs.
+const nextPromptHeight = ref<number | null>(null);
+
+function acceptNextPrompt(): void {
+  nextPrompt.accept();
+  nextTick(() => {
+    resizeChatInput();
+    const textarea = chatInputRef.value;
+    textarea?.focus();
+    textarea?.setSelectionRange(input.value.length, input.value.length);
+  });
+}
+
 function onKeydown(e: KeyboardEvent): void {
+  if (nextPrompt.onKeydown(e)) {
+    nextTick(resizeChatInput);
+    return;
+  }
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     send();
@@ -843,6 +921,7 @@ function onKeydown(e: KeyboardEvent): void {
 }
 
 function stopStreaming(): void {
+  nextPrompt.skipNext();
   chatStore.cancelStreaming(props.conversationId);
   nextTick(() => {
     chatInputRef.value?.focus();
@@ -1239,11 +1318,37 @@ onUnmounted(() => {
                 </div>
               </div>
             </div>
+            <!-- The latest reply keeps Regenerate and its versions on the time's line. -->
+            <div
+              v-if="canRegenerate(messages, msgIndex) && !isThisConvStreaming"
+              class="flex flex-wrap items-center gap-x-1"
+            >
+              <ChatMessageTime
+                :created-at="msg.created_at"
+                :replied-from="replyStartedAt(messages, msgIndex)"
+                align="start"
+              />
+              <ChatReplyVersions
+                :message="msg"
+                :blocked-reason="replyBlockedReason"
+                :busy="regeneratingReply"
+                @regenerate="regenerateReply(msg)"
+                @select="(version: number) => selectReplyVersion(msg, version)"
+              />
+            </div>
             <ChatMessageTime
+              v-else
               :created-at="msg.created_at"
               :replied-from="replyStartedAt(messages, msgIndex)"
               :align="msg.role === 'user' ? 'end' : 'start'"
             />
+            <p
+              v-if="replyError && msgIndex === messages.length - 1"
+              class="text-xs text-destructive"
+              role="alert"
+            >
+              {{ replyError }}
+            </p>
           </div>
 
           <UserAvatar
@@ -1505,17 +1610,31 @@ onUnmounted(() => {
         >
           <Paperclip class="w-3.5 h-3.5 sm:w-4 sm:h-4" />
         </button>
-        <textarea
-          ref="chatInputRef"
-          v-model="input"
-          rows="1"
-          placeholder="Type a message..."
-          class="chat-input flex-1 min-w-0 min-h-[36px] sm:min-h-[44px] max-h-40 resize-none bg-transparent border-0 px-0.5 sm:px-1 py-2 sm:py-3 text-sm text-left focus:outline-none focus:ring-0 disabled:opacity-50 touch-manipulation placeholder:text-muted-foreground leading-5"
-          :disabled="!canSendMessage || !selectedCredentialId || !selectedModel || modelsLoadFailed"
-          @keydown="onKeydown"
-          @paste="handlePaste"
-          @input="resizeChatInput"
-        />
+        <div class="relative flex min-w-0 flex-1">
+          <textarea
+            ref="chatInputRef"
+            v-model="input"
+            rows="1"
+            :placeholder="nextPromptGhost ? '' : 'Type a message...'"
+            :aria-describedby="nextPromptGhost ? 'chat-next-prompt-hint' : undefined"
+            :data-heym-inline-edit="nextPromptGhost ? '' : undefined"
+            class="chat-input w-full min-w-0 min-h-[36px] sm:min-h-[44px] max-h-40 resize-none bg-transparent border-0 px-0.5 sm:px-1 py-2 sm:py-3 text-sm text-left focus:outline-none focus:ring-0 disabled:opacity-50 touch-manipulation placeholder:text-muted-foreground leading-5"
+            :style="nextPromptHeight ? { minHeight: `${nextPromptHeight}px` } : undefined"
+            :disabled="!canSendMessage || !selectedCredentialId || !selectedModel || modelsLoadFailed"
+            @keydown="onKeydown"
+            @paste="handlePaste"
+            @input="resizeChatInput"
+          />
+          <ChatPromptGhost
+            :input="input"
+            :ghost="nextPromptGhost"
+            :suggestion="nextPromptSuggestion"
+            hint-id="chat-next-prompt-hint"
+            :text-class="CHAT_INPUT_TEXT_CLASS"
+            @accept="acceptNextPrompt"
+            @fit="(height: number | null) => (nextPromptHeight = height)"
+          />
+        </div>
         <Tooltip
           :label="interactiveVoiceTooltip"
           side="top"

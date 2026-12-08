@@ -15,7 +15,7 @@ class AlembicMigrationGraphTest(unittest.TestCase):
         self.script = ScriptDirectory.from_config(config)
 
     def test_revision_graph_has_one_head(self) -> None:
-        self.assertEqual(self.script.get_heads(), ["166_streamed_operations"])
+        self.assertEqual(self.script.get_heads(), ["169_reply_next_prompt"])
 
     def test_shared_chat_conversations_follows_agent_mcp_login(self) -> None:
         revision = self.script.get_revision("165_shared_chat_conversations")

@@ -37,6 +37,10 @@ URL_MODE = "url"
 MCP_SESSION_HEADER = "Mcp-Session-Id"
 
 _SESSION_TOKEN_TYPE = "mcp_client_session"
+# The MCP clients Heym names in chat history, from what they send in `initialize`.
+CLAUDE_CLIENT = "claude"
+CHATGPT_CLIENT = "chatgpt"
+_KNOWN_CLIENTS = frozenset({CLAUDE_CLIENT, CHATGPT_CLIENT})
 # Heym's own JSON-RPC ids for elicitation requests, so a client's reply finds its request.
 _ELICITATION_ID_PREFIX = "heym-elicit-"
 _FORM_ID_PREFIX = "heym-form-"
@@ -73,8 +77,28 @@ def elicitation_modes(capabilities: object) -> frozenset[str]:
     return modes or frozenset({FORM_MODE})
 
 
+def client_label(client_info: object) -> str | None:
+    """ "claude" or "chatgpt" from `initialize`'s `clientInfo`; None for any other client.
+
+    Claude's apps send names such as `claude-ai` and `claude-code`; ChatGPT's connector sends
+    `openai-mcp`. Nothing else is guessed.
+    """
+    if not isinstance(client_info, dict):
+        return None
+    names = " ".join(str(client_info.get(key) or "") for key in ("name", "title")).lower()
+    if "claude" in names:
+        return CLAUDE_CLIENT
+    if "chatgpt" in names or str(client_info.get("name") or "").lower() == "openai-mcp":
+        return CHATGPT_CLIENT
+    return None
+
+
 def encode_client_session(
-    *, user_id: uuid.UUID, server_id: uuid.UUID | None, modes: frozenset[str]
+    *,
+    user_id: uuid.UUID,
+    server_id: uuid.UUID | None,
+    modes: frozenset[str],
+    client: str | None = None,
 ) -> str:
     """Sign what a client declared into the `Mcp-Session-Id` it sends back on each request.
 
@@ -88,22 +112,43 @@ def encode_client_session(
     }
     if server_id is not None:
         payload["sid"] = str(server_id)
+    if client in _KNOWN_CLIENTS:
+        payload["client"] = client
     return jwt.encode(payload, settings.secret_key, algorithm=settings.jwt_algorithm)
+
+
+def _session_payload(
+    token: str | None, *, user_id: uuid.UUID, server_id: uuid.UUID | None
+) -> dict[str, Any] | None:
+    """The claims of a session id Heym issued to this user on this server, else None."""
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, settings.secret_key, algorithms=[settings.jwt_algorithm])
+    except InvalidTokenError:
+        return None
+    if payload.get("type") != _SESSION_TOKEN_TYPE or payload.get("sub") != str(user_id):
+        return None
+    if payload.get("sid") != (str(server_id) if server_id is not None else None):
+        return None
+    return payload
+
+
+def decode_client_label(
+    token: str | None, *, user_id: uuid.UUID, server_id: uuid.UUID | None
+) -> str | None:
+    """The client ("claude", "chatgpt") a session id names, or None."""
+    payload = _session_payload(token, user_id=user_id, server_id=server_id)
+    client = payload.get("client") if payload is not None else None
+    return client if client in _KNOWN_CLIENTS else None
 
 
 def decode_client_session(
     token: str | None, *, user_id: uuid.UUID, server_id: uuid.UUID | None
 ) -> frozenset[str]:
     """Elicitation modes from a session id Heym issued to this user on this server."""
-    if not token:
-        return frozenset()
-    try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=[settings.jwt_algorithm])
-    except InvalidTokenError:
-        return frozenset()
-    if payload.get("type") != _SESSION_TOKEN_TYPE or payload.get("sub") != str(user_id):
-        return frozenset()
-    if payload.get("sid") != (str(server_id) if server_id is not None else None):
+    payload = _session_payload(token, user_id=user_id, server_id=server_id)
+    if payload is None:
         return frozenset()
     modes = payload.get("elicitation")
     if not isinstance(modes, list):
@@ -119,6 +164,8 @@ class MCPClientChannel:
     send: Callable[[dict[str, Any]], Awaitable[None]]
     # Progress notifications for this call; set by the transports that can deliver them.
     progress: "MCPProgress | None" = field(default=None, compare=False)
+    # The client's name in chat history ("claude", "chatgpt"), when `initialize` said so.
+    client: str | None = None
 
     @property
     def supports_url_elicitation(self) -> bool:

@@ -384,7 +384,6 @@ describe("shipped release registry", () => {
       "mcp-oauth-login",
       "history-rerun-bar",
       "heym-board-reads",
-      "run-history-encryption",
     ]);
   });
 
@@ -401,7 +400,7 @@ describe("shipped release registry", () => {
     expect(tours.map((tour) => tour.tourVisual)).toContain("clarify-knowledge-bases");
     expect(tours.map((tour) => tour.tourVisual)).toContain("heym-board-reads");
     expect(tours.map((tour) => tour.tourVisual)).toContain("mcp-oauth-login");
-    expect(tours.map((tour) => tour.tourVisual)).toContain("run-history-encryption");
+    expect(tours.map((tour) => tour.tourVisual)).toContain("chat-regenerate-next-prompt");
     for (const tour of tours) {
       expect(TOUR_VISUALS[tour.tourVisual], `missing visual for "${tour.tourVisual}"`)
         .toBeDefined();

@@ -8,7 +8,7 @@ import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import { useChatModelSelection } from "@/composables/useChatModelSelection";
 import { pastedFiles, transferFiles, useFileAttachment } from "@/composables/useFileAttachment";
 import { useAuthStore } from "@/stores/auth";
-import { useChatStore, titleFromContent } from "@/stores/chat";
+import { useChatStore } from "@/stores/chat";
 
 const emit = defineEmits<{
   (event: "dismiss"): void;
@@ -189,7 +189,8 @@ async function submit(): Promise<void> {
   const payloads = attachmentPayloads.value;
 
   try {
-    const conversation = await chatStore.createConversation(titleFromContent(text));
+    // Heym names it from the message: at once, then after what it asks for.
+    const conversation = await chatStore.createConversation();
     // sendMessage swallows its own transport errors and clears stream state,
     // so a failure here still leaves a real conversation to navigate to.
     await chatStore.sendMessage(

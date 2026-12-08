@@ -66,12 +66,16 @@ class ConversationResponse(BaseModel):
     id: uuid.UUID
     title: str
     source: str = "chat"
+    # Who started it: "work" (Heym Work), "claude" or "chatgpt"; None when unknown.
+    client: str | None = None
     team_id: uuid.UUID | None = None
     is_pinned: bool
     is_running: bool
     has_unread: bool
     created_at: datetime
     updated_at: datetime
+    # Search only: the message text around the first match, when the title did not match.
+    match_snippet: str | None = None
 
     _normalize_source = field_validator("source", mode="before")(_coerce_source)
 
@@ -112,6 +116,14 @@ class MessageResponse(BaseModel):
     created_at: datetime
     tool_calls: list[ToolCallRecord] | None = None
     author_user_id: uuid.UUID | None = None
+    # A regenerated reply: the version it shows, 1-based, and how many it has.
+    version: int | None = None
+    version_count: int | None = None
+    # The latest reply only: the actions any of its versions took, which Regenerate never
+    # runs again. Empty when it only read.
+    taken_actions: list[str] | None = None
+    # The suggested next message after this reply: None until asked, "" when there is none.
+    next_prompt: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -130,10 +142,18 @@ class QueuedMessageResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class FirstRequest(BaseModel):
+    """What a conversation started with: a person's words, or an integration's instruction."""
+
+    text: str
+    kind: Literal["user", "integration"]
+
+
 class ConversationDetailResponse(BaseModel):
     id: uuid.UUID
     title: str
     source: str = "chat"
+    client: str | None = None
     team_id: uuid.UUID | None = None
     is_pinned: bool
     is_running: bool
@@ -144,6 +164,8 @@ class ConversationDetailResponse(BaseModel):
     updated_at: datetime
     messages: list[MessageResponse]
     queued_messages: list[QueuedMessageResponse] = Field(default_factory=list)
+    # None when nothing was recorded; older conversations are not guessed.
+    first_request: FirstRequest | None = None
 
     _normalize_source = field_validator("source", mode="before")(_coerce_source)
 
@@ -220,6 +242,44 @@ class SendMessageResponse(BaseModel):
     status: Literal["started", "queued"]
     user_message: MessageResponse | None = None
     queued_message: QueuedMessageResponse | None = None
+
+
+class ReplyRegenerate(BaseModel):
+    """Answer the latest message again, keeping the earlier answer as a version."""
+
+    credential_id: str
+    model: str
+    allow_build: bool = Field(
+        default=False,
+        description=(
+            "Chat build mode, as for a new message. When an earlier version of the reply took "
+            "actions, the regenerated reply still only reads."
+        ),
+    )
+    allow_skill_write: bool = False
+    target_workflow_id: uuid.UUID | None = None
+
+
+class ReplyRegenerateResponse(BaseModel):
+    conversation_id: uuid.UUID
+    message_id: uuid.UUID
+    status: Literal["started"]
+
+
+class ReplyVersionSelect(BaseModel):
+    version: int = Field(ge=1, description="The version to show, 1-based.")
+
+
+class NextPromptRequest(BaseModel):
+    credential_id: str
+    model: str
+
+
+class NextPromptResponse(BaseModel):
+    """The suggested next message, or None; `message_id` is the reply it follows."""
+
+    suggestion: str | None = None
+    message_id: uuid.UUID | None = None
 
 
 class QuickPromptsResponse(BaseModel):

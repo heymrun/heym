@@ -177,6 +177,8 @@ class MCPSSEChannelStore:
         self._channels: dict[str, asyncio.Queue[str]] = {}
         # Elicitation modes each session's client declared in `initialize`.
         self._elicitation_modes: dict[str, frozenset[str]] = {}
+        # The client each session's `initialize` named ("claude", "chatgpt").
+        self._client_labels: dict[str, str] = {}
         self._lock = threading.Lock()
 
     def can_register(self) -> bool:
@@ -222,11 +224,23 @@ class MCPSSEChannelStore:
         with self._lock:
             return self._elicitation_modes.get(token, frozenset())
 
+    def set_client_label(self, token: str, label: str | None) -> None:
+        """Remember which client an active session's `initialize` named."""
+        with self._lock:
+            if token in self._channels and label:
+                self._client_labels[token] = label
+
+    def client_label(self, token: str) -> str | None:
+        """The client an active session's `initialize` named, or None."""
+        with self._lock:
+            return self._client_labels.get(token)
+
     def unregister(self, token: str) -> None:
         """Remove the SSE response queue for a session token."""
         with self._lock:
             self._channels.pop(token, None)
             self._elicitation_modes.pop(token, None)
+            self._client_labels.pop(token, None)
 
 
 mcp_sse_channels = MCPSSEChannelStore()

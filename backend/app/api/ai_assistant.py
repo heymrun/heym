@@ -120,6 +120,7 @@ from app.services.background_tasks import spawn_background_task
 from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS, run_attachment
 from app.services.chat_image_input import IMAGE_FIELD_KEYWORDS, image_input
 from app.services.chat_progress import ToolProgress, follow_tool, workflow_draft_message
+from app.services.chat_reply_versions import NOT_RUN_AGAIN, EarlierReply
 from app.services.chat_round_stream import (
     RoundAnswer,
     RoundDraft,
@@ -3664,12 +3665,15 @@ async def stream_dashboard_chat(
     build: "ChatBuildSession | None" = None,
     files: "ChatFileTools | None" = None,
     work: "ChatWorkTools | None" = None,
+    repeat_guard: EarlierReply | None = None,
 ) -> AsyncGenerator[str, None]:
     """Run dashboard chat with tool use: loop non-streaming calls with tools until no tool_calls, then yield final content.
 
     With `build`, the turn may save, test-run and finish workflows (chat build mode).
     With `files`, it may open Drive files in the file sandbox.
     With `work`, it may ask the linked Heym Work.
+    With `repeat_guard`, a regenerated reply whose earlier version took actions is offered
+    read-only tools only, and any other call it makes is refused without running.
     """
     user_id = user.id
     is_reasoning = is_reasoning_model(model)
@@ -3770,6 +3774,8 @@ async def stream_dashboard_chat(
             tools = [*tools, *files.schemas()]
         if work is not None:
             tools = [*tools, *work.schemas()]
+        if repeat_guard is not None:
+            tools = repeat_guard.filter_tools(tools)
         return {
             **base_kwargs,
             "tools": tools,
@@ -4110,6 +4116,32 @@ async def stream_dashboard_chat(
                         run_steps[-1]["execution_time_ms"],
                         status="error",
                     )
+                elif repeat_guard is not None and not repeat_guard.allows(name):
+                    step_label = f"Not run again: {name}"
+                    yield (
+                        "data: "
+                        + json.dumps(
+                            {
+                                "type": "tool_start",
+                                "id": tc.id,
+                                "name": name,
+                                "label": step_label,
+                                "args": {},
+                            }
+                        )
+                        + "\n\n"
+                    )
+                    result = repeat_guard.refusal(name)
+                    run_steps.append(
+                        {
+                            "label": step_label,
+                            "tool": name,
+                            "request": {},
+                            "response_summary": NOT_RUN_AGAIN,
+                            "execution_time_ms": 0.0,
+                        }
+                    )
+                    yield _tool_end_yield(tc.id, NOT_RUN_AGAIN, 0.0, status="cancelled")
                 elif tool_group is not None:
                     step_label = tool_group.step_label(name, args)
                     display_args = tool_group.display_args(name, args)

@@ -59,6 +59,8 @@ class MCPChatBuildTests(unittest.IsolatedAsyncioTestCase):
             patch.object(chats, "_finish_worker_state", AsyncMock()),
             patch.object(chats.registry, "create_task", AsyncMock()),
             patch.object(chats.registry, "finish", AsyncMock()),
+            patch.object(chats.registry, "publish", AsyncMock()),
+            patch.object(chats, "_start_intent_title", MagicMock()),
         ):
             result = await chats.run_agent_chat_turn(
                 user_id=uuid.uuid4(),

@@ -3,6 +3,7 @@ import { nextTick, ref } from "vue";
 import { Pin, PinOff, Pencil, Plug, Network, Trash2, Check, Workflow, X } from "lucide-vue-next";
 
 import type { Conversation } from "@/types/chat";
+import ChatTitleMarquee from "@/components/Chat/ChatTitleMarquee.vue";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -137,12 +138,11 @@ function handleSelect(): void {
         >
       </template>
       <template v-else>
-        <span
-          class="block text-sm truncate leading-5"
+        <ChatTitleMarquee
+          class="text-sm leading-5"
+          :text="conversation.title"
           @dblclick.stop="startEdit"
-        >
-          {{ conversation.title }}
-        </span>
+        />
       </template>
     </div>
 

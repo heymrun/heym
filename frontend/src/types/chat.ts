@@ -78,6 +78,8 @@ export interface Conversation {
    * workflow's Heym node (Send Chat Message). A Heym node's chat without history is never listed.
    */
   source: 'chat' | 'mcp' | 'a2a' | 'workflow' | 'space'
+  /** The app or MCP client that started it; null for Heym's Chat tab and when unknown. */
+  client?: ConversationClient | null
   /** Set when the conversation is shared with a team (Heym Work's Spaces). */
   team_id?: string | null
   is_pinned: boolean
@@ -85,6 +87,19 @@ export interface Conversation {
   has_unread: boolean
   created_at: string
   updated_at: string
+  /** Search results only: message text around the match, when the title did not match. */
+  match_snippet?: string | null
+}
+
+export type ConversationClient = 'work' | 'claude' | 'chatgpt'
+
+/**
+ * What a conversation started with. `integration`: the first message is an integration's
+ * instruction (MCP, A2A, a workflow), not the person's own words.
+ */
+export interface FirstRequest {
+  text: string
+  kind: 'user' | 'integration'
 }
 
 export interface QueuedMessage {
@@ -114,6 +129,32 @@ export interface Message {
   /** Who sent a user message. */
   author_user_id?: string | null
   created_at: string
+  /** A regenerated reply: the version it shows, 1-based, and how many it has. */
+  version?: number | null
+  version_count?: number | null
+  /** The latest reply only: actions its versions took; Regenerate never runs them again. */
+  taken_actions?: string[] | null
+  /** The suggested next message after this reply: null until asked, "" when there is none. */
+  next_prompt?: string | null
+}
+
+/** What `assistant_done` says about the reply it saved. */
+export interface ReplyVersionInfo {
+  version?: number
+  versionCount?: number
+  takenActions?: string[]
+}
+
+export interface ReplyRegenerateResponse {
+  conversation_id: string
+  message_id: string
+  status: 'started'
+}
+
+/** The next message the composer offers as grey text; `message_id` is the reply it follows. */
+export interface NextPromptResponse {
+  suggestion: string | null
+  message_id: string | null
 }
 
 export interface ConversationDetail extends Conversation {
@@ -121,6 +162,8 @@ export interface ConversationDetail extends Conversation {
   last_model: string | null
   messages: Message[]
   queued_messages: QueuedMessage[]
+  /** Null when nothing was recorded; older conversations are not guessed. */
+  first_request?: FirstRequest | null
 }
 
 export interface ConversationCreate {
@@ -160,7 +203,7 @@ export type SSEChunk =
   | { type: 'workflow_created'; workflow: WorkflowPreview; message_id?: string }
   | { type: 'eval_suite_saved'; suite_id: string; suite_name: string; suite_type: 'prompt' | 'agent'; suite_url: string; message_id?: string }
   | { type: 'title'; title: string }
-  | { type: 'assistant_done'; message_id?: string; paused_for_clarification?: boolean; cancelled?: boolean; created_at?: string }
+  | { type: 'assistant_done'; message_id?: string; paused_for_clarification?: boolean; cancelled?: boolean; created_at?: string; version?: number; version_count?: number; taken_actions?: string[] }
   | { type: 'queued_message_created'; queued_message: QueuedMessage }
   | { type: 'queued_message_updated'; queued_message: QueuedMessage }
   | { type: 'queued_message_deleted'; queued_message_id: string }

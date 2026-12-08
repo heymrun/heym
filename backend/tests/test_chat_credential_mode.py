@@ -57,7 +57,6 @@ class ChatSystemPromptCredentialTests(unittest.IsolatedAsyncioTestCase):
             credential_id=uuid.uuid4(),
             model="gpt-4o",
             attachments=[],
-            should_generate_title=False,
         )
 
         self.assertEqual(turn.credential_mode, CredentialPromptMode.ASK_AND_CREATE)
@@ -106,6 +105,8 @@ class MCPChatTurnCredentialModeTests(unittest.IsolatedAsyncioTestCase):
             patch.object(chats, "_finish_worker_state", AsyncMock()),
             patch.object(chats.registry, "create_task", AsyncMock()),
             patch.object(chats.registry, "finish", AsyncMock()),
+            patch.object(chats.registry, "publish", AsyncMock()),
+            patch.object(chats, "_start_intent_title", MagicMock()),
         ):
             await chats.run_agent_chat_turn(
                 user_id=user_id,

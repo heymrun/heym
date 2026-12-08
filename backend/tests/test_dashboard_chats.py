@@ -393,9 +393,14 @@ class TestClearConversations(unittest.IsolatedAsyncioTestCase):
         user = _make_user()
         mock_db = AsyncMock()
 
+        running = MagicMock()
+        running.scalars.return_value.all.return_value = []
+        mock_db.execute.side_effect = [running, MagicMock()]
+
         await clear_conversations(current_user=user, db=mock_db)
 
-        mock_db.execute.assert_awaited_once()
+        # One read for running conversations to stop, then the delete.
+        self.assertEqual(mock_db.execute.await_count, 2)
         mock_db.commit.assert_awaited_once()
 
 
@@ -565,7 +570,7 @@ class TestSendMessageAuth(unittest.IsolatedAsyncioTestCase):
 
 class TestGenerateConversationTitle(unittest.IsolatedAsyncioTestCase):
     async def test_fallback_uses_first_word(self) -> None:
-        from app.api.chats import _fallback_title_from_content
+        from app.services.chat_title import fallback_title as _fallback_title_from_content
 
         self.assertEqual(
             _fallback_title_from_content("Please explain dashboard automation history"),
@@ -573,7 +578,7 @@ class TestGenerateConversationTitle(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_fallback_uses_first_space_after_50_characters(self) -> None:
-        from app.api.chats import _fallback_title_from_content
+        from app.services.chat_title import fallback_title as _fallback_title_from_content
 
         self.assertEqual(
             _fallback_title_from_content(
@@ -583,7 +588,7 @@ class TestGenerateConversationTitle(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_fallback_fits_the_title_column_after_a_long_word(self) -> None:
-        from app.api.chats import _fallback_title_from_content
+        from app.services.chat_title import fallback_title as _fallback_title_from_content
 
         link = "https://reports.example.com/summary.pdf?X-Amz-Signature=" + "a" * 300
         title = _fallback_title_from_content(f"Please summarize the quarterly report {link} now")
@@ -592,7 +597,7 @@ class TestGenerateConversationTitle(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(title), 255)
 
     async def test_fallback_ignores_attachment_metadata(self) -> None:
-        from app.api.chats import _fallback_title_from_content
+        from app.services.chat_title import fallback_title as _fallback_title_from_content
 
         self.assertEqual(
             _fallback_title_from_content("Summarize this\n\n[ATTACHED FILE: report.pdf]\nText"),
@@ -600,7 +605,7 @@ class TestGenerateConversationTitle(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_fallback_ignores_context_block(self) -> None:
-        from app.api.chats import _fallback_title_from_content
+        from app.services.chat_title import fallback_title as _fallback_title_from_content
 
         self.assertEqual(
             _fallback_title_from_content(
