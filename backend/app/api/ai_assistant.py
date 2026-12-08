@@ -60,6 +60,7 @@ from app.api.chat_knowledge_bases import (
     KNOWLEDGE_BASE_TOOL_NAMES,
     KNOWLEDGE_BASE_TOOL_SCHEMAS,
     call_knowledge_base_tool,
+    knowledge_base_clarification_prompt,
     knowledge_base_tool_label,
     knowledge_bases_prompt_block,
     summarize_knowledge_base_tool,
@@ -6049,6 +6050,10 @@ async def workflow_assistant_stream(
                 db, current_user.id, DataTablePromptMode.ASK
             ),
         )
+        system_prompt += await knowledge_bases_prompt_block(
+            db, current_user.id, chat_tools_available=False
+        )
+        system_prompt += knowledge_base_clarification_prompt(allow_create=True)
 
     if is_dashboard_widget_workflow(request.current_workflow):
         system_prompt += DASHBOARD_WIDGET_PROMPT_HINT
@@ -6068,13 +6073,10 @@ async def workflow_assistant_stream(
     system_prompt = _append_execution_log_to_prompt(system_prompt, request.execution_log)
 
     logger.debug(
-        "\n" + "=" * 60 + "\n"
-        "[AI ASSISTANT REQUEST]\n"
-        f"Model: {request.model}\n"
-        f"Ask Mode: {request.ask_mode}\n"
-        f"User Message: {request.message}\n"
-        f"System Prompt Length: {len(system_prompt)} chars\n"
-        f"System Prompt:\n{system_prompt}\n" + "=" * 60
+        "AI assistant request model=%s ask_mode=%s prompt_chars=%d",
+        request.model,
+        request.ask_mode,
+        len(system_prompt),
     )
 
     messages = []
@@ -6203,6 +6205,7 @@ async def dashboard_chat_stream(
             + workflows_block
         )
     system_prompt += await knowledge_bases_prompt_block(db, current_user.id)
+    system_prompt += knowledge_base_clarification_prompt(allow_create=True)
     system_prompt += await build_credentials_prompt(
         db, current_user.id, CredentialPromptMode.ASK_AND_CREATE
     )

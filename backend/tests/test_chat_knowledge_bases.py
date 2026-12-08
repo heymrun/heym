@@ -26,7 +26,12 @@ UPDATED = datetime(2026, 11, 1, tzinfo=timezone.utc)
 
 def _row(name: str, description: str | None = None, grant: str = "owner") -> SimpleNamespace:
     return SimpleNamespace(
-        id=uuid.uuid4(), name=name, description=description, updated_at=UPDATED, grant=grant
+        id=uuid.uuid4(),
+        name=name,
+        description=description,
+        updated_at=UPDATED,
+        grant=grant,
+        permission="owner" if grant == "owner" else "read",
     )
 
 
@@ -71,6 +76,7 @@ class KnowledgeBaseListTests(unittest.IsolatedAsyncioTestCase):
                 "name": "Policies",
                 "description": "Refund and returns policy",
                 "access": "shared",
+                "permission": "read",
                 "updated_at": UPDATED.isoformat(),
             },
         )
@@ -96,7 +102,7 @@ class KnowledgeBaseListTests(unittest.IsolatedAsyncioTestCase):
 class KnowledgeBasePromptBlockTests(unittest.TestCase):
     def _bases(self, count: int, description: str | None = "About things") -> list:
         return [
-            chat.KnowledgeBase(uuid.uuid4(), f"Store {i}", description, "owner", UPDATED)
+            chat.KnowledgeBase(uuid.uuid4(), f"Store {i}", description, "owner", UPDATED, "owner")
             for i in range(count)
         ]
 
@@ -106,7 +112,7 @@ class KnowledgeBasePromptBlockTests(unittest.TestCase):
         block = chat.format_knowledge_bases_for_prompt(bases)
 
         self.assertTrue(block.startswith("\n\nKnowledge bases ("))
-        self.assertIn(f"- Store 0 (id {bases[0].id}): About things", block)
+        self.assertIn(f"- Store 0 (id {bases[0].id}, permission owner): About things", block)
 
     def test_no_knowledge_bases_adds_no_block(self) -> None:
         self.assertEqual(chat.format_knowledge_bases_for_prompt([]), "")
@@ -116,7 +122,7 @@ class KnowledgeBasePromptBlockTests(unittest.TestCase):
 
         block = chat.format_knowledge_bases_for_prompt(bases)
 
-        self.assertIn(f"- Store 0 (id {bases[0].id})\n", block + "\n")
+        self.assertIn(f"- Store 0 (id {bases[0].id}, permission owner)\n", block + "\n")
 
     def test_caps_at_fifty_and_points_at_the_list_tool(self) -> None:
         block = chat.format_knowledge_bases_for_prompt(self._bases(53))
@@ -583,9 +589,37 @@ class SystemPromptBlockTests(unittest.IsolatedAsyncioTestCase):
             )
 
         prompt = parts.full_system_prompt
-        self.assertEqual(parts.knowledge_bases_block, block)
+        self.assertIn(block, parts.knowledge_bases_block)
+        self.assertIn('"createKnowledgeBase":true', parts.knowledge_bases_block)
         self.assertLess(prompt.index("Available workflows"), prompt.index(block))
         self.assertLess(prompt.index(block), prompt.index("## Credentials"))
+
+    async def test_viewer_can_pick_a_knowledge_base_without_a_creation_option(self) -> None:
+        from app.api import chats
+
+        user = SimpleNamespace(id=uuid.uuid4(), user_rules="")
+        with (
+            patch.object(chats, "get_workflows_for_user_with_inputs", AsyncMock(return_value=[])),
+            patch.object(chats, "build_credentials_prompt", AsyncMock(return_value="")),
+            patch.object(chats, "knowledge_bases_prompt_block", AsyncMock(return_value="")),
+        ):
+            parts = await chats._assemble_system_prompt_parts(
+                user,
+                AsyncMock(),
+                include_attachment_instructions=False,
+                allow_knowledge_base_creation=False,
+            )
+
+        self.assertIn('"knowledgeBase":{"id":"<store UUID>"}', parts.full_system_prompt)
+        self.assertNotIn('"createKnowledgeBase":true', parts.full_system_prompt)
+
+    def test_create_option_is_available_even_without_a_matching_store(self) -> None:
+        prompt = chat.knowledge_base_clarification_prompt(allow_create=True)
+
+        self.assertIn('"createKnowledgeBase":true', prompt)
+        self.assertIn("even when no existing store fits", prompt)
+        self.assertIn("only stores with owner or write permission", prompt)
+        self.assertIn("`vectorStoreId`", prompt)
 
 
 if __name__ == "__main__":

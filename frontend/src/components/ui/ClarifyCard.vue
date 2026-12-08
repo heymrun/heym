@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive } from "vue";
+import { computed, nextTick, reactive, shallowRef } from "vue";
 
-import type { ClarifyAnswer, ClarifyOption, ClarifyQuestion } from "@/types/clarify";
+import type { ClarifyAnswer, ClarifyKnowledgeBase, ClarifyOption, ClarifyQuestion } from "@/types/clarify";
 import type { Credential } from "@/types/credential";
 import type { DataTable } from "@/types/dataTable";
 
 import CredentialFormButton from "@/components/Credentials/CredentialFormButton.vue";
 import DataTableOptionDetails from "@/components/DataTable/DataTableOptionDetails.vue";
 import { selectedTableOption } from "@/composables/clarifyDataTables";
+import { useClarifyKnowledgeBases } from "@/composables/clarifyKnowledgeBases";
 import { clarifyPortKey, usePort } from "@/ports";
 
 const props = defineProps<{
@@ -23,7 +24,11 @@ const emit = defineEmits<{
 
 const state = reactive<Record<string, ClarifyAnswer>>({});
 const otherOpen = reactive<Record<string, boolean>>({});
-const tables = usePort(clarifyPortKey).useClarifyDataTables();
+const { useClarifyDataTables, getVectorStore, vectorStoreDialog, canCreateVectorStore } = usePort(clarifyPortKey);
+const tables = useClarifyDataTables();
+const stores = useClarifyKnowledgeBases(getVectorStore);
+const storeDialog = shallowRef<{ question: ClarifyQuestion; option: ClarifyOption; opener: HTMLButtonElement }>();
+const createdStores = reactive(new Map<ClarifyOption, ClarifyKnowledgeBase>());
 // Top-level aliases, so the template unwraps the ref.
 const creatingTables = tables.creating;
 const tableErrors = tables.errors;
@@ -32,8 +37,16 @@ for (const q of props.questions) {
   state[q.id] = { id: q.id, text: q.text, selected: [], other: "", prefill: "" };
 }
 
-function selectSingle(q: ClarifyQuestion, option: ClarifyOption): void {
+function selectSingle(q: ClarifyQuestion, option: ClarifyOption, event?: MouseEvent): void {
   if (props.disabled) return;
+  const createdStore = createdStores.get(option);
+  if (option.createKnowledgeBase && !createdStore) {
+    if (canCreateVectorStore() && event?.currentTarget instanceof HTMLButtonElement) {
+      storeDialog.value = { question: q, option, opener: event.currentTarget };
+    }
+    return;
+  }
+  stores.clear(state[q.id]);
   // A credential saved through another option does not answer this one.
   if (!state[q.id].selected.includes(option.label)) state[q.id].credential = undefined;
   // Single choice and free-text are mutually exclusive: picking a chip clears Other.
@@ -41,7 +54,32 @@ function selectSingle(q: ClarifyQuestion, option: ClarifyOption): void {
   state[q.id].other = "";
   otherOpen[q.id] = false;
   state[q.id].prefill = option.prefill ?? "";
+  state[q.id].knowledgeBase = createdStore;
   tables.select(q, option);
+  if (option.knowledgeBase) void stores.check(state[q.id], option.knowledgeBase.id);
+}
+
+function closeStoreDialog(): void {
+  const opener = storeDialog.value?.opener;
+  storeDialog.value = undefined;
+  void nextTick(() => opener?.focus());
+}
+
+function onStoreCreated(store: ClarifyKnowledgeBase): void {
+  if (!storeDialog.value) return;
+  const { question, option } = storeDialog.value;
+  createdStores.set(option, { id: store.id, name: store.name });
+  selectSingle(question, option);
+  closeStoreDialog();
+}
+
+function visibleOptions(q: ClarifyQuestion): ClarifyOption[] {
+  return (q.options ?? []).filter((option) => !option.createKnowledgeBase || canCreateVectorStore());
+}
+
+function optionLabel(q: ClarifyQuestion, option: ClarifyOption): string {
+  const checked = isSelected(q, option) ? state[q.id].knowledgeBase : undefined;
+  return checked?.name ?? createdStores.get(option)?.name ?? option.label;
 }
 
 function toggleMulti(q: ClarifyQuestion, option: ClarifyOption): void {
@@ -59,6 +97,7 @@ function onOtherFocus(q: ClarifyQuestion): void {
   if (q.type !== "multi") {
     state[q.id].selected = [];
     state[q.id].prefill = "";
+    stores.clear(state[q.id]);
   }
 }
 
@@ -103,7 +142,7 @@ function otherPlaceholder(q: ClarifyQuestion): string {
 }
 
 const canSubmit = computed(() => {
-  if (props.disabled || creatingTables.value) return false;
+  if (props.disabled || creatingTables.value || storeDialog.value || stores.pending.size > 0) return false;
   return props.questions.every((q) => q.optional || isAnswered(q));
 });
 
@@ -145,15 +184,15 @@ function onCredentialSaved(q: ClarifyQuestion, credential: Credential): void {
         class="clarify-options"
       >
         <button
-          v-for="opt in q.options ?? []"
+          v-for="opt in visibleOptions(q)"
           :key="opt.label"
           type="button"
           class="clarify-option"
           :class="{ active: isSelected(q, opt) }"
           :disabled="props.disabled"
-          @click="q.type === 'single' ? selectSingle(q, opt) : toggleMulti(q, opt)"
+          @click="q.type === 'single' ? selectSingle(q, opt, $event) : toggleMulti(q, opt)"
         >
-          {{ opt.label }}
+          {{ optionLabel(q, opt) }}
         </button>
         <button
           type="button"
@@ -199,6 +238,14 @@ function onCredentialSaved(q: ClarifyQuestion, credential: Credential): void {
         :error="tableErrors[q.id]"
       />
 
+      <p
+        v-if="stores.errors[q.id]"
+        class="text-sm text-destructive"
+        role="alert"
+      >
+        {{ stores.errors[q.id] }}
+      </p>
+
       <input
         v-if="q.type === 'text' || otherOpen[q.id]"
         v-model="state[q.id].other"
@@ -210,6 +257,14 @@ function onCredentialSaved(q: ClarifyQuestion, credential: Credential): void {
         @focus="onOtherFocus(q)"
       >
     </div>
+
+    <component
+      :is="vectorStoreDialog"
+      v-if="storeDialog"
+      :open="true"
+      @close="closeStoreDialog"
+      @created="onStoreCreated"
+    />
 
     <button
       type="button"

@@ -2917,7 +2917,8 @@ function visibleMessageText(msg: ChatMessage): string {
 function renderContent(content: string): string {
   const codeBlocks: string[] = [];
   // The newlines around a fence would become <br>s on top of the block's own margin.
-  let result = content.replace(/\n*```(\w+)?\n?([\s\S]*?)```\n*/g, (_match, lang, code) => {
+  const text = content.replace(/\r\n/g, "\n");
+  let result = text.replace(/\n*```(\w+)?\n?([\s\S]*?)```\n*/g, (_match, lang, code) => {
     const language = lang || "json";
     const escapedCode = code.trim()
       .replace(/&/g, "&amp;")
@@ -2929,26 +2930,30 @@ function renderContent(content: string): string {
   });
 
   result = result
+    .replace(/\n(?:[ \t]*\n){2,}/g, "\n\n")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 
+  result = result.replace(/^[-*+] [^\n]+(?:\n(?:[ \t]*\n)?[-*+] [^\n]+)*/gm, (list) => {
+    const items = list.split(/\n(?:[ \t]*\n)?/).map((item) => `<li>${item.slice(2)}</li>`);
+    return `<ul class="md-list">${items.join("")}</ul>`;
+  });
   result = result.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   result = result.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "<em>$1</em>");
   result = result.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
   result = result.replace(/^### (.+)$/gm, '<h4 class="md-h4">$1</h4>');
   result = result.replace(/^## (.+)$/gm, '<h3 class="md-h3">$1</h3>');
   result = result.replace(/^# (.+)$/gm, '<h2 class="md-h2">$1</h2>');
-  result = result.replace(/^- (.+)$/gm, '<li class="md-li">$1</li>');
   result = convertMarkdownTables(result);
 
-  // Kept on their own line so list and heading rules stop before them; the block's margin is the gap.
-  result = result.replace(/\n?(\x00CODEBLOCK\d+\x00)\n?/g, "$1");
+  // Lists and code blocks provide their own margins, so skip line breaks around them.
+  result = result.replace(/(?:\n[ \t]*)*(<ul class="md-list">[^\n]*<\/ul>|\x00CODEBLOCK\d+\x00)(?:[ \t]*\n)*/g, "$1");
+  result = result.replace(/\n/g, "<br>");
   codeBlocks.forEach((block, i) => {
-    result = result.replace(`\x00CODEBLOCK${i}\x00`, block);
+    result = result.replace(`\x00CODEBLOCK${i}\x00`, () => block);
   });
 
-  result = result.replace(/\n/g, "<br>");
   return result;
 }
 </script>
@@ -4889,16 +4894,14 @@ function renderContent(content: string): string {
   margin: 8px 0 4px 0;
 }
 
-.message-content :deep(.md-li) {
-  display: block;
-  padding-left: 16px;
-  position: relative;
+.message-content :deep(.md-list) {
+  margin: 4px 0;
+  padding-inline-start: 1.2em;
+  list-style: disc outside;
 }
 
-.message-content :deep(.md-li)::before {
-  content: "•";
-  position: absolute;
-  left: 4px;
+.message-content :deep(.md-list > li + li) {
+  margin-top: 2px;
 }
 
 .workflow-detected {

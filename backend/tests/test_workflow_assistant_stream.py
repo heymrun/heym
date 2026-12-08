@@ -110,6 +110,7 @@ class WorkflowAssistantCredentialsTests(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=section),
             ) as credentials_prompt,
             patch("app.api.ai_assistant.build_data_tables_prompt", AsyncMock(return_value="")),
+            patch("app.api.ai_assistant.knowledge_bases_prompt_block", AsyncMock(return_value="")),
             patch("app.api.ai_assistant.stream_llm_response", fake_stream_llm_response),
         ):
             response = await workflow_assistant_stream(
@@ -132,10 +133,13 @@ class WorkflowAssistantCredentialsTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
-class WorkflowAssistantDataTablesTests(unittest.IsolatedAsyncioTestCase):
+class WorkflowAssistantResourcesTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.section = "\n\n## Data tables\n\n- `leads` (id `1`, owner). Columns: email string\n"
         self.data_tables_prompt = AsyncMock(return_value=self.section)
+        self.knowledge_block = f"\n\n- Company handbook (id {uuid.uuid4()}, permission read)"
+        self.knowledge_prompt = AsyncMock(return_value=self.knowledge_block)
+        self.debug_log = MagicMock()
         self.user = SimpleNamespace(id=uuid.uuid4(), user_rules=None)
         self.db = AsyncMock()
 
@@ -166,6 +170,8 @@ class WorkflowAssistantDataTablesTests(unittest.IsolatedAsyncioTestCase):
             patch("app.api.ai_assistant._load_installed_plugins", AsyncMock(return_value=[])),
             patch("app.api.ai_assistant.build_credentials_prompt", AsyncMock(return_value="")),
             patch("app.api.ai_assistant.build_data_tables_prompt", self.data_tables_prompt),
+            patch("app.api.ai_assistant.knowledge_bases_prompt_block", self.knowledge_prompt),
+            patch("app.api.ai_assistant.logger.debug", self.debug_log),
             patch("app.api.ai_assistant.stream_llm_response", fake_stream_llm_response),
         ):
             response = await workflow_assistant_stream(
@@ -190,6 +196,18 @@ class WorkflowAssistantDataTablesTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(self.section, prompt)
         self.data_tables_prompt.assert_awaited_once_with(
             self.db, self.user.id, DataTablePromptMode.ASK
+        )
+
+    async def test_builder_prompt_includes_the_user_s_knowledge_bases_and_creation_option(
+        self,
+    ) -> None:
+        prompt = await self._system_prompt(ask_mode=False)
+
+        self.assertIn(self.knowledge_block, prompt)
+        self.assertIn('"createKnowledgeBase":true', prompt)
+        self.assertNotIn("Company handbook", str(self.debug_log.call_args_list))
+        self.knowledge_prompt.assert_awaited_once_with(
+            self.db, self.user.id, chat_tools_available=False
         )
 
     async def test_ask_mode_prompt_has_no_data_tables_section(self) -> None:

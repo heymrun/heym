@@ -198,7 +198,7 @@ def build_mode_instructions(target_name: str | None, target_id: uuid.UUID | None
         "- To fix the workflow, change only what the report shows is wrong and save the "
         "complete workflow again.",
         "- When you need the user (missing information, a credential to create or pick, a data "
-        "table to pick or create, a decision), ask with a heym-clarify block and stop. The "
+        "table to pick or create, a knowledge base, a decision), ask with a heym-clarify block and stop. The "
         "turn resumes after the answers.",
         "- When the test budget is spent, stop and tell the user what still fails and what you "
         "would change.",

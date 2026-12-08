@@ -24,7 +24,7 @@ const CREDENTIAL_TYPES = new Set<string>(Object.keys(CREDENTIAL_TYPE_LABELS));
 const COLUMN_TYPES = new Set<string>(DATA_TABLE_COLUMN_TYPES);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Options arrive as plain strings or `{label, prefill?, create?, edit?, table?, createTable?}` objects.
+// Options arrive as plain strings or objects with a label and optional metadata.
 interface RawClarifyQuestion {
   id: string;
   text: string;
@@ -71,7 +71,7 @@ function parseCreate(value: unknown): ClarifyCredentialRef | undefined {
   return { type: type as CredentialType, name: trimmed };
 }
 
-// An `edit` credential or a `table` option: an object holding a UUID `id`.
+// References to existing resources carry a UUID.
 function parseIdRef(value: unknown): { id: string } | undefined {
   if (!value || typeof value !== "object") return undefined;
   const { id } = value as Record<string, unknown>;
@@ -124,16 +124,28 @@ function normalizeOption(option: unknown, singleChoice: boolean): ClarifyOption 
   const normalized: ClarifyOption = { label: raw.label as string };
   if (!singleChoice) return normalized;
   if (typeof raw.prefill === "string") normalized.prefill = raw.prefill;
-  // An option opens at most one form or table: the first valid key wins.
+  // An option references at most one resource: the first valid key wins.
   const create = parseCreate(raw.create);
   const edit = create ? undefined : parseIdRef(raw.edit);
   const table = create || edit ? undefined : parseIdRef(raw.table);
   const createTable = create || edit || table ? undefined : parseCreateTable(raw.createTable);
   if (create) normalized.create = create;
-  if (edit) normalized.edit = edit;
-  if (table) normalized.table = table;
-  if (createTable) normalized.createTable = createTable;
+  else if (edit) normalized.edit = edit;
+  else if (table) normalized.table = table;
+  else if (createTable) normalized.createTable = createTable;
+  else {
+    const knowledgeBase = parseIdRef(raw.knowledgeBase);
+    if (knowledgeBase) normalized.knowledgeBase = { id: knowledgeBase.id.toLowerCase() };
+    else if (raw.createKnowledgeBase === true) normalized.createKnowledgeBase = true;
+  }
   return normalized;
+}
+
+function normalizeOptions(question: RawClarifyQuestion): ClarifyOption[] | undefined {
+  const options = question.options?.map((option) => normalizeOption(option, question.type === "single"));
+  if (!options?.some((option) => option.knowledgeBase || option.createKnowledgeBase)) return options;
+  // Answers refer to the displayed label, which must identify a single resource.
+  return [...new Map(options.map((option) => [option.label, option])).values()];
 }
 
 function validate(parsed: unknown): ClarifyQuestion[] | null {
@@ -145,7 +157,7 @@ function validate(parsed: unknown): ClarifyQuestion[] | null {
     id: q.id,
     text: q.text,
     type: q.type,
-    options: q.options?.map((option) => normalizeOption(option, q.type === "single")),
+    options: normalizeOptions(q),
     allowOther: q.allowOther,
     prefillLabel: q.prefillLabel,
     optional: q.optional,
@@ -202,7 +214,7 @@ function withPrefill(
   return `${label} (${q.prefillLabel?.trim() || "Value"}: "${value}")`;
 }
 
-function answerLabel(q: ClarifyQuestion, label: string, a: ClarifyAnswer): string {
+function answerLabel(q: ClarifyQuestion, label: string, a: ClarifyAnswer): string | undefined {
   const option = q.options?.find((o) => o.label === label);
   if (a.credential && (option?.create || option?.edit)) {
     const verb = option.create ? "Created" : "Updated";
@@ -213,6 +225,15 @@ function answerLabel(q: ClarifyQuestion, label: string, a: ClarifyAnswer): strin
   }
   if (a.dataTable && option?.table?.id === a.dataTable.id) {
     return `Data table "${a.dataTable.name}" (id ${a.dataTable.id})`;
+  }
+  if (option?.createKnowledgeBase) {
+    if (!a.knowledgeBase) return undefined;
+    const { name, id } = a.knowledgeBase;
+    return `Created knowledge base ${JSON.stringify(name)} (id ${id})`;
+  }
+  if (option?.knowledgeBase) {
+    if (a.knowledgeBase?.id !== option.knowledgeBase.id) return undefined;
+    return `Knowledge base ${JSON.stringify(a.knowledgeBase.name)} (id ${a.knowledgeBase.id})`;
   }
   return withPrefill(q, label, a.prefill);
 }
@@ -226,8 +247,9 @@ export function serializeAnswers(
     const a = byId.get(q.id);
     const parts: string[] = [];
     if (a) {
-      if (a.selected.length > 0) {
-        parts.push(...a.selected.map((label) => answerLabel(q, label, a)));
+      for (const label of a.selected) {
+        const answer = answerLabel(q, label, a);
+        if (answer !== undefined) parts.push(answer);
       }
       if (a.other.trim()) parts.push(`Other: "${a.other.trim()}"`);
     }

@@ -83,6 +83,10 @@ The owner shares a store with users by email or with a team, and picks a permiss
 - **Access** – Chat reaches the stores you own and the ones shared with you directly or through a team, and searches them through the same search endpoint as Heym Work
 - **Descriptions matter** – Every turn shows Chat the name and the first 200 characters of the description of up to 50 stores (it lists the rest on request), so a short description of what a store holds helps it pick the right one
 
+## Choosing a store in Chat or AI Builder
+
+When a RAG request needs a choice of knowledge base, Heym Chat, AI Builder and Heym Work Chat can show matching stores in a clarification card. Select a store or use **Create Vector Store** to open the same creation form from the card. Saving selects the new store so **Submit answers** can continue with it. In Heym Work, creating stores requires an Editor or Owner role.
+
 ## Using in Workflows
 
 In a [RAG node](../nodes/rag-node.md), select the vector store by name. The node retrieves relevant chunks and augments the LLM context with them.

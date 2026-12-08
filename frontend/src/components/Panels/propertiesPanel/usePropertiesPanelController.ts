@@ -6274,16 +6274,18 @@ export function usePropertiesPanelController() {
     );
   });
 
-  const vectorStoreOptions = computed(() => {
+  const ragDbType = computed((): string => {
     const node = selectedNode.value;
-    const dbType =
-      node && node.type === "rag"
-        ? (node.data.dbType as string | undefined) || "qdrant"
-        : "qdrant";
+    if (node?.type !== "rag") return "qdrant";
+    const store = vectorStores.value.find((entry) => entry.id === node.data.vectorStoreId);
+    return store?.backend ?? node.data.dbType ?? "qdrant";
+  });
+
+  const vectorStoreOptions = computed(() => {
     return [
       { value: "", label: "Select a vector store" },
       ...vectorStores.value
-        .filter((s) => s.backend === dbType)
+        .filter((s) => s.backend === ragDbType.value)
         .map((s) => ({
           value: s.id,
           label: s.name,
@@ -9539,6 +9541,7 @@ export function usePropertiesPanelController() {
     imapTriggerCredentialOptions,
     redisCredentialOptions,
     vectorStoreOptions,
+    ragDbType,
     ragDbTypeOptions,
     ragOperationOptions,
     redisOperationOptions,

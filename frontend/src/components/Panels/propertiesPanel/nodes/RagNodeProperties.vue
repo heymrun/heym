@@ -13,6 +13,7 @@ const {
   selectedNode,
   selectedNodeEvaluateDialogLabel,
   vectorStoreOptions,
+  ragDbType,
   ragDbTypeOptions,
   ragOperationOptions,
   updateNodeData,
@@ -29,7 +30,7 @@ const {
     <div class="space-y-2">
       <Label>Database</Label>
       <Select
-        :model-value="selectedNode.data.dbType || 'qdrant'"
+        :model-value="ragDbType"
         :options="ragDbTypeOptions"
         @update:model-value="
           updateNodeData('dbType', $event);

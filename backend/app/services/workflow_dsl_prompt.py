@@ -2527,7 +2527,7 @@ The last node in the iteration body MUST connect BACK to the loop node's `loop` 
 - **Data fields**:
   - `label`: Node identifier
   - `operation`: Operation type - "insert" | "upsert" | "delete" | "search"
-  - `vectorStoreId`: UUID of the Vector Store to use
+  - `vectorStoreId`: UUID of the Vector Store to use. Preserve the ID from the selected or newly created knowledge base in the user's plan answer.
   - `dbType`: "qdrant" | "pgvector" (optional, default "qdrant"). The vector store backend. This is only a UI hint for filtering the store list; the actual backend is determined by the selected Vector Store's credential, so a valid `vectorStoreId` works regardless of `dbType`.
   - `documentContent`: Document text to insert (for "insert" and "upsert" operations, supports expressions)
   - `documentMetadata`: JSON object with metadata for the document (for "insert" and "upsert" operations). String values support expressions and are resolved after the JSON is parsed, so `{"url": "$start.url"}` stores the resolved value, and a whole-string expression keeps its type (`{"count": "$start.count"}` stores a number). The whole field can also be one expression such as `$start.meta`: an object, or text holding a JSON object, from the run is stored as it is. Text that is not valid JSON, or a value that is not an object, fails the run; blank, `{}` and `null` store no metadata of your own
@@ -5951,7 +5951,7 @@ Rules:
 - To fix the workflow, change only what the log shows is wrong, and return the complete
   workflow JSON (all nodes and edges).
 - When you cannot continue without the user (missing information, a credential to create
-  or update, a data table to pick or create, a decision), use a `heym-clarify` block. The
+  or update, a data table to pick or create, a knowledge base, a decision), use a `heym-clarify` block. The
   loop resumes after the answers.
 - The `execute_workflow` tool runs one of the workflows listed under "Available Workflows
   for Execute Node", for example to see what a workflow returns before calling it from an

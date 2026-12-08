@@ -19,6 +19,11 @@ export interface ClarifyTableRef {
   id: string;
 }
 
+export interface ClarifyKnowledgeBase {
+  id: string;
+  name: string;
+}
+
 // A column of the table a `createTable` option proposes.
 export interface ClarifyTableColumn {
   name: string;
@@ -55,6 +60,10 @@ export interface ClarifyOption {
   table?: ClarifyTableRef;
   // Proposes a new data table the card creates on submit; single-choice questions only.
   createTable?: ClarifyTableDraft;
+  // Picks an accessible vector store; single-choice questions only.
+  knowledgeBase?: { id: string };
+  // Opens the host's vector store creation form; single-choice questions only.
+  createKnowledgeBase?: true;
 }
 
 export interface ClarifyQuestion {
@@ -86,4 +95,6 @@ export interface ClarifyAnswer {
   credential?: ClarifyCredentialRef;
   // The data table a `table` or `createTable` option settled on.
   dataTable?: ClarifyDataTableRef;
+  // The store confirmed by the authenticated read or returned by the creation form.
+  knowledgeBase?: ClarifyKnowledgeBase;
 }

@@ -1,36 +1,12 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { prepareAuthenticatedPage } from "./support";
 
-test("every chat question accepts Other even without allowOther or with it disabled", async ({ page }) => {
+async function openClarification(page: Page, questions: unknown[]): Promise<() => string> {
   await prepareAuthenticatedPage(page);
   const conversationId = "11111111-1111-4111-8111-111111111121";
   const credentialId = "22222222-2222-4222-8222-222222222221";
   const now = new Date().toISOString();
-  const questions = [
-    {
-      id: "smtp",
-      text: "Which SMTP credential should send the notification email?",
-      type: "single",
-      options: ["enterprise", "support"],
-    },
-    {
-      id: "outputs",
-      text: "Which outputs are needed?",
-      type: "multi",
-      options: ["Email", "Slack"],
-      allowOther: false,
-    },
-    { id: "note", text: "What should the message say?", type: "text", allowOther: true },
-    {
-      id: "subject",
-      text: "Which email subject should I use?",
-      type: "single",
-      options: ["Notification"],
-      allowOther: false,
-      optional: true,
-    },
-  ];
   const conversation = {
     id: conversationId,
     title: "Clarification choices",
@@ -94,6 +70,35 @@ test("every chat question accepts Other even without allowOther or with it disab
 
   await page.goto(`/chats/${conversationId}`);
   await expect(page.getByTestId("chat-model-selector").getByRole("combobox")).toHaveValue("GPT-4o");
+  return () => submitted;
+}
+
+test("every chat question accepts Other even without allowOther or with it disabled", async ({ page }) => {
+  const questions = [
+    {
+      id: "smtp",
+      text: "Which SMTP credential should send the notification email?",
+      type: "single",
+      options: ["enterprise", "support"],
+    },
+    {
+      id: "outputs",
+      text: "Which outputs are needed?",
+      type: "multi",
+      options: ["Email", "Slack"],
+      allowOther: false,
+    },
+    { id: "note", text: "What should the message say?", type: "text", allowOther: true },
+    {
+      id: "subject",
+      text: "Which email subject should I use?",
+      type: "single",
+      options: ["Notification"],
+      allowOther: false,
+      optional: true,
+    },
+  ];
+  const submitted = await openClarification(page, questions);
   const card = page.locator(".clarify-card");
   const submit = card.getByRole("button", { name: "Submit answers" });
   await expect(card.getByRole("textbox")).toHaveCount(1);
@@ -143,7 +148,7 @@ test("every chat question accepts Other even without allowOther or with it disab
   await expect(submit).toBeEnabled();
   await submit.click();
 
-  await expect.poll(() => submitted).toBe([
+  await expect.poll(submitted).toBe([
     "[Plan answers]",
     `- ${questions[0].text} → Other: "Use the billing SMTP credential"`,
     `- ${questions[1].text} → Email, Other: "SMS"`,
@@ -154,4 +159,80 @@ test("every chat question accepts Other even without allowOther or with it disab
     await expect(card.getByRole("textbox", { name: question.text })).toBeDisabled();
   }
   await expect(optionalOther).toBeDisabled();
+});
+
+test("Chat opens the existing vector store form and resumes with the created store", async ({ page }) => {
+  const credentialId = "55555555-5555-4555-8555-555555555555";
+  const existingId = "66666666-6666-4666-8666-666666666666";
+  const storeId = "77777777-7777-4777-8777-777777777777";
+  const createRequests: unknown[] = [];
+  await page.route("**/api/credentials/by-type/*", async (route) => {
+    const pgvector = new URL(route.request().url()).pathname.endsWith("/pgvector");
+    await route.fulfill({ json: pgvector ? [{ id: credentialId, name: "Company Postgres", type: "pgvector" }] : [] });
+  });
+  await page.route("**/api/vector-stores", async (route) => {
+    createRequests.push(route.request().postDataJSON());
+    await route.fulfill({ status: 201, json: { id: storeId, name: "Support manuals" } });
+  });
+  await page.route(`**/api/vector-stores/${existingId}`, (route) => route.fulfill({
+    json: { id: existingId, name: "Company handbook" },
+  }));
+
+  const question = "Which knowledge base should the workflow search?";
+  const submitted = await openClarification(page, [{
+    id: "rag",
+    text: question,
+    type: "single",
+    options: [
+      { label: "Company handbook", knowledgeBase: { id: existingId } },
+      { label: "Create Vector Store", createKnowledgeBase: true },
+    ],
+  }]);
+  const card = page.getByRole("group", { name: question });
+  const create = card.getByRole("button", { name: "Create Vector Store" });
+  const submit = page.getByRole("button", { name: "Submit answers" });
+  await card.getByRole("button", { name: "Company handbook" }).click();
+  await expect(submit).toBeEnabled();
+  await create.click();
+  const dialog = page.getByRole("dialog", { name: "New Vector Store" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(create).toBeFocused();
+  await expect(card.getByRole("button", { name: "Company handbook" })).toHaveClass(/active/);
+  expect(createRequests).toEqual([]);
+
+  await create.click();
+  await dialog.getByRole("textbox", { name: /^Name/ }).fill("Support manuals");
+  await dialog.getByRole("textbox", { name: "Description" }).fill("Internal support documents");
+  await dialog.getByRole("combobox", { name: /^Database/ }).selectOption("pgvector");
+  await dialog.getByRole("combobox", { name: /^Credential/ }).selectOption(credentialId);
+  await dialog.getByRole("textbox", { name: "Collection Name (optional)" }).fill("support_manuals");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+
+  await expect(card.getByRole("button", { name: "Support manuals" })).toHaveClass(/active/);
+  expect(createRequests).toEqual([{
+    name: "Support manuals",
+    description: "Internal support documents",
+    credential_id: credentialId,
+    collection_name: "support_manuals",
+  }]);
+  await submit.click();
+  await expect.poll(submitted).toContain(`Created knowledge base "Support manuals" (id ${storeId})`);
+});
+
+test("a knowledge base whose access was revoked cannot be submitted", async ({ page }) => {
+  const unavailableId = "88888888-8888-4888-8888-888888888888";
+  await page.route(`**/api/vector-stores/${unavailableId}`, (route) => route.fulfill({
+    status: 404, json: { detail: "Vector store not found" },
+  }));
+  const submitted = await openClarification(page, [{
+    id: "rag",
+    text: "Which knowledge base should the workflow search?",
+    type: "single",
+    options: [{ label: "Previously shared handbook", knowledgeBase: { id: unavailableId } }],
+  }]);
+
+  await page.getByRole("button", { name: "Previously shared handbook" }).click();
+  await expect(page.getByRole("alert")).toContainText("This knowledge base is unavailable.");
+  await expect(page.getByRole("button", { name: "Submit answers" })).toBeDisabled();
+  expect(submitted()).toBe("");
 });
