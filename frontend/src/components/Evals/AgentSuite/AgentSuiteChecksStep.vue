@@ -103,6 +103,7 @@ function validateCostInput(raw: string): { isValid: boolean; value: number | nul
 
 const draftInputs = ref<Partial<Record<ThresholdKey, string>>>({});
 const fieldErrors = ref<Partial<Record<ThresholdKey, string>>>({});
+let internalUpdateKey: ThresholdKey | null = null;
 
 const hasErrors = computed((): boolean => Object.keys(fieldErrors.value).length > 0);
 
@@ -116,9 +117,10 @@ watch(
 
 watch(
   () => props.thresholds,
-  (next) => {
+  (next, prev) => {
     for (const field of THRESHOLD_FIELDS) {
-      if (next[field.key] === null) {
+      if (field.key === internalUpdateKey) continue;
+      if (next[field.key] === null || next[field.key] !== prev?.[field.key]) {
         delete draftInputs.value[field.key];
         delete fieldErrors.value[field.key];
       }
@@ -172,10 +174,12 @@ function setThreshold(field: ThresholdFieldConfig, raw: string): void {
   const nextErrors = { ...fieldErrors.value };
   delete nextErrors[field.key];
   fieldErrors.value = nextErrors;
-  const nextDrafts = { ...draftInputs.value };
-  delete nextDrafts[field.key];
-  draftInputs.value = nextDrafts;
-  emit("update:thresholds", { ...props.thresholds, [field.key]: result.value });
+  internalUpdateKey = field.key;
+  try {
+    emit("update:thresholds", { ...props.thresholds, [field.key]: result.value });
+  } finally {
+    internalUpdateKey = null;
+  }
 }
 </script>
 

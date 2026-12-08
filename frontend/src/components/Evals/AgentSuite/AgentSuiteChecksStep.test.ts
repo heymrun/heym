@@ -159,4 +159,32 @@ describe("AgentSuiteChecksStep thresholds validation", () => {
     expect(setup.fieldErrors.value.cost_usd).toBeUndefined();
     expect(emittedValid.at(-1)).toBe(true);
   });
+
+  it("keeps typed decimal Cost text (e.g. 0.0) while typing 0.05 one step at a time", () => {
+    const { setup, emittedValid, state } = createHarness({
+      latency_ms: 500,
+      cost_usd: 0.01,
+      total_tokens: 1000,
+      tool_calls: 2,
+    });
+    const costField = setup.THRESHOLD_FIELDS.find((f) => f.key === "cost_usd")!;
+
+    setup.setThreshold(costField, "0");
+    expect(setup.inputDisplayValue("cost_usd")).toBe("0");
+    expect(state.thresholds.cost_usd).toBe(0);
+
+    setup.setThreshold(costField, "0.");
+    expect(setup.inputDisplayValue("cost_usd")).toBe("0.");
+    expect(state.thresholds.cost_usd).toBe(0);
+
+    setup.setThreshold(costField, "0.0");
+    expect(setup.inputDisplayValue("cost_usd")).toBe("0.0");
+    expect(state.thresholds.cost_usd).toBe(0);
+
+    setup.setThreshold(costField, "0.05");
+    expect(setup.inputDisplayValue("cost_usd")).toBe("0.05");
+    expect(state.thresholds.cost_usd).toBe(0.05);
+    expect(setup.fieldErrors.value.cost_usd).toBeUndefined();
+    expect(emittedValid.at(-1)).toBe(true);
+  });
 });
