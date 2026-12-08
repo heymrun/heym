@@ -87,6 +87,8 @@ OPERATOR_CASES: list[tuple[str, str, Expected]] = [
     ("strCharAt", "$sample.text.trim().charAt(0)", "H"),
     ("strSubstring", "$sample.text.trim().substring(0, 4)", "Heym"),
     ("strSubstr", "$sample.text.trim().substr(5, 8)", "Workflow"),
+    ("strSubstrFromEnd", "$sample.text.trim().substr(-4, 4)", "flow"),
+    ("strSubstrPastStart", "$sample.text.trim().substr(-20, 4)", "Heym"),
     ("strReplace", "$sample.text.trim().replace('Heym', 'Flow')", "Flow Workflow"),
     ("strReplaceAll", "$sample.text.trim().replaceAll(' ', '-')", "Heym-Workflow"),
     # .replace changes every occurrence, like .replaceAll (docs and DSL prompt say so).
