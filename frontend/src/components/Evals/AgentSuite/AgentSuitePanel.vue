@@ -13,10 +13,7 @@ import AgentSuiteRunPanel from "@/components/Evals/AgentSuite/AgentSuiteRunPanel
 import AgentSuiteStepper, {
   type AgentSuiteStep as Step,
 } from "@/components/Evals/AgentSuite/AgentSuiteStepper.vue";
-import {
-  EMPTY_THRESHOLDS,
-  apiErrorText as errorText,
-} from "@/components/Evals/AgentSuite/agentSuiteFormat";
+import { EMPTY_THRESHOLDS, apiErrorText as errorText } from "@/components/Evals/AgentSuite/agentSuiteFormat";
 import { useStepQuery } from "@/components/Evals/AgentSuite/useStepQuery";
 import { buildDefaultAgentSuiteName, truncateEvalSuiteName } from "@/lib/evalSuiteName";
 import { evalsApi } from "@/services/api";

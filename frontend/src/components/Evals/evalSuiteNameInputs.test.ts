@@ -2,9 +2,10 @@ import { createSSRApp, h } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { describe, expect, it, vi } from "vitest";
 
+import type { EvalSuite } from "@/types/evals";
+
 import AgentSuiteHeader from "@/components/Evals/AgentSuite/AgentSuiteHeader.vue";
 import EvalsLeftPanel from "@/components/Evals/EvalsLeftPanel.vue";
-import type { EvalSuite } from "@/types/evals";
 
 vi.mock("@/services/api", () => ({
   credentialsApi: {
