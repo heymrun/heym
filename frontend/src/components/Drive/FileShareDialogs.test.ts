@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import BulkFileShareDialog from "@/components/Drive/BulkFileShareDialog.vue";
 import FileShareDialog from "@/components/Drive/FileShareDialog.vue";
 import {
+  MAX_SHARE_DOWNLOADS,
+  MAX_SHARE_EXPIRES_HOURS,
   buildCreateSharePayload,
   validateShareLimit,
   validateShareLimits,
@@ -128,6 +130,30 @@ describe("fileShareValidation helper", () => {
         error: "Max downloads must be a whole number of 1 or more",
       });
     });
+
+    it("enforces aligned upper bounds matching backend schema limits", () => {
+      expect(validateShareLimit(String(MAX_SHARE_EXPIRES_HOURS), "Expires (hours)")).toEqual({
+        value: MAX_SHARE_EXPIRES_HOURS,
+        error: null,
+      });
+      expect(validateShareLimit(String(MAX_SHARE_EXPIRES_HOURS + 1), "Expires (hours)")).toEqual({
+        value: null,
+        error: `Expires (hours) must be ${MAX_SHARE_EXPIRES_HOURS.toLocaleString()} or less`,
+      });
+      expect(validateShareLimit("100000000", "Expires (hours)")).toEqual({
+        value: null,
+        error: `Expires (hours) must be ${MAX_SHARE_EXPIRES_HOURS.toLocaleString()} or less`,
+      });
+
+      expect(validateShareLimit(String(MAX_SHARE_DOWNLOADS), "Max downloads")).toEqual({
+        value: MAX_SHARE_DOWNLOADS,
+        error: null,
+      });
+      expect(validateShareLimit(String(MAX_SHARE_DOWNLOADS + 1), "Max downloads")).toEqual({
+        value: null,
+        error: `Max downloads must be ${MAX_SHARE_DOWNLOADS.toLocaleString()} or less`,
+      });
+    });
   });
 
   describe("validateShareLimits and buildCreateSharePayload", () => {
@@ -194,6 +220,8 @@ describe("FileShareDialog and BulkFileShareDialog components", () => {
 
     expect(html).toContain('placeholder="No expiry"');
     expect(html).toContain('placeholder="Unlimited"');
+    expect(html).toContain(`max="${MAX_SHARE_EXPIRES_HOURS}"`);
+    expect(html).toContain(`max="${MAX_SHARE_DOWNLOADS}"`);
     expect(html).toMatch(/<input[^>]*min="1"[^>]*step="1"[^>]*placeholder="No expiry"/);
     expect(html).toMatch(/<input[^>]*min="1"[^>]*step="1"[^>]*placeholder="Unlimited"/);
   });
@@ -206,6 +234,8 @@ describe("FileShareDialog and BulkFileShareDialog components", () => {
 
     expect(html).toContain('placeholder="No expiry"');
     expect(html).toContain('placeholder="Unlimited"');
+    expect(html).toContain(`max="${MAX_SHARE_EXPIRES_HOURS}"`);
+    expect(html).toContain(`max="${MAX_SHARE_DOWNLOADS}"`);
     expect(html).toMatch(/<input[^>]*min="1"[^>]*step="1"[^>]*placeholder="No expiry"/);
     expect(html).toMatch(/<input[^>]*min="1"[^>]*step="1"[^>]*placeholder="Unlimited"/);
   });

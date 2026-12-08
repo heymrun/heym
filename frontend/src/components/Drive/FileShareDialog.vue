@@ -12,6 +12,8 @@ import { filesApi } from "@/services/api";
 import { formatDate } from "@/lib/utils";
 import { onDismissOverlays, pushOverlayState } from "@/composables/useOverlayBackHandler";
 import {
+  MAX_SHARE_DOWNLOADS,
+  MAX_SHARE_EXPIRES_HOURS,
   buildCreateSharePayload,
   validateShareLimits,
 } from "./fileShareValidation";
@@ -178,6 +180,7 @@ async function copyLink(url: string) {
               type="number"
               min="1"
               step="1"
+              :max="MAX_SHARE_EXPIRES_HOURS"
               placeholder="No expiry"
               class="text-xs"
               :error="Boolean(fieldErrors.expiresHours)"
@@ -205,6 +208,7 @@ async function copyLink(url: string) {
               type="number"
               min="1"
               step="1"
+              :max="MAX_SHARE_DOWNLOADS"
               placeholder="Unlimited"
               class="text-xs"
               :error="Boolean(fieldErrors.maxDownloads)"

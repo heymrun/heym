@@ -14,6 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db.models import FileAccessToken, GeneratedFile
 
+MAX_FILE_SHARE_EXPIRES_HOURS = 87600
+MAX_FILE_SHARE_DOWNLOADS = 1_000_000
+
 
 def _storage_root() -> Path:
     return Path(settings.file_storage_dir)
@@ -253,7 +256,14 @@ async def create_access_token(
 
     expires_at = None
     if expires_hours is not None:
+        if expires_hours < 1 or expires_hours > MAX_FILE_SHARE_EXPIRES_HOURS:
+            raise ValueError(f"expires_hours must be between 1 and {MAX_FILE_SHARE_EXPIRES_HOURS}")
         expires_at = datetime.now(timezone.utc) + timedelta(hours=expires_hours)
+
+    if max_downloads is not None and (
+        max_downloads < 1 or max_downloads > MAX_FILE_SHARE_DOWNLOADS
+    ):
+        raise ValueError(f"max_downloads must be between 1 and {MAX_FILE_SHARE_DOWNLOADS}")
 
     row = FileAccessToken(
         file_id=file_id,

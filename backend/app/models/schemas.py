@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, EmailStr, Field, computed_field, field_validator
 
 from app.config import settings
+from app.services.file_storage import MAX_FILE_SHARE_DOWNLOADS, MAX_FILE_SHARE_EXPIRES_HOURS
 from app.services.instance_admin import is_admin_email
 
 
@@ -1875,10 +1876,21 @@ class FileUploadMintResponse(BaseModel):
     instructions: str
 
 
+def _reject_boolean_share_limit(value: object) -> object:
+    if isinstance(value, bool):
+        raise ValueError("Must be a whole number, not a boolean")
+    return value
+
+
 class CreateFileShareRequest(BaseModel):
-    expires_hours: int | None = None
+    expires_hours: int | None = Field(None, ge=1, le=MAX_FILE_SHARE_EXPIRES_HOURS)
     basic_auth_password: str | None = None
-    max_downloads: int | None = None
+    max_downloads: int | None = Field(None, ge=1, le=MAX_FILE_SHARE_DOWNLOADS)
+
+    @field_validator("expires_hours", "max_downloads", mode="before")
+    @classmethod
+    def _validate_non_boolean(cls, value: object) -> object:
+        return _reject_boolean_share_limit(value)
 
 
 class BulkFileTeamSharingRequest(BaseModel):
@@ -1888,9 +1900,14 @@ class BulkFileTeamSharingRequest(BaseModel):
 
 class BulkCreateFileShareRequest(BaseModel):
     file_ids: list[uuid.UUID] = Field(min_length=1)
-    expires_hours: int | None = None
+    expires_hours: int | None = Field(None, ge=1, le=MAX_FILE_SHARE_EXPIRES_HOURS)
     basic_auth_password: str | None = None
-    max_downloads: int | None = None
+    max_downloads: int | None = Field(None, ge=1, le=MAX_FILE_SHARE_DOWNLOADS)
+
+    @field_validator("expires_hours", "max_downloads", mode="before")
+    @classmethod
+    def _validate_non_boolean(cls, value: object) -> object:
+        return _reject_boolean_share_limit(value)
 
 
 class BulkFileOperationResponse(BaseModel):
