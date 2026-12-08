@@ -266,8 +266,7 @@ def _check_llm_classification(
             sampling_kwargs: dict = {} if "-chat" in model.lower() else {"reasoning_effort": "low"}
         else:
             sampling_kwargs = {"temperature": 0, "max_tokens": 200}
-        # Some models are only served on Responses or Messages, so the call is not
-        # always a Chat Completions one.
+        # Pick the endpoint the way Chat does; it is not always Chat Completions.
         response = completion_caller(client, model)(
             model=model,
             messages=[

@@ -12,9 +12,13 @@ shaped like a raw ChatCompletion JSON response both work (see
 _extract_llm_content's own two branches).
 """
 
+import json
 import unittest
+import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+
+import httpx
 
 from app.services.guardrails_service import (
     CATEGORY_LABELS,
@@ -25,6 +29,7 @@ from app.services.guardrails_service import (
     check_guardrails,
 )
 from app.services.llm_chat_bridge import forget_openai_responses_routes
+from app.services.llm_trace import LLMTraceContext
 
 
 class ExtractLlmContentTests(unittest.TestCase):
@@ -156,6 +161,54 @@ class CheckGuardrailsTests(unittest.TestCase):
             result = check_guardrails("hello", config, "openai", "key", model="o3-pro")
         self.assertIsNone(result)
         client.responses.create.assert_called_once()
+
+    def test_opencode_claude_model_goes_to_messages_with_the_session_header(self) -> None:
+        config = GuardrailConfig(enabled=True, categories=[GuardrailCategory.NSFW])
+        requests: list[httpx.Request] = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(
+                200,
+                json={
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": json.dumps({"violated": []})}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 10, "output_tokens": 5},
+                },
+            )
+
+        def http_client(**_kwargs: object) -> httpx.Client:
+            client = httpx.Client(transport=httpx.MockTransport(respond))
+            self.addCleanup(client.close)
+            return client
+
+        traced = LLMTraceContext(
+            user_id=uuid.uuid4(), credential_id=uuid.uuid4(), session_id="conversation-1"
+        )
+        with (
+            patch("app.services.openai_client.guard_http_url"),
+            patch("app.services.openai_client.build_guarded_http_client", side_effect=http_client),
+            patch("app.services.llm_trace.record_llm_trace"),
+        ):
+            for trace_context in (traced, traced, None):
+                check_guardrails(
+                    "hello",
+                    config,
+                    "custom",
+                    "key",
+                    base_url="https://opencode.ai/zen/go/v1",
+                    model="claude-haiku-5-5",
+                    trace_context=trace_context,
+                )
+
+        self.assertEqual([r.url.path for r in requests], ["/zen/go/v1/messages"] * 3)
+        first, follow_up, untraced = [r.headers["x-opencode-session"] for r in requests]
+        self.assertEqual((first, follow_up), ("conversation-1", "conversation-1"))
+        self.assertTrue(untraced.strip())
+        self.assertNotEqual(untraced, "conversation-1")
 
     def test_non_reasoning_chat_model_keeps_deterministic_sampling(self) -> None:
         config = GuardrailConfig(enabled=True, categories=[GuardrailCategory.NSFW])
