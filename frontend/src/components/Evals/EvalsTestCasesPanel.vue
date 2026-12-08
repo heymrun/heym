@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 
+import { useTestCasesPanelAutosave } from "@/components/Evals/evalsAutosave";
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import Label from "@/components/ui/Label.vue";
@@ -19,12 +20,14 @@ interface Props {
   currentRun?: EvalRun | null;
   credentialId?: string | null;
   runs?: EvalRunListItem[];
+  onSuiteSaved?: (suite: EvalSuite) => void;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   currentRun: undefined,
   credentialId: undefined,
   runs: () => [],
+  onSuiteSaved: undefined,
 });
 
 const themeStore = useThemeStore();
@@ -180,11 +183,17 @@ const selectedRunIndex = computed((): number => {
 
 const chartWrapperRef = ref<HTMLElement | null>(null);
 
+let unsubDismiss: (() => void) | null = null;
+
 onMounted(() => {
-  const unsub = onDismissOverlays(() => {
+  unsubDismiss = onDismissOverlays(() => {
     generateDialogOpen.value = false;
   });
-  onUnmounted(() => unsub());
+});
+
+onUnmounted(() => {
+  unsubDismiss?.();
+  unsubDismiss = null;
 });
 
 const historyChartOptions = computed(() => {
@@ -368,53 +377,41 @@ function renderMarkdown(content: string): string {
   });
 }
 
+function notifySuiteSaved(updated: EvalSuite): void {
+  props.onSuiteSaved?.(updated);
+  emit("suite-updated", updated);
+}
+
 async function addRow(): Promise<void> {
+  const suiteId = props.suite.id;
   try {
-    await evalsApi.addTestCase(props.suite.id, {
+    await evalsApi.addTestCase(suiteId, {
       input: "",
       expected_output: "",
       input_mode: "text",
       expected_mode: "text",
     });
-    const updated = await evalsApi.getSuite(props.suite.id);
-    emit("suite-updated", updated);
+    notifySuiteSaved(await evalsApi.getSuite(suiteId));
   } catch (e) {
     console.error("Add test case failed:", e);
   }
 }
 
 async function deleteTestCase(tc: { id: string }): Promise<void> {
+  const suiteId = props.suite.id;
   try {
-    await evalsApi.deleteTestCase(props.suite.id, tc.id);
-    const updated = await evalsApi.getSuite(props.suite.id);
-    emit("suite-updated", updated);
+    await evalsApi.deleteTestCase(suiteId, tc.id);
+    notifySuiteSaved(await evalsApi.getSuite(suiteId));
   } catch (e) {
     console.error("Delete failed:", e);
   }
 }
 
-const saveTcTimeout: Record<string, ReturnType<typeof setTimeout>> = {};
-
-function debouncedSaveTc(
-  tcId: string,
-  field: "input" | "expected_output",
-  value: string,
-): void {
-  if (saveTcTimeout[tcId]) clearTimeout(saveTcTimeout[tcId]);
-  saveTcTimeout[tcId] = setTimeout(async () => {
-    delete saveTcTimeout[tcId];
-    savingTestCaseId.value = tcId;
-    try {
-      await evalsApi.updateTestCase(props.suite.id, tcId, { [field]: value });
-      const updated = await evalsApi.getSuite(props.suite.id);
-      emit("suite-updated", updated);
-    } catch (e) {
-      console.error("Save failed:", e);
-    } finally {
-      savingTestCaseId.value = null;
-    }
-  }, 1000);
-}
+const { debouncedSaveTc, getCellValue } = useTestCasesPanelAutosave({
+  getSuite: () => props.suite,
+  savingTestCaseId,
+  onSaved: notifySuiteSaved,
+});
 
 function openGenerateDialog(): void {
   generateDialogOpen.value = true;
@@ -424,25 +421,20 @@ function openGenerateDialog(): void {
 }
 
 async function runGenerateTestData(): Promise<void> {
-  if (
-    !props.suite.id ||
-    !props.credentialId ||
-    !selectedGenerateModelId.value
-  )
-    return;
+  const suiteId = props.suite.id;
+  if (!suiteId || !props.credentialId || !selectedGenerateModelId.value) return;
   const model = generateModels.value.find(
     (m) => m.id === selectedGenerateModelId.value,
   );
   if (!model) return;
   isGenerating.value = true;
   try {
-    await evalsApi.generateTestData(props.suite.id, {
+    await evalsApi.generateTestData(suiteId, {
       credential_id: props.credentialId,
       model: model.id,
       count: 5,
     });
-    const updated = await evalsApi.getSuite(props.suite.id);
-    emit("suite-updated", updated);
+    notifySuiteSaved(await evalsApi.getSuite(suiteId));
     generateDialogOpen.value = false;
   } catch (e) {
     console.error("Generate failed:", e);
@@ -564,7 +556,7 @@ async function runGenerateTestData(): Promise<void> {
                 </div>
                 <textarea
                   v-else
-                  :value="tc.input"
+                  :value="getCellValue(tc.id, 'input', tc.input)"
                   class="w-full min-h-[60px] max-h-[60px] rounded-lg border border-border/60 bg-background px-2 py-1.5 text-xs font-mono resize-none overflow-y-auto focus:outline-none focus:ring-1 focus:ring-primary/40"
                   placeholder="Input..."
                   @input="(e) => debouncedSaveTc(tc.id, 'input', (e.target as HTMLTextAreaElement).value)"
@@ -579,7 +571,7 @@ async function runGenerateTestData(): Promise<void> {
                 </div>
                 <textarea
                   v-else
-                  :value="tc.expected_output"
+                  :value="getCellValue(tc.id, 'expected_output', tc.expected_output)"
                   class="w-full min-h-[60px] max-h-[60px] rounded-lg border border-border/60 bg-background px-2 py-1.5 text-xs font-mono resize-none overflow-y-auto focus:outline-none focus:ring-1 focus:ring-primary/40"
                   placeholder="Expected..."
                   @input="(e) => debouncedSaveTc(tc.id, 'expected_output', (e.target as HTMLTextAreaElement).value)"
