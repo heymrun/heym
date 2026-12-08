@@ -6,11 +6,12 @@ interface Props {
   step: AgentSuiteStep;
   isNew: boolean;
   canContinue: boolean;
+  canSave?: boolean;
   saving: boolean;
   error: string | null;
 }
 
-defineProps<Props>();
+withDefaults(defineProps<Props>(), { canSave: true });
 
 const emit = defineEmits<{
   (e: "go", step: AgentSuiteStep): void;
@@ -54,6 +55,7 @@ const emit = defineEmits<{
         v-else-if="isNew && step === 3"
         variant="gradient"
         :loading="saving"
+        :disabled="!canSave"
         data-testid="agent-suite-create"
         @click="emit('create')"
       >
@@ -63,6 +65,7 @@ const emit = defineEmits<{
         v-else-if="!isNew && step === 3"
         variant="gradient"
         :loading="saving"
+        :disabled="!canSave"
         data-testid="agent-suite-save"
         @click="emit('save')"
       >

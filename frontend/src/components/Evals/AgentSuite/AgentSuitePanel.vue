@@ -5,25 +5,15 @@ import AgentSuiteAgentStep from "@/components/Evals/AgentSuite/AgentSuiteAgentSt
 import AgentSuiteBaselineStep from "@/components/Evals/AgentSuite/AgentSuiteBaselineStep.vue";
 import AgentSuiteChecksStep from "@/components/Evals/AgentSuite/AgentSuiteChecksStep.vue";
 import AgentSuiteFooter from "@/components/Evals/AgentSuite/AgentSuiteFooter.vue";
-import AgentSuiteHeader, {
-  type AgentSuiteView,
-} from "@/components/Evals/AgentSuite/AgentSuiteHeader.vue";
+import AgentSuiteHeader, { type AgentSuiteView } from "@/components/Evals/AgentSuite/AgentSuiteHeader.vue";
 import AgentSuiteResultsStep from "@/components/Evals/AgentSuite/AgentSuiteResultsStep.vue";
 import AgentSuiteRunPanel from "@/components/Evals/AgentSuite/AgentSuiteRunPanel.vue";
-import AgentSuiteStepper, {
-  type AgentSuiteStep as Step,
-} from "@/components/Evals/AgentSuite/AgentSuiteStepper.vue";
+import AgentSuiteStepper, { type AgentSuiteStep as Step } from "@/components/Evals/AgentSuite/AgentSuiteStepper.vue";
 import { EMPTY_THRESHOLDS, apiErrorText as errorText } from "@/components/Evals/AgentSuite/agentSuiteFormat";
 import { useStepQuery } from "@/components/Evals/AgentSuite/useStepQuery";
 import { buildDefaultAgentSuiteName, truncateEvalSuiteName } from "@/lib/evalSuiteName";
 import { evalsApi } from "@/services/api";
-import type {
-  AgentMetrics,
-  AgentSuite,
-  AgentSuiteRun,
-  AgentThresholds,
-  ToolAssertion,
-} from "@/types/evals";
+import type { AgentMetrics, AgentSuite, AgentSuiteRun, AgentThresholds, ToolAssertion } from "@/types/evals";
 
 interface Props {
   /** Null while a new suite is being set up; nothing is saved until step 3. */
@@ -52,6 +42,7 @@ const thresholds = ref<AgentThresholds>({ ...EMPTY_THRESHOLDS });
 const saving = ref(false);
 const refreshing = ref(false);
 const saveError = ref<string | null>(null);
+const checksValid = ref(true);
 const reportKey = ref(0);
 // The newest suite run as the run panel sees it, and the results scope the user picked.
 const activeRun = ref<AgentSuiteRun | null>(null);
@@ -80,6 +71,7 @@ function reset(): void {
   metrics.value = null;
   assertions.value = [];
   thresholds.value = { ...EMPTY_THRESHOLDS };
+  checksValid.value = true;
   saveError.value = null;
   activeRun.value = null;
   reportScope.value = null;
@@ -133,6 +125,7 @@ function onAgentLabel(label: string): void {
 }
 
 async function createSuite(): Promise<void> {
+  if (!checksValid.value) return;
   saving.value = true;
   saveError.value = null;
   try {
@@ -154,7 +147,7 @@ async function createSuite(): Promise<void> {
 }
 
 async function saveChecks(): Promise<void> {
-  if (!suite.value) return;
+  if (!suite.value || !checksValid.value) return;
   saving.value = true;
   saveError.value = null;
   try {
@@ -262,6 +255,7 @@ const { pushStep } = useStepQuery(applyStep, () => isNew.value);
         :baseline="metrics?.baseline ?? null"
         :saved-baseline="suite?.baseline ?? null"
         :refreshing="refreshing"
+        @update:valid="(v) => { checksValid = v; }"
         @refresh-baseline="refreshBaseline"
       />
       <div
@@ -287,6 +281,7 @@ const { pushStep } = useStepQuery(applyStep, () => isNew.value);
       :step="step"
       :is-new="isNew"
       :can-continue="!!nodeId"
+      :can-save="checksValid"
       :saving="saving"
       :error="saveError"
       @go="goTo"
