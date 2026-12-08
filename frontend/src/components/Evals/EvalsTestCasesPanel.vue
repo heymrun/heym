@@ -3,10 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 
-import {
-  createTestCaseAutosave,
-  type TestCaseTextField,
-} from "@/components/Evals/evalsAutosave";
+import { useTestCasesPanelAutosave } from "@/components/Evals/evalsAutosave";
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import Label from "@/components/ui/Label.vue";
@@ -23,12 +20,14 @@ interface Props {
   currentRun?: EvalRun | null;
   credentialId?: string | null;
   runs?: EvalRunListItem[];
+  onSuiteSaved?: (suite: EvalSuite) => void;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   currentRun: undefined,
   credentialId: undefined,
   runs: () => [],
+  onSuiteSaved: undefined,
 });
 
 const themeStore = useThemeStore();
@@ -184,7 +183,6 @@ const selectedRunIndex = computed((): number => {
 
 const chartWrapperRef = ref<HTMLElement | null>(null);
 
-let isUnmounted = false;
 let unsubDismiss: (() => void) | null = null;
 
 onMounted(() => {
@@ -194,10 +192,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  isUnmounted = true;
   unsubDismiss?.();
   unsubDismiss = null;
-  void tcAutosave.flush();
 });
 
 const historyChartOptions = computed(() => {
@@ -381,6 +377,11 @@ function renderMarkdown(content: string): string {
   });
 }
 
+function notifySuiteSaved(updated: EvalSuite): void {
+  props.onSuiteSaved?.(updated);
+  emit("suite-updated", updated);
+}
+
 async function addRow(): Promise<void> {
   const suiteId = props.suite.id;
   try {
@@ -390,8 +391,7 @@ async function addRow(): Promise<void> {
       input_mode: "text",
       expected_mode: "text",
     });
-    const updated = await evalsApi.getSuite(suiteId);
-    emit("suite-updated", updated);
+    notifySuiteSaved(await evalsApi.getSuite(suiteId));
   } catch (e) {
     console.error("Add test case failed:", e);
   }
@@ -401,64 +401,17 @@ async function deleteTestCase(tc: { id: string }): Promise<void> {
   const suiteId = props.suite.id;
   try {
     await evalsApi.deleteTestCase(suiteId, tc.id);
-    const updated = await evalsApi.getSuite(suiteId);
-    emit("suite-updated", updated);
+    notifySuiteSaved(await evalsApi.getSuite(suiteId));
   } catch (e) {
     console.error("Delete failed:", e);
   }
 }
 
-const inFlightBySuite = new Map<string, number>();
-
-const tcAutosave = createTestCaseAutosave({
-  onSave: async (suiteId, tcId, field, value) => {
-    inFlightBySuite.set(suiteId, (inFlightBySuite.get(suiteId) ?? 0) + 1);
-    savingTestCaseId.value = tcId;
-    let saved = false;
-    try {
-      await evalsApi.updateTestCase(suiteId, tcId, { [field]: value });
-      saved = true;
-    } catch (e) {
-      console.error("Save failed:", e);
-    } finally {
-      const remaining = (inFlightBySuite.get(suiteId) ?? 1) - 1;
-      if (remaining <= 0) {
-        inFlightBySuite.delete(suiteId);
-      } else {
-        inFlightBySuite.set(suiteId, remaining);
-      }
-      if (savingTestCaseId.value === tcId) {
-        savingTestCaseId.value = null;
-      }
-    }
-    if (saved && !isUnmounted && !tcAutosave.hasPending(suiteId) && !inFlightBySuite.has(suiteId)) {
-      try {
-        const updated = await evalsApi.getSuite(suiteId);
-        if (!isUnmounted) emit("suite-updated", updated);
-      } catch (e) {
-        console.error("Refresh after save failed:", e);
-      }
-    }
-  },
+const { debouncedSaveTc, getCellValue } = useTestCasesPanelAutosave({
+  getSuite: () => props.suite,
+  savingTestCaseId,
+  onSaved: notifySuiteSaved,
 });
-
-watch(
-  () => props.suite.id,
-  (newId, oldId) => {
-    if (oldId && newId !== oldId) {
-      void tcAutosave.flush(oldId);
-    }
-  },
-  { flush: "sync" },
-);
-
-function debouncedSaveTc(
-  tcId: string,
-  field: TestCaseTextField,
-  value: string,
-): void {
-  tcAutosave.schedule(props.suite.id, tcId, field, value);
-}
 
 function openGenerateDialog(): void {
   generateDialogOpen.value = true;
@@ -469,12 +422,7 @@ function openGenerateDialog(): void {
 
 async function runGenerateTestData(): Promise<void> {
   const suiteId = props.suite.id;
-  if (
-    !suiteId ||
-    !props.credentialId ||
-    !selectedGenerateModelId.value
-  )
-    return;
+  if (!suiteId || !props.credentialId || !selectedGenerateModelId.value) return;
   const model = generateModels.value.find(
     (m) => m.id === selectedGenerateModelId.value,
   );
@@ -486,8 +434,7 @@ async function runGenerateTestData(): Promise<void> {
       model: model.id,
       count: 5,
     });
-    const updated = await evalsApi.getSuite(suiteId);
-    emit("suite-updated", updated);
+    notifySuiteSaved(await evalsApi.getSuite(suiteId));
     generateDialogOpen.value = false;
   } catch (e) {
     console.error("Generate failed:", e);
@@ -609,7 +556,7 @@ async function runGenerateTestData(): Promise<void> {
                 </div>
                 <textarea
                   v-else
-                  :value="tc.input"
+                  :value="getCellValue(tc.id, 'input', tc.input)"
                   class="w-full min-h-[60px] max-h-[60px] rounded-lg border border-border/60 bg-background px-2 py-1.5 text-xs font-mono resize-none overflow-y-auto focus:outline-none focus:ring-1 focus:ring-primary/40"
                   placeholder="Input..."
                   @input="(e) => debouncedSaveTc(tc.id, 'input', (e.target as HTMLTextAreaElement).value)"
@@ -624,7 +571,7 @@ async function runGenerateTestData(): Promise<void> {
                 </div>
                 <textarea
                   v-else
-                  :value="tc.expected_output"
+                  :value="getCellValue(tc.id, 'expected_output', tc.expected_output)"
                   class="w-full min-h-[60px] max-h-[60px] rounded-lg border border-border/60 bg-background px-2 py-1.5 text-xs font-mono resize-none overflow-y-auto focus:outline-none focus:ring-1 focus:ring-primary/40"
                   placeholder="Expected..."
                   @input="(e) => debouncedSaveTc(tc.id, 'expected_output', (e.target as HTMLTextAreaElement).value)"

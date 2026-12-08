@@ -1,13 +1,16 @@
 import { createPinia, setActivePinia } from "pinia";
-import { createSSRApp, h, nextTick, reactive } from "vue";
+import { createSSRApp, h, nextTick, reactive, ref, effectScope } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import EvalsLeftPanel from "@/components/Evals/EvalsLeftPanel.vue";
 import EvalsTestCasesPanel from "@/components/Evals/EvalsTestCasesPanel.vue";
 import {
+  type CarriedRunSettings,
   createSuiteFieldAutosave,
   createTestCaseAutosave,
+  useLeftPanelSuiteSync,
+  useTestCasesPanelAutosave,
 } from "@/components/Evals/evalsAutosave";
 import EvalsView from "@/views/EvalsView.vue";
 import type { EvalRun, EvalRunListItem, EvalSuite } from "@/types/evals";
@@ -62,23 +65,6 @@ vi.mock("@/services/api", () => ({
 vi.mock("@/composables/useOverlayBackHandler", () => ({
   pushOverlayState: vi.fn(),
   onDismissOverlays: vi.fn(() => () => {}),
-}));
-
-vi.mock("@/composables/useDialogStack", () => ({
-  addToDialogStack: vi.fn(),
-  removeFromDialogStack: vi.fn(),
-  isTopmostDialog: (): boolean => true,
-  isBottommostDialog: (): boolean => true,
-  dialogStackPosition: (): number => 0,
-  hasOpenDialog: (): boolean => false,
-  overlayZIndex: (): number => 50,
-}));
-
-vi.mock("@/composables/useDialogBackHistory", () => ({
-  useDialogBackHistory: () => ({
-    pushDialogHistoryEntry: vi.fn(),
-    removeDialogHistoryEntry: vi.fn(),
-  }),
 }));
 
 vi.mock("@/composables/useAiDefaults", () => ({
@@ -175,9 +161,14 @@ function makeRunListItem(overrides: Partial<EvalRunListItem> = {}): EvalRunListI
 function mountSetup<T>(component: unknown, props: Record<string, unknown>): {
   setup: T;
   emitted: Array<{ event: string; args: unknown[] }>;
+  stop: () => Promise<void>;
 } {
   const emitted: Array<{ event: string; args: unknown[] }> = [];
   const holder: { setup: T | null } = { setup: null };
+  let releaseRender!: () => void;
+  const holdPromise = new Promise<void>((resolve) => {
+    releaseRender = resolve;
+  });
   const pinia = createPinia();
   setActivePinia(pinia);
   const app = createSSRApp({
@@ -202,18 +193,28 @@ function mountSetup<T>(component: unknown, props: Record<string, unknown>): {
         attrs: {},
         slots: {},
       });
-      return () => h("div");
+      return () => h({ async setup() { await holdPromise; return () => h("div"); } });
     },
   });
   app.use(pinia);
-  void renderToString(app);
+  const renderPromise = renderToString(app);
   if (!holder.setup) throw new Error("Failed to initialize component setup");
-  return { setup: holder.setup, emitted };
+  return {
+    setup: holder.setup,
+    emitted,
+    stop: async () => {
+      releaseRender();
+      await renderPromise;
+    },
+  };
 }
 
-describe("evalsAutosave helpers", () => {
+describe("evalsAutosave helpers and composables", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    updateSuiteMock.mockReset();
+    updateTestCaseMock.mockReset();
+    getSuiteMock.mockReset();
   });
 
   afterEach(() => {
@@ -227,13 +228,11 @@ describe("evalsAutosave helpers", () => {
     autosave.schedulePrompt("suite-a", "Prompt A");
     autosave.scheduleName("suite-a", "Suite A Renamed", "New Eval Suite");
 
-    // Switching to suite-b and flushing suite-a saves to suite-a, not suite-b
     await autosave.flush("suite-a");
     expect(onSave).toHaveBeenCalledTimes(2);
     expect(onSave).toHaveBeenCalledWith("suite-a", { system_prompt: "Prompt A" });
     expect(onSave).toHaveBeenCalledWith("suite-a", { name: "Suite A Renamed" });
 
-    // Advancing timers afterwards does not re-fire
     await vi.advanceTimersByTimeAsync(2000);
     expect(onSave).toHaveBeenCalledTimes(2);
   });
@@ -248,13 +247,182 @@ describe("evalsAutosave helpers", () => {
 
     await vi.advanceTimersByTimeAsync(1000);
     expect(onSave).toHaveBeenCalledTimes(2);
-    expect(onSave).toHaveBeenCalledWith("suite-a", "tc-1", "input", "Updated input");
+    expect(onSave).toHaveBeenCalledWith("suite-a", "tc-1", "input", "Updated input", 1);
     expect(onSave).toHaveBeenCalledWith(
       "suite-a",
       "tc-1",
       "expected_output",
       "Updated expected",
+      1,
     );
+  });
+
+  it("updates suite state via onSaved callback even when flushed after scope disposal", async () => {
+    const suite = ref(makeSuite({ id: "suite-a", name: "Old Name" }));
+    const systemPrompt = ref("");
+    const suiteName = ref("");
+    const onSaved = vi.fn();
+    updateSuiteMock.mockResolvedValue(makeSuite({ id: "suite-a", name: "Renamed After Switch" }));
+
+    const scope = effectScope();
+    scope.run(() => {
+      useLeftPanelSuiteSync({
+        getSuite: () => suite.value,
+        systemPrompt,
+        suiteName,
+        onSaved,
+      });
+    });
+
+    suiteName.value = "Renamed After Switch";
+    scope.stop();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(updateSuiteMock).toHaveBeenCalledWith("suite-a", { name: "Renamed After Switch" });
+    expect(onSaved).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "suite-a", name: "Renamed After Switch" }),
+    );
+  });
+
+  it("preserves a test case cell's typed draft across re-renders until its save refreshes", async () => {
+    const suite = ref(
+      makeSuite({
+        id: "suite-a",
+        test_cases: [
+          {
+            id: "tc-1",
+            suite_id: "suite-a",
+            input: "initial input",
+            expected_output: "initial expected",
+            input_mode: "text",
+            expected_mode: "text",
+            order_index: 0,
+            created_at: "",
+            updated_at: "",
+          },
+          {
+            id: "tc-2",
+            suite_id: "suite-a",
+            input: "row 2 initial",
+            expected_output: "",
+            input_mode: "text",
+            expected_mode: "text",
+            order_index: 1,
+            created_at: "",
+            updated_at: "",
+          },
+        ],
+      }),
+    );
+    const savingTestCaseId = ref<string | null>(null);
+    const onSaved = vi.fn((updated: EvalSuite) => {
+      suite.value = updated;
+    });
+
+    let resolveRow1Save!: () => void;
+    updateTestCaseMock.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRow1Save = resolve;
+        }),
+    );
+    getSuiteMock.mockImplementation(async () =>
+      makeSuite({
+        id: "suite-a",
+        test_cases: [
+          {
+            id: "tc-1",
+            suite_id: "suite-a",
+            input: "row 1 saved",
+            expected_output: "initial expected",
+            input_mode: "text",
+            expected_mode: "text",
+            order_index: 0,
+            created_at: "",
+            updated_at: "",
+          },
+          {
+            id: "tc-2",
+            suite_id: "suite-a",
+            input: "row 2 initial",
+            expected_output: "",
+            input_mode: "text",
+            expected_mode: "text",
+            order_index: 1,
+            created_at: "",
+            updated_at: "",
+          },
+        ],
+      }),
+    );
+
+    const scope = effectScope();
+    const api = scope.run(() =>
+      useTestCasesPanelAutosave({
+        getSuite: () => suite.value,
+        savingTestCaseId,
+        onSaved,
+      }),
+    )!;
+
+    // Type in row 1 input, then wait 600ms and start typing in row 2 input
+    api.debouncedSaveTc("tc-1", "input", "row 1 saved");
+    await vi.advanceTimersByTimeAsync(600);
+    api.debouncedSaveTc("tc-2", "input", "row 2 typing");
+
+    // Simulate a system prompt save replacing suite.value before either test case saves
+    suite.value = makeSuite({
+      ...suite.value,
+      system_prompt: "Updated prompt",
+    });
+    expect(api.getCellValue("tc-1", "input", suite.value.test_cases![0].input)).toBe("row 1 saved");
+    expect(api.getCellValue("tc-2", "input", suite.value.test_cases![1].input)).toBe("row 2 typing");
+
+    // Advance 400ms so row 1's PATCH starts while row 2 is still pending; row 2 draft stays intact
+    await vi.advanceTimersByTimeAsync(400);
+    resolveRow1Save();
+    await Promise.resolve();
+    expect(getSuiteMock).not.toHaveBeenCalled();
+    expect(api.getCellValue("tc-1", "input", "initial input")).toBe("row 1 saved");
+    expect(api.getCellValue("tc-2", "input", "row 2 initial")).toBe("row 2 typing");
+
+    // Finish row 2's save; getSuite runs once and clears drafts once synced
+    getSuiteMock.mockResolvedValueOnce(
+      makeSuite({
+        id: "suite-a",
+        test_cases: [
+          {
+            id: "tc-1",
+            suite_id: "suite-a",
+            input: "row 1 saved",
+            expected_output: "initial expected",
+            input_mode: "text",
+            expected_mode: "text",
+            order_index: 0,
+            created_at: "",
+            updated_at: "",
+          },
+          {
+            id: "tc-2",
+            suite_id: "suite-a",
+            input: "row 2 typing",
+            expected_output: "",
+            input_mode: "text",
+            expected_mode: "text",
+            order_index: 1,
+            created_at: "",
+            updated_at: "",
+          },
+        ],
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(600);
+    resolveRow1Save();
+    await vi.runAllTimersAsync();
+    expect(getSuiteMock).toHaveBeenCalledTimes(1);
+    expect(api.getCellValue("tc-2", "input", suite.value.test_cases![1].input)).toBe("row 2 typing");
+    scope.stop();
   });
 });
 
@@ -267,12 +435,23 @@ describe("EvalsView suite switching", () => {
     listRunsMock.mockReset();
   });
 
-  it("resets currentRun and showHistoryInPanel on suite switch, create, and delete", async () => {
+  it("clears currentRun, showHistoryInPanel, and runs in watch(selectedSuiteId) and carries settings on createSuite", async () => {
     interface EvalsViewSetup {
       selectedSuiteId: { value: string | null };
       currentRun: { value: EvalRun | null };
+      runs: { value: EvalRunListItem[] };
       showHistoryInPanel: { value: boolean };
-      suites: { value: Array<{ id: string; name: string; description: string | null; created_at: string; suite_type: "prompt" | "agent" }> };
+      leftPanelRef: { value: { getRunSettingsSnapshot: () => CarriedRunSettings } | null };
+      carriedSettingsForSelectedSuite: { value: CarriedRunSettings | null };
+      suites: {
+        value: Array<{
+          id: string;
+          name: string;
+          description: string | null;
+          created_at: string;
+          suite_type: "prompt" | "agent";
+        }>;
+      };
       selectSuite: (id: string | null) => void;
       createSuite: () => Promise<void>;
       deleteSuite: () => Promise<void>;
@@ -280,7 +459,8 @@ describe("EvalsView suite switching", () => {
       onRunSelected: (run: EvalRun | null) => void;
     }
 
-    const { setup } = mountSetup<EvalsViewSetup>(EvalsView, {});
+    listRunsMock.mockImplementation(() => new Promise(() => {}));
+    const { setup, stop } = mountSetup<EvalsViewSetup>(EvalsView, {});
     const runA = makeRun({ id: "run-a", suite_id: "suite-a" });
     setup.suites.value = [
       { id: "suite-a", name: "Suite A", description: null, created_at: "", suite_type: "prompt" },
@@ -288,30 +468,51 @@ describe("EvalsView suite switching", () => {
     ];
     setup.selectedSuiteId.value = "suite-a";
     setup.currentRun.value = runA;
+    setup.runs.value = [makeRunListItem({ id: "run-a" })];
     setup.showHistoryInPanel.value = true;
 
-    // Switching suites clears currentRun and showHistoryInPanel
+    // Switching suites clears currentRun, showHistoryInPanel, and stale runs immediately
     setup.selectSuite("suite-b");
     expect(setup.selectedSuiteId.value).toBe("suite-b");
     expect(setup.currentRun.value).toBeNull();
     expect(setup.showHistoryInPanel.value).toBe(false);
+    expect(setup.runs.value).toEqual([]);
+    expect(setup.carriedSettingsForSelectedSuite.value).toBeNull();
 
     // Late run events for suite-a must be ignored while suite-b is active
     setup.onRunCompleted(runA);
     setup.onRunSelected(runA);
     expect(setup.currentRun.value).toBeNull();
 
-    // Creating a suite also resets run/history state
+    // Creating a suite resets run/history/runs and carries active panel settings
+    const activeSnapshot: CarriedRunSettings = {
+      credential_id: "cred-1",
+      models: ["gpt-4o"],
+      scoring_method: "llm_judge",
+      temperature: 0.3,
+      reasoning_effort: "high",
+      runs_per_test: 4,
+      judge_credential_id: "cred-judge",
+      judge_model: "gpt-4o-mini",
+    };
+    setup.leftPanelRef.value = { getRunSettingsSnapshot: () => activeSnapshot };
     setup.currentRun.value = makeRun({ id: "run-b", suite_id: "suite-b" });
+    setup.runs.value = [makeRunListItem({ id: "run-b" })];
     setup.showHistoryInPanel.value = true;
     createSuiteMock.mockResolvedValue(makeSuite({ id: "suite-c", name: "New Eval Suite" }));
     await setup.createSuite();
     expect(setup.selectedSuiteId.value).toBe("suite-c");
     expect(setup.currentRun.value).toBeNull();
     expect(setup.showHistoryInPanel.value).toBe(false);
+    expect(setup.runs.value).toEqual([]);
+    expect(setup.carriedSettingsForSelectedSuite.value).toEqual(activeSnapshot);
 
-    // Deleting a suite clears run/history state even when another suite is auto-selected
-    setup.currentRun.value = makeRun({ id: "run-c", suite_id: "suite-c" });
+    // Switching to another suite via picker clears carried settings
+    setup.selectSuite("suite-a");
+    expect(setup.carriedSettingsForSelectedSuite.value).toBeNull();
+
+    // Deleting a suite clears run/history state
+    setup.currentRun.value = makeRun({ id: "run-a", suite_id: "suite-a" });
     setup.showHistoryInPanel.value = true;
     const origConfirm = globalThis.confirm;
     globalThis.confirm = () => true;
@@ -323,10 +524,11 @@ describe("EvalsView suite switching", () => {
     }
     expect(setup.currentRun.value).toBeNull();
     expect(setup.showHistoryInPanel.value).toBe(false);
+    await stop();
   });
 });
 
-describe("EvalsLeftPanel suite isolation and debounced autosave", () => {
+describe("EvalsLeftPanel suite isolation, carried settings, and debounced autosave", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     updateSuiteMock.mockReset();
@@ -366,23 +568,20 @@ describe("EvalsLeftPanel suite isolation and debounced autosave", () => {
       runsPerTest: { value: number };
     }
 
-    const { setup } = mountSetup<LeftPanelSetup>(EvalsLeftPanel, state);
+    const { setup, stop } = mountSetup<LeftPanelSetup>(EvalsLeftPanel, state);
     expect(setup.scoringMethod.value).toBe("llm_judge");
     expect(setup.temperature.value).toBe(0.2);
     expect(setup.reasoningEffort.value).toBe("high");
     expect(setup.runsPerTest.value).toBe(3);
 
-    // Edit Suite A's system prompt and name within the 1s debounce window
     setup.systemPrompt.value = "Draft prompt for A";
     setup.suiteName.value = "Renamed A";
 
-    // Switch to Suite B (which has identical initial system_prompt="" and name="New Eval Suite", and no runs)
     state.suite = suiteB;
     state.lastRun = null;
     await nextTick();
     await vi.runAllTimersAsync();
 
-    // Pending edits must target suite-a, never suite-b
     expect(updateSuiteMock).toHaveBeenCalledWith("suite-a", {
       system_prompt: "Draft prompt for A",
     });
@@ -391,13 +590,65 @@ describe("EvalsLeftPanel suite isolation and debounced autosave", () => {
     });
     expect(updateSuiteMock).not.toHaveBeenCalledWith("suite-b", expect.anything());
 
-    // Suite B starts clean with default settings and empty prompt
     expect(setup.systemPrompt.value).toBe("");
     expect(setup.suiteName.value).toBe("New Eval Suite");
     expect(setup.scoringMethod.value).toBe("exact_match");
     expect(setup.temperature.value).toBe(0.7);
     expect(setup.reasoningEffort.value).toBe("medium");
     expect(setup.runsPerTest.value).toBe(1);
+    await stop();
+  });
+
+  it("applies carried initialSettings (credential, models, judge, temperature, effort, runs) on mount", async () => {
+    listLLMMock.mockResolvedValue([{ id: "cred-1", name: "OpenAI", type: "openai" }]);
+    getModelsMock.mockResolvedValue([
+      { id: "gpt-4o", name: "GPT-4o" },
+      { id: "gpt-4o-mini", name: "GPT-4o mini" },
+    ]);
+
+    const carried: CarriedRunSettings = {
+      credential_id: "cred-1",
+      models: ["gpt-4o"],
+      scoring_method: "llm_judge",
+      temperature: 0.3,
+      reasoning_effort: "high",
+      runs_per_test: 4,
+      judge_credential_id: "cred-judge",
+      judge_model: "gpt-4o-mini",
+    };
+
+    interface LeftPanelSetup {
+      selectedCredentialId: { value: string };
+      selectedModelIds: { value: Set<string> };
+      scoringMethod: { value: string };
+      judgeCredentialId: { value: string };
+      judgeModel: { value: string };
+      temperature: { value: number };
+      reasoningEffort: { value: string };
+      runsPerTest: { value: number };
+      getRunSettingsSnapshot: () => CarriedRunSettings;
+    }
+
+    const { setup, stop } = mountSetup<LeftPanelSetup>(EvalsLeftPanel, {
+      suite: makeSuite({ id: "suite-new" }),
+      initialSettings: carried,
+    });
+    await nextTick();
+    await Promise.resolve();
+    await nextTick();
+    await Promise.resolve();
+    await vi.runAllTimersAsync();
+
+    expect(setup.selectedCredentialId.value).toBe("cred-1");
+    expect(Array.from(setup.selectedModelIds.value)).toEqual(["gpt-4o"]);
+    expect(setup.scoringMethod.value).toBe("llm_judge");
+    expect(setup.judgeCredentialId.value).toBe("cred-judge");
+    expect(setup.judgeModel.value).toBe("gpt-4o-mini");
+    expect(setup.temperature.value).toBe(0.3);
+    expect(setup.reasoningEffort.value).toBe("high");
+    expect(setup.runsPerTest.value).toBe(4);
+    expect(setup.getRunSettingsSnapshot()).toEqual(carried);
+    await stop();
   });
 });
 
@@ -441,12 +692,11 @@ describe("EvalsTestCasesPanel dual-field and suite-switch autosave", () => {
       debouncedSaveTc: (tcId: string, field: "input" | "expected_output", value: string) => void;
     }
 
-    const { setup } = mountSetup<TestCasesSetup>(EvalsTestCasesPanel, state);
+    const { setup, stop } = mountSetup<TestCasesSetup>(EvalsTestCasesPanel, state);
 
     setup.debouncedSaveTc("tc-1", "input", "new input");
     setup.debouncedSaveTc("tc-1", "expected_output", "new expected");
 
-    // Switch suites before the 1s debounce expires
     state.suite = suiteB;
     await nextTick();
     await vi.runAllTimersAsync();
@@ -459,5 +709,6 @@ describe("EvalsTestCasesPanel dual-field and suite-switch autosave", () => {
       expected_output: "new expected",
     });
     expect(updateTestCaseMock).not.toHaveBeenCalledWith("suite-b", expect.anything(), expect.anything());
+    await stop();
   });
 });

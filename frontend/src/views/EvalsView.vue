@@ -16,6 +16,7 @@ import Button from "@/components/ui/Button.vue";
 import { Bot, History, Plus } from "lucide-vue-next";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import type { CarriedRunSettings } from "@/components/Evals/evalsAutosave";
 import { onDismissOverlays, pushOverlayState } from "@/composables/useOverlayBackHandler";
 import { getDocPath } from "@/docs/manifest";
 import { joinOriginAndPath } from "@/lib/appUrl";
@@ -44,6 +45,12 @@ const detailError = ref(false);
 const loading = ref(true);
 const selectedCredentialId = ref<string | null>(null);
 const currentRun = ref<EvalRun | null>(null);
+const showHistoryInPanel = ref(false);
+const leftPanelRef = ref<InstanceType<typeof EvalsLeftPanel> | null>(null);
+const carriedSettings = ref<{ suiteId: string; settings: CarriedRunSettings } | null>(null);
+const carriedSettingsForSelectedSuite = computed(() =>
+  carriedSettings.value?.suiteId === selectedSuiteId.value ? carriedSettings.value.settings : null,
+);
 const historyOpen = ref(false);
 const authStore = useAuthStore();
 const route = useRoute();
@@ -204,8 +211,6 @@ async function loadSuiteDetail(): Promise<void> {
   }
 }
 
-watch(selectedSuiteId, loadSuiteDetail, { immediate: true });
-
 async function loadRuns(): Promise<void> {
   const id = selectedSuiteId.value;
   const request = ++runsRequest;
@@ -221,14 +226,25 @@ async function loadRuns(): Promise<void> {
   }
 }
 
-watch(selectedSuiteId, loadRuns, { immediate: true });
+watch(
+  selectedSuiteId,
+  (id, prevId) => {
+    if (id !== prevId) {
+      currentRun.value = null;
+      showHistoryInPanel.value = false;
+      runs.value = [];
+      if (carriedSettings.value && carriedSettings.value.suiteId !== id) {
+        carriedSettings.value = null;
+      }
+    }
+    void loadSuiteDetail();
+    void loadRuns();
+  },
+  { immediate: true, flush: "sync" },
+);
 
 function selectSuite(id: string | null): void {
   if (agentDraft.value) setDraftQuery(false, true);
-  if (id !== selectedSuiteId.value) {
-    currentRun.value = null;
-    showHistoryInPanel.value = false;
-  }
   selectedSuiteId.value = id;
 }
 
@@ -253,8 +269,6 @@ function onAgentSuiteCreated(suite: AgentSuite): void {
     ...suites.value,
   ];
   setDraftQuery(false, true);
-  currentRun.value = null;
-  showHistoryInPanel.value = false;
   selectedSuiteId.value = suite.id;
 }
 
@@ -267,6 +281,7 @@ function onAgentSuiteUpdated(suite: AgentSuite): void {
 }
 
 async function createSuite(): Promise<void> {
+  const activeSettings = leftPanelRef.value?.getRunSettingsSnapshot() ?? null;
   try {
     const suite = await evalsApi.createSuite({
       name: "New Eval Suite",
@@ -284,10 +299,11 @@ async function createSuite(): Promise<void> {
         suite_type: "prompt",
       },
     ];
+    carriedSettings.value = activeSettings
+      ? { suiteId: suite.id, settings: activeSettings }
+      : null;
     selectedSuiteId.value = suite.id;
     suiteDetail.value = suite;
-    currentRun.value = null;
-    showHistoryInPanel.value = false;
   } catch (e) {
     console.error("Failed to create suite:", e);
   }
@@ -305,8 +321,6 @@ async function deleteSuite(): Promise<void> {
     }
     const idx = suites.value.findIndex((s) => s.id === selectedSuiteId.value);
     suites.value = suites.value.filter((s) => s.id !== selectedSuiteId.value);
-    currentRun.value = null;
-    showHistoryInPanel.value = false;
     selectedSuiteId.value = null;
     suiteDetail.value = null;
     if (suites.value.length > 0) {
@@ -349,8 +363,6 @@ function onRunSelected(run: EvalRun | null): void {
   if (run && run.suite_id !== selectedSuiteId.value) return;
   currentRun.value = run;
 }
-
-const showHistoryInPanel = ref(false);
 
 const showEditButton = computed(
   () =>
@@ -452,6 +464,7 @@ onUnmounted(() => {
           >
             <template #left>
               <EvalsLeftPanel
+                ref="leftPanelRef"
                 :key="selectedSuite.id"
                 :suite="selectedSuite"
                 :current-run="currentRun"
@@ -460,7 +473,8 @@ onUnmounted(() => {
                 :show-edit-button="showEditButton"
                 :initial-temperature="initialTemperature"
                 :initial-reasoning-effort="initialReasoningEffort"
-                @suite-updated="onSuiteUpdated"
+                :initial-settings="carriedSettingsForSelectedSuite"
+                :on-suite-saved="onSuiteUpdated"
                 @run-completed="onRunCompleted"
                 @credential-changed="onCredentialChanged"
               />
@@ -472,7 +486,7 @@ onUnmounted(() => {
                 :current-run="currentRun"
                 :credential-id="selectedCredentialId"
                 :runs="runs"
-                @suite-updated="onSuiteUpdated"
+                :on-suite-saved="onSuiteUpdated"
                 @run-selected="onRunSelected"
                 @open-history="showHistoryInPanel = true"
               />
