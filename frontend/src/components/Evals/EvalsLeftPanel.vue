@@ -429,6 +429,7 @@ async function handleRunEvals(): Promise<void> {
         v-model="suiteName"
         data-testid="eval-suite-name"
         placeholder="Enter suite name..."
+        maxlength="255"
         class="font-medium"
       />
     </div>

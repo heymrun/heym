@@ -13,11 +13,9 @@ import AgentSuiteRunPanel from "@/components/Evals/AgentSuite/AgentSuiteRunPanel
 import AgentSuiteStepper, {
   type AgentSuiteStep as Step,
 } from "@/components/Evals/AgentSuite/AgentSuiteStepper.vue";
-import {
-  EMPTY_THRESHOLDS,
-  apiErrorText as errorText,
-} from "@/components/Evals/AgentSuite/agentSuiteFormat";
+import { EMPTY_THRESHOLDS, apiErrorText as errorText } from "@/components/Evals/AgentSuite/agentSuiteFormat";
 import { useStepQuery } from "@/components/Evals/AgentSuite/useStepQuery";
+import { buildDefaultAgentSuiteName, truncateEvalSuiteName } from "@/lib/evalSuiteName";
 import { evalsApi } from "@/services/api";
 import type {
   AgentMetrics,
@@ -131,7 +129,7 @@ function goTo(target: Step): void {
 }
 
 function onAgentLabel(label: string): void {
-  if (!nameTouched.value) name.value = `${label} checks`;
+  if (!nameTouched.value) name.value = buildDefaultAgentSuiteName(label);
 }
 
 async function createSuite(): Promise<void> {
@@ -139,7 +137,7 @@ async function createSuite(): Promise<void> {
   saveError.value = null;
   try {
     const created = await evalsApi.createAgentSuite({
-      name: name.value.trim() || "Agent suite",
+      name: truncateEvalSuiteName(name.value.trim()) || "Agent suite",
       workflow_id: workflowId.value,
       node_id: nodeId.value,
       tool_assertions: assertions.value,
