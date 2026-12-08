@@ -84,6 +84,43 @@ class TestRunQuery(unittest.TestCase):
             [{"name": "id", "type": "INTEGER"}, {"name": "name", "type": "STRING"}],
         )
 
+    def test_array_and_struct_cells_are_returned_as_lists_and_objects(self) -> None:
+        svc = self._make_service()
+        item = [{"name": "sku", "type": "STRING"}, {"name": "qty", "type": "INTEGER"}]
+        payload = {
+            "schema": {
+                "fields": [
+                    {"name": "tags", "type": "STRING", "mode": "REPEATED"},
+                    {"name": "item", "type": "RECORD", "fields": item},
+                    {"name": "items", "type": "RECORD", "mode": "REPEATED", "fields": item},
+                ]
+            },
+            "rows": [
+                {
+                    "f": [
+                        {"v": [{"v": "a"}, {"v": "b"}]},
+                        {"v": {"f": [{"v": "x"}, {"v": "2"}]}},
+                        {"v": [{"v": {"f": [{"v": "y"}, {"v": None}]}}]},
+                    ]
+                },
+                {"f": [{"v": []}, {"v": None}, {"v": []}]},
+            ],
+            "totalRows": "2",
+        }
+        with patch("httpx.post", return_value=self._answer(payload)):
+            result = svc.run_query("my-project", "SELECT tags, item, items FROM d.t")
+        self.assertEqual(
+            result["rows"],
+            [
+                {
+                    "tags": ["a", "b"],
+                    "item": {"sku": "x", "qty": "2"},
+                    "items": [{"sku": "y", "qty": None}],
+                },
+                {"tags": [], "item": None, "items": []},
+            ],
+        )
+
     @staticmethod
     def _answer(payload: dict) -> MagicMock:
         response = MagicMock(is_success=True)
