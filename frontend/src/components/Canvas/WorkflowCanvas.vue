@@ -38,6 +38,7 @@ import {
   isTargetOnlyHandleId,
 } from "@/lib/canvasConnectionRules";
 import { hasHeymQuestionOutput } from "@/lib/heymOperations";
+import { buildEvalAgentSuiteName } from "@/lib/evalSuiteName";
 import { buildWorkflowNodeFromNodeTemplate } from "@/lib/nodeFromTemplate";
 import { generateId, replaceInputRefs } from "@/lib/utils";
 import { isTypingTarget, shouldUseNativeTextClipboard } from "@/lib/keyboardTargets";
@@ -670,7 +671,7 @@ async function handleContextMenuEvalAgent(): Promise<void> {
   closeContextMenu();
   const workflowName = workflowStore.currentWorkflow?.name ?? "Workflow";
   const nodeLabel = node.data.label ?? "node";
-  const suiteName = `${workflowName} - ${nodeLabel}`;
+  const suiteName = buildEvalAgentSuiteName(workflowName, nodeLabel);
   try {
     const suite = await evalsApi.createSuite({
       name: suiteName,
