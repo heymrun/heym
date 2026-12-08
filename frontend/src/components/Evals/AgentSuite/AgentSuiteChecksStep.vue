@@ -9,8 +9,8 @@ import {
   formatMs,
   formatRunTime,
   formatUsd,
-  validateThresholdInput,
 } from "@/components/Evals/AgentSuite/agentSuiteFormat";
+import { validateWholeNumber } from "@/components/Panels/propertiesPanel/wholeNumberSetting";
 import Button from "@/components/ui/Button.vue";
 import Input from "@/components/ui/Input.vue";
 import type { AgentBaseline, AgentThresholds, AgentToolUsage, ToolAssertion } from "@/types/evals";
@@ -42,9 +42,8 @@ interface ThresholdFieldConfig {
   key: ThresholdKey;
   label: string;
   unit: string;
-  integer: boolean;
-  positive: boolean;
-  min: string;
+  wholeNumber: boolean;
+  min: number;
   step: string;
   baselineText: (baseline: AgentBaseline) => string;
 }
@@ -54,19 +53,17 @@ const THRESHOLD_FIELDS: ThresholdFieldConfig[] = [
     key: "latency_ms",
     label: "Latency",
     unit: "ms",
-    integer: false,
-    positive: true,
-    min: "0",
-    step: "any",
+    wholeNumber: true,
+    min: 1,
+    step: "1",
     baselineText: (b) => `Baseline p95 ${formatMs(b.latency_p95_ms)}`,
   },
   {
     key: "cost_usd",
     label: "Cost",
     unit: "USD",
-    integer: false,
-    positive: false,
-    min: "0",
+    wholeNumber: false,
+    min: 0,
     step: "0.0001",
     baselineText: (b) => `Baseline p95 ${formatUsd(b.cost_p95_usd)}`,
   },
@@ -74,9 +71,8 @@ const THRESHOLD_FIELDS: ThresholdFieldConfig[] = [
     key: "total_tokens",
     label: "Total tokens",
     unit: "tokens",
-    integer: true,
-    positive: true,
-    min: "1",
+    wholeNumber: true,
+    min: 1,
     step: "1",
     baselineText: (b) => `Baseline p95 ${formatCount(b.tokens_p95)}`,
   },
@@ -84,13 +80,26 @@ const THRESHOLD_FIELDS: ThresholdFieldConfig[] = [
     key: "tool_calls",
     label: "Tool calls",
     unit: "calls",
-    integer: true,
-    positive: false,
-    min: "0",
+    wholeNumber: true,
+    min: 0,
     step: "1",
     baselineText: (b) => `Baseline max ${formatCount(b.tool_calls_max)}`,
   },
 ];
+
+const DECIMAL_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+function validateCostInput(raw: string): { isValid: boolean; value: number | null; error: string | null } {
+  const trimmed = raw.trim();
+  if (trimmed === "" || !DECIMAL_RE.test(trimmed)) {
+    return { isValid: false, value: null, error: "Cost must be 0 or more" };
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return { isValid: false, value: null, error: "Cost must be 0 or more" };
+  }
+  return { isValid: true, value: parsed, error: null };
+}
 
 const draftInputs = ref<Partial<Record<ThresholdKey, string>>>({});
 const fieldErrors = ref<Partial<Record<ThresholdKey, string>>>({});
@@ -135,7 +144,7 @@ function toggleThreshold(key: ThresholdKey, enabled: boolean): void {
     const validSuggested =
       suggested !== null &&
       suggested !== undefined &&
-      (!field?.positive || suggested > 0);
+      (!field || suggested >= field.min);
     emit("update:thresholds", {
       ...props.thresholds,
       [key]: validSuggested ? suggested : fallback,
@@ -150,8 +159,10 @@ function toggleThreshold(key: ThresholdKey, enabled: boolean): void {
 
 function setThreshold(field: ThresholdFieldConfig, raw: string): void {
   draftInputs.value = { ...draftInputs.value, [field.key]: raw };
-  const result = validateThresholdInput(raw, field);
-  if (result.error !== null || result.value === null) {
+  const result = field.wholeNumber
+    ? validateWholeNumber(raw, { min: field.min, fieldName: field.label })
+    : validateCostInput(raw);
+  if (!result.isValid || result.value === null) {
     fieldErrors.value = {
       ...fieldErrors.value,
       [field.key]: result.error ?? `${field.label} is invalid`,
@@ -228,7 +239,7 @@ function setThreshold(field: ThresholdFieldConfig, raw: string): void {
               <Input
                 :model-value="inputDisplayValue(field.key)"
                 type="number"
-                :min="field.min"
+                :min="String(field.min)"
                 :step="field.step"
                 class="w-32"
                 :class="fieldErrors[field.key] ? 'border-destructive focus-visible:ring-destructive' : ''"

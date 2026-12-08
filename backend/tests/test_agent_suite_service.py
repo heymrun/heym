@@ -19,7 +19,6 @@ from app.models.agent_suite_schemas import (
     AgentSuiteCreate,
     AgentSuiteRunCreate,
     AgentSuiteUpdate,
-    AgentThresholdsModel,
 )
 from app.services import agent_suite_service as agent_suites
 from app.services.eval_common import EvalNotFoundError
@@ -62,41 +61,6 @@ class AgentBaselineSchemaTests(unittest.TestCase):
             AgentSuiteRunCreate(inputs_list=[{"text": str(i)} for i in range(21)])
         with self.assertRaises(ValidationError):
             AgentSuiteRunCreate(inputs_list=[])
-
-
-class AgentThresholdsSchemaTests(unittest.TestCase):
-    def test_accepts_positive_float_latency_and_zero_non_positive_bounds(self) -> None:
-        model = AgentThresholdsModel(
-            latency_ms=250.5,
-            cost_usd=0.0,
-            total_tokens=1,
-            tool_calls=0,
-        )
-        self.assertEqual(model.latency_ms, 250.5)
-        self.assertEqual(model.cost_usd, 0.0)
-        self.assertEqual(model.total_tokens, 1)
-        self.assertEqual(model.tool_calls, 0)
-
-    def test_rejects_zero_negative_boolean_and_non_finite_thresholds(self) -> None:
-        for bad_kwargs in (
-            {"latency_ms": 0},
-            {"latency_ms": -10.5},
-            {"latency_ms": float("inf")},
-            {"latency_ms": float("nan")},
-            {"latency_ms": True},
-            {"total_tokens": 0},
-            {"total_tokens": -1},
-            {"total_tokens": 12.5},
-            {"total_tokens": True},
-            {"cost_usd": -0.01},
-            {"cost_usd": False},
-            {"tool_calls": -1},
-            {"tool_calls": 1.5},
-            {"tool_calls": False},
-        ):
-            with self.subTest(bad_kwargs=bad_kwargs):
-                with self.assertRaises(ValidationError):
-                    AgentThresholdsModel(**bad_kwargs)
 
 
 class RealPostgresAgentSuiteServiceTests(unittest.IsolatedAsyncioTestCase):

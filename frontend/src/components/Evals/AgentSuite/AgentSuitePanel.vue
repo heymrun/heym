@@ -5,27 +5,14 @@ import AgentSuiteAgentStep from "@/components/Evals/AgentSuite/AgentSuiteAgentSt
 import AgentSuiteBaselineStep from "@/components/Evals/AgentSuite/AgentSuiteBaselineStep.vue";
 import AgentSuiteChecksStep from "@/components/Evals/AgentSuite/AgentSuiteChecksStep.vue";
 import AgentSuiteFooter from "@/components/Evals/AgentSuite/AgentSuiteFooter.vue";
-import AgentSuiteHeader, {
-  type AgentSuiteView,
-} from "@/components/Evals/AgentSuite/AgentSuiteHeader.vue";
+import AgentSuiteHeader, { type AgentSuiteView } from "@/components/Evals/AgentSuite/AgentSuiteHeader.vue";
 import AgentSuiteResultsStep from "@/components/Evals/AgentSuite/AgentSuiteResultsStep.vue";
 import AgentSuiteRunPanel from "@/components/Evals/AgentSuite/AgentSuiteRunPanel.vue";
-import AgentSuiteStepper, {
-  type AgentSuiteStep as Step,
-} from "@/components/Evals/AgentSuite/AgentSuiteStepper.vue";
-import {
-  EMPTY_THRESHOLDS,
-  apiErrorText as errorText,
-} from "@/components/Evals/AgentSuite/agentSuiteFormat";
+import AgentSuiteStepper, { type AgentSuiteStep as Step } from "@/components/Evals/AgentSuite/AgentSuiteStepper.vue";
+import { EMPTY_THRESHOLDS, apiErrorText as errorText } from "@/components/Evals/AgentSuite/agentSuiteFormat";
 import { useStepQuery } from "@/components/Evals/AgentSuite/useStepQuery";
 import { evalsApi } from "@/services/api";
-import type {
-  AgentMetrics,
-  AgentSuite,
-  AgentSuiteRun,
-  AgentThresholds,
-  ToolAssertion,
-} from "@/types/evals";
+import type { AgentMetrics, AgentSuite, AgentSuiteRun, AgentThresholds, ToolAssertion } from "@/types/evals";
 
 interface Props {
   /** Null while a new suite is being set up; nothing is saved until step 3. */

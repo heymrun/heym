@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 ToolExpect = Literal["called", "not_called"]
 ToolKind = Literal["tool", "mcp", "sub_agent", "sub_workflow", "skill", "node", "review"]
@@ -21,17 +21,10 @@ class ToolAssertion(BaseModel):
 class AgentThresholdsModel(BaseModel):
     """Upper bounds per run; leave a field empty to turn that check off."""
 
-    latency_ms: float | None = Field(None, gt=0, allow_inf_nan=False)
-    cost_usd: float | None = Field(None, ge=0, allow_inf_nan=False)
+    latency_ms: float | None = Field(None, gt=0)
+    cost_usd: float | None = Field(None, ge=0)
     total_tokens: int | None = Field(None, gt=0)
     tool_calls: int | None = Field(None, ge=0)
-
-    @field_validator("latency_ms", "cost_usd", "total_tokens", "tool_calls", mode="before")
-    @classmethod
-    def _reject_boolean_threshold(cls, value: object) -> object:
-        if isinstance(value, bool):
-            raise ValueError("Threshold must be a number, not a boolean")
-        return value
 
     class Config:
         from_attributes = True

@@ -9,10 +9,12 @@ interface ChecksStepSetup {
   THRESHOLD_FIELDS: Array<{
     key: keyof AgentThresholds;
     label: string;
-    integer: boolean;
-    positive: boolean;
+    wholeNumber: boolean;
+    min: number;
+    step: string;
   }>;
   fieldErrors: { value: Partial<Record<keyof AgentThresholds, string>> };
+  inputDisplayValue: (key: keyof AgentThresholds) => string;
   setThreshold: (field: unknown, raw: string) => void;
   toggleThreshold: (key: keyof AgentThresholds, enabled: boolean) => void;
 }
@@ -30,7 +32,7 @@ function createHarness(initialThresholds: AgentThresholds): {
     runCount: 0,
     assertions: [],
     thresholds: { ...initialThresholds },
-    suggested: { latency_ms: 500, cost_usd: 0.05, total_tokens: 1000, tool_calls: 3 },
+    suggested: { latency_ms: 500, cost_usd: 0.000123, total_tokens: 1000, tool_calls: 3 },
     baseline: null,
   });
 
@@ -73,55 +75,49 @@ function createHarness(initialThresholds: AgentThresholds): {
 }
 
 describe("AgentSuiteChecksStep thresholds validation", () => {
-  it("accepts fractional and scientific notation latency_ms without truncation", () => {
-    const { setup, emittedThresholds, emittedValid } = createHarness({
+  it("enforces whole milliseconds (step 1, >= 1) on Latency and rejects decimals, 1e3, 0, and empty box", () => {
+    const { setup, emittedThresholds, emittedValid, state } = createHarness({
       latency_ms: 500,
       cost_usd: null,
       total_tokens: null,
       tool_calls: null,
     });
     const latencyField = setup.THRESHOLD_FIELDS.find((f) => f.key === "latency_ms")!;
-    expect(latencyField.integer).toBe(false);
+    expect(latencyField.wholeNumber).toBe(true);
+    expect(latencyField.min).toBe(1);
+    expect(latencyField.step).toBe("1");
 
-    setup.setThreshold(latencyField, "250.5");
-    expect(emittedThresholds.at(-1)?.latency_ms).toBe(250.5);
+    for (const invalid of ["0", "250.5", "1e3", ""]) {
+      setup.setThreshold(latencyField, invalid);
+      expect(setup.fieldErrors.value.latency_ms).toContain("Latency must be a whole number of 1 or more");
+      expect(setup.inputDisplayValue("latency_ms")).toBe(invalid);
+      expect(emittedThresholds).toHaveLength(0);
+      expect(emittedValid.at(-1)).toBe(false);
+    }
+
+    setup.setThreshold(latencyField, "250");
     expect(setup.fieldErrors.value.latency_ms).toBeUndefined();
-
-    setup.setThreshold(latencyField, "1e3");
-    expect(emittedThresholds.at(-1)?.latency_ms).toBe(1000);
+    expect(state.thresholds.latency_ms).toBe(250);
     expect(emittedValid.at(-1)).toBe(true);
   });
 
-  it("rejects 0 on gt=0 fields (latency_ms and total_tokens) and emits update:valid=false", () => {
-    const { setup, emittedThresholds, emittedValid } = createHarness({
-      latency_ms: 500,
-      cost_usd: 0.05,
+  it("keeps an already-stored fractional latency (e.g. 1234.5 saved through Chat) valid and saveable untouched", () => {
+    const { setup, emittedValid, state } = createHarness({
+      latency_ms: 1234.5,
+      cost_usd: 0.000123,
       total_tokens: 1000,
       tool_calls: 2,
     });
-    const latencyField = setup.THRESHOLD_FIELDS.find((f) => f.key === "latency_ms")!;
-    const tokensField = setup.THRESHOLD_FIELDS.find((f) => f.key === "total_tokens")!;
 
-    setup.setThreshold(latencyField, "0");
-    expect(setup.fieldErrors.value.latency_ms).toContain("greater than 0");
-    expect(emittedThresholds).toHaveLength(0);
-    expect(emittedValid.at(-1)).toBe(false);
-
-    setup.setThreshold(tokensField, "0");
-    expect(setup.fieldErrors.value.total_tokens).toContain("1 or more");
-    expect(emittedThresholds).toHaveLength(0);
-
-    // Turning the field off clears its error and restores validity once the other is fixed
-    setup.toggleThreshold("latency_ms", false);
-    expect(setup.fieldErrors.value.latency_ms).toBeUndefined();
-    setup.setThreshold(tokensField, "250");
-    expect(setup.fieldErrors.value.total_tokens).toBeUndefined();
+    expect(setup.fieldErrors.value).toEqual({});
     expect(emittedValid.at(-1)).toBe(true);
+    expect(setup.inputDisplayValue("latency_ms")).toBe("1234.5");
+    expect(state.thresholds.latency_ms).toBe(1234.5);
   });
 
-  it("rejects decimals and scientific notation on integer fields while allowing 0 on ge=0 fields", () => {
-    const { setup, emittedThresholds } = createHarness({
-      latency_ms: null,
+  it("rejects 0, decimals, 1e3, and empty on Total tokens, and allows 0 on Tool calls and Cost", () => {
+    const { setup, emittedThresholds, emittedValid } = createHarness({
+      latency_ms: 500,
       cost_usd: 0.1,
       total_tokens: 100,
       tool_calls: 2,
@@ -130,21 +126,37 @@ describe("AgentSuiteChecksStep thresholds validation", () => {
     const tokensField = setup.THRESHOLD_FIELDS.find((f) => f.key === "total_tokens")!;
     const callsField = setup.THRESHOLD_FIELDS.find((f) => f.key === "tool_calls")!;
 
-    setup.setThreshold(tokensField, "10.5");
-    expect(setup.fieldErrors.value.total_tokens).toContain("whole number");
-    setup.setThreshold(tokensField, "1e3");
-    expect(setup.fieldErrors.value.total_tokens).toContain("whole number");
+    for (const invalid of ["0", "10.5", "1e3", ""]) {
+      setup.setThreshold(tokensField, invalid);
+      expect(setup.fieldErrors.value.total_tokens).toContain("Total tokens must be a whole number of 1 or more");
+      expect(emittedValid.at(-1)).toBe(false);
+    }
+
     setup.setThreshold(callsField, "2.5");
-    expect(setup.fieldErrors.value.tool_calls).toContain("whole number");
+    expect(setup.fieldErrors.value.tool_calls).toContain("Tool calls must be a whole number of 0 or more");
+    setup.setThreshold(callsField, "1e3");
+    expect(setup.fieldErrors.value.tool_calls).toContain("Tool calls must be a whole number of 0 or more");
     expect(emittedThresholds).toHaveLength(0);
 
+    // Fix total_tokens and set Cost=0 / Tool calls=0
+    setup.setThreshold(tokensField, "250");
     setup.setThreshold(costField, "0");
     setup.setThreshold(callsField, "0");
+    expect(setup.fieldErrors.value).toEqual({});
+    expect(emittedValid.at(-1)).toBe(true);
+    expect(emittedThresholds.at(-1)).toEqual({
+      latency_ms: 500,
+      cost_usd: 0,
+      total_tokens: 250,
+      tool_calls: 0,
+    });
+
+    // Empty cost disables Save/Create; unchecking clears the error
+    setup.setThreshold(costField, "");
+    expect(setup.fieldErrors.value.cost_usd).toContain("Cost must be 0 or more");
+    expect(emittedValid.at(-1)).toBe(false);
+    setup.toggleThreshold("cost_usd", false);
     expect(setup.fieldErrors.value.cost_usd).toBeUndefined();
-    expect(setup.fieldErrors.value.tool_calls).toBeUndefined();
-    expect(emittedThresholds.map((t) => [t.cost_usd, t.tool_calls])).toEqual([
-      [0, 2],
-      [0, 0],
-    ]);
+    expect(emittedValid.at(-1)).toBe(true);
   });
 });
