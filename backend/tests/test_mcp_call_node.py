@@ -203,6 +203,16 @@ class MCPCallNodeTests(unittest.TestCase):
         self.assertEqual(conn["args"], ["--a"])
         self.assertEqual(conn["env"], {"TOKEN": "tok"})
 
+    def test_connection_resolved_values_not_evaluated_twice(self) -> None:
+        """A '$' inside resolved user data stays literal (no second evaluation)."""
+        executor = _make_executor({"label": "mcpCall"})
+        trigger = {"headers": {"X": "$trigger.token"}, "token": "leaked"}
+        executor.label_to_output["trigger"] = trigger
+        resolved = executor._resolve_mcp_connection(
+            {"headers": "$trigger.headers"}, {"trigger": trigger}, "node_mcp1"
+        )
+        self.assertEqual(resolved["headers"], {"X": "$trigger.token"})
+
     def test_connection_invalid_headers_raise(self) -> None:
         """Non-JSON, non-expression headers fail loudly instead of becoming {}."""
         executor = _make_executor({"label": "mcpCall"})

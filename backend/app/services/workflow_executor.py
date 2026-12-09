@@ -3793,6 +3793,8 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                             f"MCP connection '{field}' must resolve to a "
                             f"JSON {expected_type.__name__}"
                         ) from None
+                    # Already resolved above; do not evaluate user data a second time.
+                    return raw
             if not isinstance(raw, expected_type):
                 return None
             return self._resolve_mcp_config_value(raw, inputs, nid)
@@ -5499,9 +5501,9 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
 
         mcp_list_start = time.time()
         for conn in mcp_connections:
-            conn = self._resolve_mcp_connection(conn, inputs, node_id)
-            conn_timeout = float(conn.get("timeoutSeconds") or tool_timeout_seconds)
             try:
+                conn = self._resolve_mcp_connection(conn, inputs, node_id)
+                conn_timeout = float(conn.get("timeoutSeconds") or tool_timeout_seconds)
                 mcp_tools = self._list_mcp_tools(conn, conn_timeout)
                 merged_tools.extend(mcp_tools)
             except Exception as e:
