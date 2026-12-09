@@ -243,17 +243,8 @@ async def fetch_google_models(api_key: str) -> list[LLMModel]:
 def get_default_google_models() -> list[LLMModel]:
     return [
         LLMModel(
-            id="gemini-2.0-flash-thinking-exp",
-            name="Gemini 2.0 Flash Thinking",
-            is_reasoning=True,
-            supports_batch=False,
-            batch_support_reason=GOOGLE_BATCH_UNSUPPORTED_MESSAGE,
-            supports_responses=False,
-            responses_support_reason=GOOGLE_RESPONSES_UNSUPPORTED_MESSAGE,
-        ),
-        LLMModel(
-            id="gemini-2.0-flash-exp",
-            name="Gemini 2.0 Flash",
+            id="gemini-3.8-flash",
+            name="Gemini 3.8 Flash",
             is_reasoning=False,
             supports_batch=False,
             batch_support_reason=GOOGLE_BATCH_UNSUPPORTED_MESSAGE,
@@ -261,8 +252,8 @@ def get_default_google_models() -> list[LLMModel]:
             responses_support_reason=GOOGLE_RESPONSES_UNSUPPORTED_MESSAGE,
         ),
         LLMModel(
-            id="gemini-1.5-pro",
-            name="Gemini 1.5 Pro",
+            id="gemini-3.6-flash",
+            name="Gemini 3.6 Flash",
             is_reasoning=False,
             supports_batch=False,
             batch_support_reason=GOOGLE_BATCH_UNSUPPORTED_MESSAGE,
@@ -270,17 +261,8 @@ def get_default_google_models() -> list[LLMModel]:
             responses_support_reason=GOOGLE_RESPONSES_UNSUPPORTED_MESSAGE,
         ),
         LLMModel(
-            id="gemini-1.5-flash",
-            name="Gemini 1.5 Flash",
-            is_reasoning=False,
-            supports_batch=False,
-            batch_support_reason=GOOGLE_BATCH_UNSUPPORTED_MESSAGE,
-            supports_responses=False,
-            responses_support_reason=GOOGLE_RESPONSES_UNSUPPORTED_MESSAGE,
-        ),
-        LLMModel(
-            id="gemini-1.0-pro",
-            name="Gemini 1.0 Pro",
+            id="gemini-3.5-flash-lite",
+            name="Gemini 3.5 Flash-Lite",
             is_reasoning=False,
             supports_batch=False,
             batch_support_reason=GOOGLE_BATCH_UNSUPPORTED_MESSAGE,
