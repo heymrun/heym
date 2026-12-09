@@ -16,12 +16,12 @@ The **Gmail Send** node sends an email from a Gmail or Google Workspace account 
 |-----------|------|-------------|
 | `credentialId` | UUID | `gmail` credential (Google OAuth) |
 | `fromAddress` | expression | Optional. One of the account's **Send mail as** addresses. Blank sends as the account, with the name Gmail shows for it |
-| `to` | expression | Recipient(s). Comma-separated for multiple; a quoted name such as `"Doe, John" <john@example.com>` counts as one |
-| `cc` | expression | Carbon-copy recipient(s) |
-| `bcc` | expression | Blind carbon-copy recipient(s). Hidden from other recipients |
+| `to` | expression | Recipient(s). Comma-separated or a list expression for multiple; a quoted name such as `"Doe, John" <john@example.com>` counts as one |
+| `cc` | expression | Carbon-copy recipient(s). Comma-separated or a list expression for multiple |
+| `bcc` | expression | Blind carbon-copy recipient(s). Comma-separated or a list expression for multiple. Hidden from other recipients |
 | `subject` | expression | Email subject |
 | `emailBody` | expression | Email body. A body with HTML tags such as `<p>`, `<div>`, `<table>` or `<br>` is sent as HTML with a plain-text alternative |
-| `attachments` | expression | Comma-separated [Drive](./drive-node.md) file IDs to attach. Only files owned by the workflow owner or shared with one of their teams can be attached |
+| `attachments` | expression | [Drive](./drive-node.md) file IDs to attach: comma-separated IDs, a list expression such as `$gmailTrigger.file_ids` or `$slack.file_ids` (`[]` attaches nothing), or both (e.g. `$gmailTrigger.file_ids, $drive.id`). Only files owned by the workflow owner or shared with one of their teams can be attached |
 
 A blank Subject or Body stays blank. Every text field accepts `$` expressions, and each one can be left to an [Agent](./agent-node.md) when the node is attached as a tool.
 

@@ -187,7 +187,8 @@ const {
         @register-field-index="onSendEmailRegisterExpressionFieldIndex"
       />
       <p class="text-xs text-muted-foreground">
-        Comma-separated Drive file IDs. Use $ expressions, e.g. an upstream Drive node's id.
+        Comma-separated Drive file IDs or a list expression (e.g. $drive.id, $slack.file_ids, or
+        $gmailTrigger.file_ids).
       </p>
     </div>
   </template>

@@ -7,17 +7,31 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 
-def _make_workflow(email_data: dict) -> tuple[list, list]:
-    """textInput -> sendEmail -> output workflow."""
-    nodes = [
+def _make_workflow(email_data: dict, extra_nodes: list[dict] | None = None) -> tuple[list, list]:
+    """textInput -> [extra_nodes] -> sendEmail -> output workflow."""
+    upstream = [
         {"id": "n1", "type": "textInput", "data": {"label": "in", "text": "hi"}},
+        *(extra_nodes or []),
+    ]
+    nodes = [
+        *upstream,
         {"id": "n2", "type": "sendEmail", "data": email_data},
         {"id": "n3", "type": "output", "data": {"label": "output"}},
     ]
     edges = [
-        {"id": "e1", "source": "n1", "target": "n2"},
-        {"id": "e2", "source": "n2", "target": "n3"},
+        {
+            "id": f"e{idx}",
+            "source": upstream[idx]["id"],
+            "target": upstream[idx + 1]["id"],
+        }
+        for idx in range(len(upstream) - 1)
     ]
+    edges.extend(
+        [
+            {"id": "e_in_mail", "source": upstream[-1]["id"], "target": "n2"},
+            {"id": "e_mail_out", "source": "n2", "target": "n3"},
+        ]
+    )
     return nodes, edges
 
 
@@ -40,6 +54,8 @@ def _run_send_email(
     db_mock: MagicMock,
     file_bytes: bytes = b"PDFDATA",
     extra_smtp_config: dict | None = None,
+    initial_body: dict | None = None,
+    extra_nodes: list[dict] | None = None,
 ) -> tuple[dict, MagicMock]:
     """Run the workflow; return (sendEmail node_result, captured SMTP server mock).
 
@@ -48,7 +64,7 @@ def _run_send_email(
     """
     from app.services.workflow_executor import WorkflowExecutor
 
-    nodes, edges = _make_workflow(email_data)
+    nodes, edges = _make_workflow(email_data, extra_nodes=extra_nodes)
     executor = WorkflowExecutor(nodes=nodes, edges=edges)
     executor.trace_user_id = owner_id
 
@@ -85,7 +101,7 @@ def _run_send_email(
     ):
         result = executor.execute(
             workflow_id=uuid.uuid4(),
-            initial_inputs={"headers": {}, "query": {}, "body": {"text": "hi"}},
+            initial_inputs={"headers": {}, "query": {}, "body": initial_body or {"text": "hi"}},
         )
 
     nr = next((r for r in result.node_results if r["node_type"] == "sendEmail"), None)
@@ -218,6 +234,88 @@ class SendEmailRecipientListTests(unittest.TestCase):
     def test_plain_comma_separated_addresses_are_unchanged(self) -> None:
         envelope, _ = self._envelope(to="a@x.com, b@x.com,c@x.com,", cc=" ")
         self.assertEqual(envelope, ["a@x.com", "b@x.com", "c@x.com"])
+
+    def test_list_expression_recipients_expand_on_field_envelope_and_recipients(self) -> None:
+        from app.services.email_compose import envelope as parse_envelope
+        from app.services.email_compose import recipients as parse_recipients
+
+        nr, server = _run_send_email(
+            {
+                "label": "sendEmail",
+                "credentialId": str(uuid.uuid4()),
+                "to": "$in.to_list",
+                "cc": "$in.cc_list",
+                "bcc": "$in.bcc_list",
+                "subject": "Hi",
+                "emailBody": "Body text",
+            },
+            uuid.uuid4(),
+            _make_db_mock([]),
+            initial_body={
+                "to_list": ["a@x.com", "b@x.com"],
+                "cc_list": ["c@x.com"],
+                "bcc_list": ["h@x.com", "i@x.com"],
+            },
+        )
+        self.assertEqual(nr["status"], "success")
+        self.assertEqual(nr["output"]["to"], "a@x.com, b@x.com")
+        self.assertEqual(nr["output"]["cc"], "c@x.com")
+        self.assertEqual(nr["output"]["bcc"], "h@x.com, i@x.com")
+        self.assertEqual(parse_envelope(nr["output"]["to"]), ["a@x.com", "b@x.com"])
+        self.assertEqual(parse_recipients(nr["output"]["to"]), [("", "a@x.com"), ("", "b@x.com")])
+
+        envelope, msg = _sent_message(server)
+        self.assertEqual(msg["To"], "a@x.com, b@x.com")
+        self.assertEqual(msg["Cc"], "c@x.com")
+        self.assertIsNone(msg["Bcc"])
+        self.assertEqual(envelope, ["a@x.com", "b@x.com", "c@x.com", "h@x.com", "i@x.com"])
+
+    def test_list_mixed_with_quoted_display_name_and_brackets_stay_intact(self) -> None:
+        from app.services.email_compose import envelope as parse_envelope
+        from app.services.email_compose import recipients as parse_recipients
+
+        nr, server = _run_send_email(
+            {
+                "label": "sendEmail",
+                "credentialId": str(uuid.uuid4()),
+                "to": '"Doe, John" <j@x.com>, $in.extra',
+                "cc": '"Alert [1]" <ops@x.com>',
+                "bcc": "$in.empty",
+                "subject": "Hi",
+                "emailBody": "Body text",
+            },
+            uuid.uuid4(),
+            _make_db_mock([]),
+            initial_body={"extra": ["b@x.com"], "empty": []},
+        )
+        self.assertEqual(nr["status"], "success")
+        self.assertEqual(nr["output"]["to"], '"Doe, John" <j@x.com>, b@x.com')
+        self.assertEqual(nr["output"]["cc"], '"Alert [1]" <ops@x.com>')
+        self.assertEqual(nr["output"]["bcc"], "")
+        self.assertEqual(parse_envelope(nr["output"]["to"]), ["j@x.com", "b@x.com"])
+        self.assertEqual(
+            parse_recipients(nr["output"]["to"]), [("Doe, John", "j@x.com"), ("", "b@x.com")]
+        )
+        envelope, msg = _sent_message(server)
+        self.assertEqual(msg["Cc"], '"Alert [1]" <ops@x.com>')
+        self.assertEqual(envelope, ["j@x.com", "b@x.com", "ops@x.com"])
+
+    def test_empty_list_in_to_fails_before_sending(self) -> None:
+        nr, server = _run_send_email(
+            {
+                "label": "sendEmail",
+                "credentialId": str(uuid.uuid4()),
+                "to": "$in.to_list",
+                "subject": "Hi",
+                "emailBody": "Body text",
+            },
+            uuid.uuid4(),
+            _make_db_mock([]),
+            initial_body={"to_list": []},
+        )
+        self.assertEqual(nr["status"], "error")
+        self.assertEqual(nr["error"], "Email recipient (to) is required")
+        server.sendmail.assert_not_called()
 
 
 class SendEmailBlankFieldTests(unittest.TestCase):
@@ -432,6 +530,124 @@ class SendEmailAttachmentTests(unittest.TestCase):
         )
         self.assertEqual(nr["status"], "error")
         self.assertIn(str(file_id), nr["error"])
+
+    def _file_row(self, owner: uuid.UUID, file_id: uuid.UUID, filename: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=file_id,
+            owner_id=owner,
+            filename=filename,
+            mime_type="application/pdf",
+            storage_path=f"{owner}/{file_id}/{filename}",
+        )
+
+    def test_list_expression_attachments_handle_two_one_empty_and_csv(self) -> None:
+        owner = uuid.uuid4()
+        id1, id2 = uuid.uuid4(), uuid.uuid4()
+        cases = (
+            ("two_items", "$in.file_ids", {"file_ids": [str(id1), str(id2)]}, ["a.pdf", "b.pdf"]),
+            ("one_item", "$in.file_ids", {"file_ids": [str(id1)]}, ["a.pdf"]),
+            ("empty_list", "$in.file_ids", {"file_ids": []}, []),
+            ("comma_separated", f"{id1}, {id2}", {}, ["a.pdf", "b.pdf"]),
+        )
+        for name, expr, body, expected_names in cases:
+            with self.subTest(case=name):
+                rows = [
+                    self._file_row(owner, fid, fname)
+                    for fid, fname in zip((id1, id2), ("a.pdf", "b.pdf"), strict=True)
+                ][: len(expected_names)]
+                nr, server = _run_send_email(
+                    {
+                        "label": "sendEmail",
+                        "credentialId": str(uuid.uuid4()),
+                        "to": "a@x.com",
+                        "subject": "Hi",
+                        "emailBody": "Body text",
+                        "attachments": expr,
+                    },
+                    owner,
+                    _make_db_mock(rows),
+                    initial_body=body,
+                )
+                self.assertEqual(nr["status"], "success", nr.get("error"))
+                self.assertEqual(nr["output"]["attachment_count"], len(expected_names))
+                _, msg = _sent_message(server)
+                filenames = [p.get_filename() for p in msg.walk() if p.get_filename()]
+                self.assertEqual(filenames, expected_names)
+
+    def test_mixed_list_and_scalar_attachments(self) -> None:
+        owner = uuid.uuid4()
+        id1, id2, id3 = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        extra_nodes = [
+            {
+                "id": "n_gmail",
+                "type": "set",
+                "data": {
+                    "label": "gmailTrigger",
+                    "mappings": [{"key": "file_ids", "value": "$in.file_ids"}],
+                },
+            },
+            {
+                "id": "n_drive",
+                "type": "set",
+                "data": {
+                    "label": "drive",
+                    "mappings": [{"key": "id", "value": "$in.drive_id"}],
+                },
+            },
+        ]
+        rows = [
+            self._file_row(owner, id1, "first.pdf"),
+            self._file_row(owner, id2, "second.pdf"),
+            self._file_row(owner, id3, "third.pdf"),
+        ]
+        nr, server = _run_send_email(
+            {
+                "label": "sendEmail",
+                "credentialId": str(uuid.uuid4()),
+                "to": "a@x.com",
+                "subject": "Hi",
+                "emailBody": "Body text",
+                "attachments": "$gmailTrigger.file_ids, $drive.id",
+            },
+            owner,
+            _make_db_mock(rows),
+            initial_body={"file_ids": [str(id1), str(id2)], "drive_id": str(id3)},
+            extra_nodes=extra_nodes,
+        )
+        self.assertEqual(nr["status"], "success", nr.get("error"))
+        self.assertEqual(nr["output"]["attachment_count"], 3)
+        _, msg = _sent_message(server)
+        filenames = [p.get_filename() for p in msg.walk() if p.get_filename()]
+        self.assertEqual(filenames, ["first.pdf", "second.pdf", "third.pdf"])
+
+    def test_unresolved_attachment_expression_still_fails(self) -> None:
+        owner = uuid.uuid4()
+        id1 = uuid.uuid4()
+        for expr, rows, body in (
+            ("$drive.id", [], {}),
+            (
+                "$in.file_ids, $drive.id",
+                [self._file_row(owner, id1, "a.pdf")],
+                {"file_ids": [str(id1)]},
+            ),
+        ):
+            with self.subTest(expr=expr):
+                nr, server = _run_send_email(
+                    {
+                        "label": "sendEmail",
+                        "credentialId": str(uuid.uuid4()),
+                        "to": "a@x.com",
+                        "subject": "Hi",
+                        "emailBody": "Body text",
+                        "attachments": expr,
+                    },
+                    owner,
+                    _make_db_mock(rows),
+                    initial_body=body,
+                )
+                self.assertEqual(nr["status"], "error")
+                self.assertIn("$drive.id", nr["error"])
+                server.sendmail.assert_not_called()
 
 
 class SendEmailBodyRenderingTests(unittest.TestCase):

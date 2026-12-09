@@ -8,6 +8,7 @@ RFC 5322 message that SMTP and Gmail send as is.
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from dataclasses import dataclass
@@ -57,6 +58,93 @@ class EmailAttachment:
     content: bytes
 
 
+def _flatten_list_items(items: list[Any]) -> list[str]:
+    """Flatten nested JSON list items into stripped non-empty strings."""
+    result: list[str] = []
+    for item in items:
+        if isinstance(item, list):
+            result.extend(_flatten_list_items(item))
+        elif item is not None:
+            text = str(item).strip()
+            if text:
+                result.append(text)
+    return result
+
+
+def _normalize_list_field(value: str) -> str:
+    """Expand any JSON arrays inside a resolved comma-separated email field.
+
+    ``evaluate_nonempty_message_template`` serializes Python lists (such as
+    ``$slack.file_ids`` or ``$gmailTrigger.file_ids``) as JSON arrays like
+    ``'["id-1", "id-2"]'``, even inside a longer template like
+    ``'$gmailTrigger.file_ids, $drive.id'``. Unpack each JSON array into
+    comma-separated items while leaving plain text, RFC 5322 quoted names
+    (``"Doe, John" <j@x.com>``), and unresolved ``$expressions`` unchanged.
+    """
+    if "[" not in value:
+        return value
+
+    decoder = json.JSONDecoder()
+    items: list[str] = []
+    literal_start = 0
+    in_quotes = False
+    escaped = False
+    found_array = False
+    i = 0
+    n = len(value)
+    delimiters = (",", " ", "\t", "\n", "\r")
+
+    def flush_literal(end: int) -> None:
+        chunk = value[literal_start:end].strip()
+        if chunk:
+            items.append(chunk)
+
+    while i < n:
+        ch = value[i]
+        if in_quotes:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_quotes = False
+            i += 1
+            continue
+
+        if ch == '"':
+            in_quotes = True
+            i += 1
+            continue
+
+        if ch == ",":
+            flush_literal(i)
+            literal_start = i + 1
+            i += 1
+            continue
+
+        if ch == "[" and (i == 0 or value[i - 1] in delimiters):
+            try:
+                parsed, end = decoder.raw_decode(value, i)
+            except ValueError:
+                i += 1
+                continue
+            if isinstance(parsed, list) and (end == n or value[end] in delimiters):
+                found_array = True
+                flush_literal(i)
+                items.extend(_flatten_list_items(parsed))
+                i = end
+                literal_start = end
+                continue
+
+        i += 1
+
+    if not found_array:
+        return value
+
+    flush_literal(n)
+    return ", ".join(items)
+
+
 def resolve_email_fields(ctx: NodeExecutionContext) -> EmailFields:
     """Resolve the To, Cc, Bcc, Subject, Body and Attachments fields of the node.
 
@@ -70,12 +158,12 @@ def resolve_email_fields(ctx: NodeExecutionContext) -> EmailFields:
         return resolve(data.get(key, default), ctx.inputs, ctx.node_id)
 
     return EmailFields(
-        to=field("to"),
-        cc=field("cc"),
-        bcc=field("bcc"),
+        to=_normalize_list_field(field("to")),
+        cc=_normalize_list_field(field("cc")),
+        bcc=_normalize_list_field(field("bcc")),
         subject=field("subject"),
         body=field("emailBody", "$input.text"),
-        attachments=field("attachments"),
+        attachments=_normalize_list_field(field("attachments")),
     )
 
 

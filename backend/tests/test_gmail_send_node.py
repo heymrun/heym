@@ -39,19 +39,31 @@ def _run(
     credential_type: CredentialType = CredentialType.gmail,
     send_as: list | None = None,
     send_side_effect: Exception | None = None,
+    initial_body: dict | None = None,
+    extra_nodes: list[dict] | None = None,
 ) -> tuple[dict, MagicMock, MagicMock]:
-    """Run textInput -> gmailSend -> output; return the node result and the Gmail mocks."""
+    """Run textInput -> [extra_nodes] -> gmailSend -> output; return result and Gmail mocks."""
     from app.services.workflow_executor import WorkflowExecutor
 
-    nodes = [
+    upstream = [
         {"id": "n1", "type": "textInput", "data": {"label": "in", "text": "hi"}},
+        *(extra_nodes or []),
+    ]
+    nodes = [
+        *upstream,
         {"id": "n2", "type": "gmailSend", "data": {"label": "gmailSend", **data}},
         {"id": "n3", "type": "output", "data": {"label": "output"}},
     ]
     edges = [
-        {"id": "e1", "source": "n1", "target": "n2"},
-        {"id": "e2", "source": "n2", "target": "n3"},
+        {"id": f"e{idx}", "source": upstream[idx]["id"], "target": upstream[idx + 1]["id"]}
+        for idx in range(len(upstream) - 1)
     ]
+    edges.extend(
+        [
+            {"id": "e_in_mail", "source": upstream[-1]["id"], "target": "n2"},
+            {"id": "e_mail_out", "source": "n2", "target": "n3"},
+        ]
+    )
     executor = WorkflowExecutor(nodes=nodes, edges=edges)
     executor.trace_user_id = owner_id or uuid.uuid4()
     executor._get_accessible_credential = MagicMock(
@@ -74,7 +86,7 @@ def _run(
     ):
         result = executor.execute(
             workflow_id=uuid.uuid4(),
-            initial_inputs={"headers": {}, "query": {}, "body": {"text": "hi"}},
+            initial_inputs={"headers": {}, "query": {}, "body": initial_body or {"text": "hi"}},
         )
     node_result = next(r for r in result.node_results if r["node_type"] == "gmailSend")
     return node_result, send, list_send_as
@@ -239,6 +251,112 @@ class GmailSendMessageTests(unittest.TestCase):
         self.assertEqual(result["status"], "error")
         self.assertIn("Gmail Send: attachment", result["error"])
         send.assert_not_called()
+
+    def _file_row(self, owner: uuid.UUID, file_id: uuid.UUID, filename: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=file_id,
+            owner_id=owner,
+            filename=filename,
+            mime_type="application/pdf",
+            storage_path=f"{owner}/{file_id}/{filename}",
+        )
+
+    def test_list_expression_attachments_and_mixed_values(self) -> None:
+        owner = uuid.uuid4()
+        id1, id2, id3 = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        extra_nodes = [
+            {
+                "id": "n_gmail",
+                "type": "set",
+                "data": {
+                    "label": "gmailTrigger",
+                    "mappings": [{"key": "file_ids", "value": "$in.file_ids"}],
+                },
+            },
+            {
+                "id": "n_drive",
+                "type": "set",
+                "data": {
+                    "label": "drive",
+                    "mappings": [{"key": "id", "value": "$in.drive_id"}],
+                },
+            },
+        ]
+        cases = (
+            (
+                "two_items",
+                "$in.file_ids",
+                {"file_ids": [str(id1), str(id2)]},
+                None,
+                ["a.pdf", "b.pdf"],
+            ),
+            ("one_item", "$in.file_ids", {"file_ids": [str(id1)]}, None, ["a.pdf"]),
+            ("empty_list", "$in.file_ids", {"file_ids": []}, None, []),
+            ("comma_separated", f"{id1}, {id2}", {}, None, ["a.pdf", "b.pdf"]),
+            (
+                "mixed",
+                "$gmailTrigger.file_ids, $drive.id",
+                {"file_ids": [str(id1), str(id2)], "drive_id": str(id3)},
+                extra_nodes,
+                ["a.pdf", "b.pdf", "c.pdf"],
+            ),
+        )
+        for name, expr, body, nodes, expected in cases:
+            with self.subTest(case=name):
+                rows = [
+                    self._file_row(owner, fid, fname)
+                    for fid, fname in zip((id1, id2, id3), ("a.pdf", "b.pdf", "c.pdf"), strict=True)
+                ][: len(expected)]
+                result, send, _ = _run(
+                    {**BASE, "attachments": expr},
+                    owner_id=owner,
+                    db=_db_mock(rows),
+                    initial_body=body,
+                    extra_nodes=nodes,
+                )
+                self.assertEqual(result["status"], "success", result.get("error"))
+                self.assertEqual(result["output"]["attachment_count"], len(expected))
+                attached = [
+                    part.get_filename() for part in _sent(send).walk() if part.get_filename()
+                ]
+                self.assertEqual(attached, expected)
+
+    def test_unresolved_attachment_expression_fails_before_sending(self) -> None:
+        result, send, _ = _run({**BASE, "attachments": "$drive.id"})
+
+        self.assertEqual(result["status"], "error")
+        self.assertIn("$drive.id", result["error"])
+        send.assert_not_called()
+
+    def test_list_recipients_and_quoted_display_names(self) -> None:
+        from app.services.email_compose import envelope, recipients
+
+        result, send, _ = _run(
+            {
+                **BASE,
+                "to": '$in.to_list, "Doe, John" <j@x.com>',
+                "cc": "$in.cc_list",
+                "bcc": "$in.bcc_list",
+            },
+            initial_body={
+                "to_list": ["a@x.com", "b@x.com"],
+                "cc_list": ["c@x.com"],
+                "bcc_list": [],
+            },
+        )
+        self.assertEqual(result["status"], "success", result.get("error"))
+        self.assertEqual(result["output"]["to"], 'a@x.com, b@x.com, "Doe, John" <j@x.com>')
+        self.assertEqual(result["output"]["cc"], "c@x.com")
+        self.assertEqual(result["output"]["bcc"], "")
+        self.assertEqual(envelope(result["output"]["to"]), ["a@x.com", "b@x.com", "j@x.com"])
+        self.assertEqual(
+            recipients(result["output"]["to"]),
+            [("", "a@x.com"), ("", "b@x.com"), ("Doe, John", "j@x.com")],
+        )
+        msg = _sent(send)
+        self.assertEqual(msg["To"], 'a@x.com, b@x.com, "Doe, John" <j@x.com>')
+        self.assertEqual(msg["Cc"], "c@x.com")
+        self.assertIsNone(msg["Bcc"])
 
 
 class GmailSendFailureTests(unittest.TestCase):
