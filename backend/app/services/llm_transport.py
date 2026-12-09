@@ -532,6 +532,9 @@ class ResponsesTransport:
             "name": fn.get("name", ""),
             "description": fn.get("description", ""),
             "parameters": fn.get("parameters") or {"type": "object", "properties": {}},
+            # The Responses API treats an omitted ``strict`` as true; keep the
+            # Chat Completions default (non-strict) for the same tool schema.
+            "strict": bool(fn.get("strict", False)),
         }
 
     @staticmethod

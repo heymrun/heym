@@ -208,6 +208,24 @@ class TestResponsesTransportTranslation(unittest.TestCase):
     def test_name(self) -> None:
         self.assertEqual(self.transport.name, "responses")
 
+    def test_tools_are_not_strict_unless_requested(self) -> None:
+        """The Responses API defaults function tools to strict; Chat Completions does not."""
+        parameters = {"type": "object", "properties": {"q": {"type": "string"}}}
+        tools = [
+            {"type": "function", "function": {"name": "search", "parameters": parameters}},
+            {
+                "type": "function",
+                "function": {"name": "exact", "parameters": parameters, "strict": True},
+            },
+        ]
+        kwargs = self.transport.build_kwargs(
+            model="gpt-4o",
+            history=ResponsesHistory(items=[]),
+            tools=tools,
+            opts=RequestOpts(),
+        )
+        self.assertEqual([t["strict"] for t in kwargs["tools"]], [False, True])
+
     def test_start_builds_input_items(self) -> None:
         history = self.transport.start(
             system_instruction="be brief",
@@ -300,6 +318,7 @@ class TestResponsesTransportTranslation(unittest.TestCase):
                     "name": "search",
                     "description": "find",
                     "parameters": {"type": "object", "properties": {}},
+                    "strict": False,
                 }
             ],
         )
