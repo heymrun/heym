@@ -1202,6 +1202,51 @@ class LinearExecutorBranchTests(unittest.TestCase):
         mock_update.assert_called_once_with("ENG-1", assignee_id=None)
         self.assertEqual(result.status, "success")
 
+    def test_update_issue_with_empty_description_and_changed_title_does_not_send_description(
+        self,
+    ) -> None:
+        from app.services.workflow_executor import WorkflowExecutor
+
+        nodes, edges, inputs = _make_linear_workflow(
+            {
+                "credentialId": "cred-1",
+                "linearOperation": "updateIssue",
+                "linearIssueId": "ENG-1",
+                "linearTitle": "Updated title",
+                "linearDescription": "",
+            }
+        )
+        with patch("app.db.session.SessionLocal") as mock_session:
+            mock_db = MagicMock()
+            mock_db.__enter__ = MagicMock(return_value=mock_db)
+            mock_db.__exit__ = MagicMock(return_value=False)
+            mock_db.query.return_value.filter.return_value.first.return_value = MagicMock(
+                encrypted_config="{}",
+                type=CredentialType.linear,
+            )
+            mock_session.return_value = mock_db
+            with patch(
+                "app.services.encryption.decrypt_config",
+                return_value={"api_key": "lin_api_test"},
+            ):
+                with patch(
+                    "app.services.linear_service.LinearService.update_issue",
+                    return_value={"id": "issue-1", "identifier": "ENG-1"},
+                ) as mock_update:
+                    executor = WorkflowExecutor(
+                        nodes=nodes,
+                        edges=edges,
+                        actor_user_id=uuid.uuid4(),
+                    )
+                    result = executor.execute(
+                        workflow_id=uuid.uuid4(),
+                        initial_inputs=inputs,
+                    )
+
+        mock_update.assert_called_once_with("ENG-1", title="Updated title")
+        self.assertNotIn("description", mock_update.call_args.kwargs)
+        self.assertEqual(result.status, "success")
+
     def test_rejects_non_linear_credential(self) -> None:
         from app.services.workflow_executor import WorkflowExecutor
 

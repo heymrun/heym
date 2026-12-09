@@ -5,6 +5,7 @@ import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import { getIssueDescriptionPlaceholder } from "./issueDescriptionPlaceholder";
 
 const {
   workflowStore,
@@ -234,7 +235,7 @@ const {
       <ExpressionInput
         ref="linearDescriptionExpressionInputRef"
         :model-value="selectedNode.data.linearDescription || ''"
-        placeholder="$input.text"
+        :placeholder="getIssueDescriptionPlaceholder(selectedNode.data.linearOperation)"
         :nodes="workflowStore.nodes"
         :node-results="workflowStore.nodeResults"
         :edges="workflowStore.edges"
