@@ -290,7 +290,7 @@ In workflow expressions:
   - `$<label>.email.headers` — decoded header map
   - `$<label>.email.uid` — IMAP UID for the message
   - `$<label>.attachments` — one item per attachment, in email order. With `imapDownloadAttachments` on: `id` (Drive file id), `filename`, `content_type`, `size_bytes`, `download_url`, `skipped_reason` (`null` when saved, otherwise `"too_large"`, `"too_many"` or `"unavailable"`). With it off: the same metadata as `email.attachments`
-  - `$<label>.file_ids` — Drive file ids of the saved attachments only (`[]` when the toggle is off). Same shape as the Slack node's `file_ids`: put `$<label>.file_ids` in an Agent's user message for file analysis, or pass it to a Drive or Converter node
+  - `$<label>.file_ids` — Drive file ids of the saved attachments only (`[]` when the toggle is off). Same shape as the Slack node's `file_ids`: pass `$<label>.file_ids` directly to `sendEmail` / `gmailSend` / `outlookSend` `attachments`, put it in an Agent's user message for file analysis, or pass it to a Drive or Converter node
   - `$<label>.triggered_at` — ISO timestamp for the workflow run
 
 **Example node JSON:**
@@ -541,7 +541,7 @@ Then an Agent user message such as `"Extract vendor, total and due date from the
   - `$<label>.email.threadId`: Gmail thread id
   - `$<label>.email.labelIds`: the message's Gmail labels, for example `["INBOX", "UNREAD", "CATEGORY_PERSONAL"]`
   - `$<label>.email.snippet`: Gmail's short preview of the body
-  - `$<label>.attachments`, `$<label>.file_ids`, `$<label>.triggered_at`: as for `imapTrigger`
+  - `$<label>.attachments`, `$<label>.file_ids`, `$<label>.triggered_at`: as for `imapTrigger` (`$<label>.file_ids` passes directly to `gmailSend`, `sendEmail` or `outlookSend` `attachments`, an Agent, Drive or Converter)
 
 **Example node JSON:**
 ```json
@@ -579,7 +579,7 @@ Then an Agent user message such as `"Extract vendor, total and due date from the
   - `$<label>.email.flagged`, `$<label>.email.isRead`: booleans
   - `$<label>.email.webLink`: link that opens the message in Outlook on the web
   - `$<label>.email.snippet`: Outlook's short preview of the body
-  - `$<label>.attachments`, `$<label>.file_ids`, `$<label>.triggered_at`: as for `imapTrigger`
+  - `$<label>.attachments`, `$<label>.file_ids`, `$<label>.triggered_at`: as for `imapTrigger` (`$<label>.file_ids` passes directly to `outlookSend`, `sendEmail` or `gmailSend` `attachments`, an Agent, Drive or Converter)
 
 **Example node JSON:**
 ```json
@@ -1940,7 +1940,7 @@ Notes:
     - form: `$label.values.<field name>`
   - `getMessages`: `$label.transcript` (the messages oldest first, one `[time] name: text` per line: give this to an LLM to summarize), `$label.messages` (list of `{ts, threadTs, user, text, replyCount}`), `$label.count`
   - `findUser`: `$label.id`, `$label.realName`, `$label.email`, `$label.title`, `$label.timezone`
-  - `downloadFile`: saves the files to Heym Drive and outputs `$label.files` (list of `{id, slack_file_id, filename, mime_type, size_bytes, download_url}`), `$label.file_ids` (Drive ids), `$label.count`, the message's `$label.text`, `$label.channel`, `$label.ts`, `$label.user`, and the first file's fields at the top (`$label.id`, `$label.filename`). Put `$label.file_ids` in an agent's `userMessage` and the agent opens the files with file analysis; also usable as a Code node's `codeFiles` or Converter's file.
+  - `downloadFile`: saves the files to Heym Drive and outputs `$label.files` (list of `{id, slack_file_id, filename, mime_type, size_bytes, download_url}`), `$label.file_ids` (Drive ids), `$label.count`, the message's `$label.text`, `$label.channel`, `$label.ts`, `$label.user`, and the first file's fields at the top (`$label.id`, `$label.filename`). Put `$label.file_ids` in an agent's `userMessage` and the agent opens the files with file analysis; also usable directly in `sendEmail` / `gmailSend` / `outlookSend` `attachments`, as a Code node's `codeFiles`, or a Converter's file.
   - `sendFile`: `$label.channel`, `$label.threadTs`, `$label.files` (list of `{slack_file_id, title, id}`), `$label.count`. Slack does not return the message ts for an upload.
 - **Branch after an answer** with a condition or switch on `$label.approval` or `$label.choice.value`.
 - **Interactivity**: approvals, buttons and forms need the Slack app's Interactivity Request URL set to `<Heym URL>/api/slack/interactions/<credentialId>` and the signing secret on the `slack_bot` credential. Bot scopes: `chat:write`, `chat:write.public`, `im:write`, `users:read`, `users:read.email`, `channels:read`, `groups:read`, `channels:history`, `groups:history`, `im:history`, `app_mentions:read`, `reactions:write`, `files:read` (`downloadFile`), `files:write` (`sendFile`).
@@ -1998,12 +1998,12 @@ Notes:
 - **Data fields**:
   - `label`: Node identifier
   - `credentialId`: UUID of the SMTP credential
-  - `to`: Recipient email address (supports expressions, comma-separated for multiple recipients)
-  - `cc`: (optional) Carbon-copy recipient(s) (supports expressions, comma-separated for multiple)
-  - `bcc`: (optional) Blind carbon-copy recipient(s) (supports expressions, comma-separated); hidden from other recipients
+  - `to`: Recipient email address (supports expressions, comma-separated strings, or a list of addresses)
+  - `cc`: (optional) Carbon-copy recipient(s) (supports expressions, comma-separated strings, or a list of addresses)
+  - `bcc`: (optional) Blind carbon-copy recipient(s) (supports expressions, comma-separated strings, or a list of addresses); hidden from other recipients
   - `subject`: Email subject line (supports expressions)
   - `emailBody`: Email body content (supports expressions)
-  - `attachments`: (optional) Comma-separated Drive file IDs to attach (supports expressions). Reference an upstream `drive` node's `id` output, e.g. `$drive.id`. Only files owned by the workflow owner or shared with one of their teams can be attached.
+  - `attachments`: (optional) Drive file IDs to attach (supports expressions): comma-separated IDs, a list such as `$slack.file_ids` or `$gmailTrigger.file_ids` (`[]` attaches nothing), or a mix such as `$gmailTrigger.file_ids, $drive.id`. Only files owned by the workflow owner or shared with one of their teams can be attached.
 
 **SETUP**: Requires an SMTP credential with server, port, email, and password configured. The credential may also set an optional `smtp_from` (visible From address); when blank, mail is sent as the email/username, which always signs in. This is a credential setting, not a node field. Common SMTP servers:
 - Gmail: `smtp.gmail.com`, port `587` (requires App Password). Prefer `gmailSend` when a `gmail` credential exists
@@ -2060,7 +2060,7 @@ Notes:
 - **Data fields** (all text fields support expressions):
   - `label`: Node identifier
   - `credentialId`: UUID of a `gmail` credential (Google OAuth, scope `gmail.modify`, which also allows sending)
-  - `to`, `cc`, `bcc`, `subject`, `emailBody`, `attachments`: exactly as in `sendEmail`. An HTML body (one with `<p>`, `<div>`, `<table>`, `<br>`, `<body>` or `<html>`) is sent with a plain-text alternative; `attachments` are comma-separated Drive file IDs
+  - `to`, `cc`, `bcc`, `subject`, `emailBody`, `attachments`: exactly as in `sendEmail`. An HTML body (one with `<p>`, `<div>`, `<table>`, `<br>`, `<body>` or `<html>`) is sent with a plain-text alternative; `attachments` accept comma-separated Drive file IDs, a list such as `$gmailTrigger.file_ids` or `$slack.file_ids`, or both
   - `fromAddress`: (optional) A Send mail as address of the account, such as `support@example.com`. Blank sends as the account with its Gmail name. An address the account cannot send as fails the node instead of being replaced
 - **Output fields**: the same as `sendEmail` (`status`, `to`, `cc`, `bcc`, `subject`, `attachment_count`), plus `from`, `message_id` (Gmail message id) and `thread_id`
 
@@ -2086,7 +2086,7 @@ Notes:
 - **Data fields** (all text fields support expressions):
   - `label`: Node identifier
   - `credentialId`: UUID of an `outlook` credential (Microsoft OAuth). Sending needs the `Mail.Send` permission; a credential connected before Outlook Send must be reconnected once in Credentials. An `outlook` credential that signs in to an on-premises Exchange Server (EWS) sends from that mailbox and saves a copy in Sent Items
-  - `to`, `cc`, `bcc`, `subject`, `emailBody`, `attachments`: exactly as in `sendEmail`. An HTML body is sent as HTML, anything else as text; `attachments` are comma-separated Drive file IDs, large files are uploaded in parts
+  - `to`, `cc`, `bcc`, `subject`, `emailBody`, `attachments`: exactly as in `sendEmail`. An HTML body is sent as HTML, anything else as text; `attachments` accept comma-separated Drive file IDs, a list such as `$outlookTrigger.file_ids` or `$slack.file_ids`, or both; large files are uploaded in parts
   - `fromAddress`: (optional) Another address to send from, such as an alias or a shared mailbox the account may send as. Blank sends as the signed-in account
 - **Output fields**: the same as `sendEmail` (`status`, `to`, `cc`, `bcc`, `subject`, `attachment_count`), plus `from`
 

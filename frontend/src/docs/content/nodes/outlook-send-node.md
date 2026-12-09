@@ -16,12 +16,12 @@ The **Outlook Send** node sends an email from an Outlook.com or Microsoft 365 (w
 |-----------|------|-------------|
 | `credentialId` | UUID | `outlook` credential (Microsoft OAuth) |
 | `fromAddress` | expression | Optional. Another address to send from: an alias of the account or a shared mailbox it may send as. Blank sends as the signed-in account |
-| `to` | expression | Recipient(s). Comma-separated for multiple; a quoted name such as `"Doe, John" <john@example.com>` counts as one |
-| `cc` | expression | Carbon-copy recipient(s) |
-| `bcc` | expression | Blind carbon-copy recipient(s). Hidden from other recipients |
+| `to` | expression | Recipient(s). Comma-separated or a list expression for multiple; a quoted name such as `"Doe, John" <john@example.com>` counts as one |
+| `cc` | expression | Carbon-copy recipient(s). Comma-separated or a list expression for multiple |
+| `bcc` | expression | Blind carbon-copy recipient(s). Comma-separated or a list expression for multiple. Hidden from other recipients |
 | `subject` | expression | Email subject |
 | `emailBody` | expression | Email body. A body with HTML tags such as `<p>`, `<div>`, `<table>` or `<br>` is sent as HTML, anything else as text |
-| `attachments` | expression | Comma-separated [Drive](./drive-node.md) file IDs to attach. Only files owned by the workflow owner or shared with one of their teams can be attached |
+| `attachments` | expression | [Drive](./drive-node.md) file IDs to attach: comma-separated IDs, a list expression such as `$outlookTrigger.file_ids` or `$slack.file_ids` (`[]` attaches nothing), or both (e.g. `$outlookTrigger.file_ids, $drive.id`). Only files owned by the workflow owner or shared with one of their teams can be attached |
 
 A blank Subject or Body stays blank. Every text field accepts `$` expressions, and each one can be left to an [Agent](./agent-node.md) when the node is attached as a tool.
 

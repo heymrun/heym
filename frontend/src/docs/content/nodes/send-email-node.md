@@ -15,19 +15,20 @@ The **Send Email** node sends emails via SMTP. Use it for notifications, alerts,
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `credentialId` | UUID | SMTP credential from [Credentials](../tabs/credentials-tab.md) |
-| `to` | expression | Recipient(s). Comma-separated for multiple. |
-| `cc` | expression | Carbon-copy recipient(s). Comma-separated for multiple. |
-| `bcc` | expression | Blind carbon-copy recipient(s). Comma-separated for multiple. Hidden from other recipients. |
+| `to` | expression | Recipient(s). Comma-separated or a list expression for multiple. |
+| `cc` | expression | Carbon-copy recipient(s). Comma-separated or a list expression for multiple. |
+| `bcc` | expression | Blind carbon-copy recipient(s). Comma-separated or a list expression for multiple. Hidden from other recipients. |
 | `subject` | expression | Email subject |
 | `emailBody` | expression | Email body content |
-| `attachments` | expression | Comma-separated [Drive](./drive-node.md) file IDs to attach. Only files owned by the workflow owner or shared with one of their teams can be attached. |
+| `attachments` | expression | [Drive](./drive-node.md) file IDs to attach: comma-separated IDs or a list expression (such as `$slack.file_ids` or `$gmailTrigger.file_ids`). Only files owned by the workflow owner or shared with one of their teams can be attached. |
 
 ## Attachments
 
 Attach files from your [Drive](./drive-node.md) by passing one or more Drive file IDs to the `attachments`
-field. Use a `$` expression to reference an upstream Drive node's `id` output (for example `$drive.id`),
-or list static IDs separated by commas. Each ID is resolved in the workflow owner's scope; an invalid or
-inaccessible ID fails the node rather than sending a partial email.
+field. Use a `$` expression to reference an upstream Drive node's `id` output (`$drive.id`), a list of IDs
+such as `$slack.file_ids` or `$imapTrigger.file_ids` (`[]` attaches nothing), comma-separated static IDs,
+or a mix such as `$gmailTrigger.file_ids, $drive.id`. Each ID is resolved in the workflow owner's scope;
+an invalid or inaccessible ID fails the node rather than sending a partial email.
 
 ## Setup
 
