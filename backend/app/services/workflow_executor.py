@@ -3776,26 +3776,37 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         nid = node_id or ""
         resolved = dict(conn)
 
-        def _resolve_json_like(raw: object, expected_type: type) -> object | None:
+        def _resolve_json_like(raw: object, expected_type: type, field: str) -> object | None:
             if isinstance(raw, str) and raw.strip():
                 try:
                     raw = json.loads(raw)
                 except json.JSONDecodeError:
-                    return None
+                    # Standalone or unquoted expressions (e.g. "$trigger.headers").
+                    raw = self._resolve_mcp_config_value(raw, inputs, nid)
+                    if isinstance(raw, str):
+                        try:
+                            raw = json.loads(raw)
+                        except json.JSONDecodeError:
+                            raw = None
+                    if not isinstance(raw, expected_type):
+                        raise ValueError(
+                            f"MCP connection '{field}' must resolve to a "
+                            f"JSON {expected_type.__name__}"
+                        ) from None
             if not isinstance(raw, expected_type):
                 return None
             return self._resolve_mcp_config_value(raw, inputs, nid)
 
-        env = _resolve_json_like(resolved.get("env"), dict)
+        env = _resolve_json_like(resolved.get("env"), dict, "env")
         if env is not None:
             resolved["env"] = env
         url = resolved.get("url")
         if isinstance(url, str) and "$" in url:
             resolved["url"] = self._resolve_template(url, inputs, nid)
-        headers = _resolve_json_like(resolved.get("headers"), dict)
+        headers = _resolve_json_like(resolved.get("headers"), dict, "headers")
         if headers is not None:
             resolved["headers"] = headers
-        args = _resolve_json_like(resolved.get("args"), list)
+        args = _resolve_json_like(resolved.get("args"), list, "args")
         if args is not None:
             resolved["args"] = args
         return resolved

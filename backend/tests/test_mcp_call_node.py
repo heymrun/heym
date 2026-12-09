@@ -178,6 +178,38 @@ class MCPCallNodeTests(unittest.TestCase):
         self.assertEqual(resolved_connection["env"], {"TOKEN": "secret-token"})
 
     @patch("app.services.mcp_tool_executor.execute_mcp_tool")
+    def test_connection_standalone_expressions_resolved(self, mock_exec: MagicMock) -> None:
+        """Standalone $expressions and unquoted JSON templates are not wiped."""
+        mock_exec.return_value = "ok"
+        executor = _make_executor(
+            {
+                "label": "mcpCall",
+                "connection": {
+                    **CONNECTION,
+                    "headers": "$trigger.headers",
+                    "args": "$trigger.args",
+                    "env": '{"TOKEN": $trigger.token}',
+                },
+                "selectedTool": "search",
+                "toolArguments": {},
+                "timeoutSeconds": 30,
+            }
+        )
+        trigger = {"headers": {"Authorization": "Bearer x"}, "args": ["--a"], "token": "tok"}
+        executor.label_to_output["trigger"] = trigger
+        executor.execute_node("node_mcp1", {"trigger": trigger})
+        conn = mock_exec.call_args[0][0]
+        self.assertEqual(conn["headers"], {"Authorization": "Bearer x"})
+        self.assertEqual(conn["args"], ["--a"])
+        self.assertEqual(conn["env"], {"TOKEN": "tok"})
+
+    def test_connection_invalid_headers_raise(self) -> None:
+        """Non-JSON, non-expression headers fail loudly instead of becoming {}."""
+        executor = _make_executor({"label": "mcpCall"})
+        with self.assertRaises(ValueError):
+            executor._resolve_mcp_connection({"headers": "not json"}, {}, "node_mcp1")
+
+    @patch("app.services.mcp_tool_executor.execute_mcp_tool")
     def test_connection_timeout_overrides_node_timeout(self, mock_exec: MagicMock) -> None:
         """The MCP connection timeout governs a direct tool call."""
         mock_exec.return_value = None
