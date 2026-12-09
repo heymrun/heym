@@ -300,6 +300,75 @@ class SendEmailRecipientListTests(unittest.TestCase):
         self.assertEqual(msg["Cc"], '"Alert [1]" <ops@x.com>')
         self.assertEqual(envelope, ["j@x.com", "b@x.com", "ops@x.com"])
 
+    def test_unquoted_display_names_with_json_looking_brackets_stay_unchanged(self) -> None:
+        from email.header import decode_header, make_header
+
+        from app.services.email_compose import envelope as parse_envelope
+        from app.services.email_compose import recipients as parse_recipients
+
+        for to_val, cc_val, bcc_val, expected_to, expected_cc, expected_bcc, expected_env in (
+            (
+                "Müller [2] <m@x.com>",
+                "Reports [2024] <r@x.com>",
+                "Müller [2] <m@x.com>, Reports [2024] <r@x.com>",
+                "Müller [2] <m@x.com>",
+                "Reports [2024] <r@x.com>",
+                "Müller [2] <m@x.com>, Reports [2024] <r@x.com>",
+                [
+                    "Müller [2] <m@x.com>",
+                    "Reports [2024] <r@x.com>",
+                    "Müller [2] <m@x.com>",
+                    "Reports [2024] <r@x.com>",
+                ],
+            ),
+            (
+                "Reports [2024] <r@x.com>, $in.extra",
+                "Müller [2] <m@x.com>, $in.extra",
+                "Reports [2024] <r@x.com>",
+                "Reports [2024] <r@x.com>, b@x.com",
+                "Müller [2] <m@x.com>, b@x.com",
+                "Reports [2024] <r@x.com>",
+                [
+                    "Reports [2024] <r@x.com>",
+                    "b@x.com",
+                    "Müller [2] <m@x.com>",
+                    "b@x.com",
+                    "Reports [2024] <r@x.com>",
+                ],
+            ),
+        ):
+            with self.subTest(to=to_val):
+                nr, server = _run_send_email(
+                    {
+                        "label": "sendEmail",
+                        "credentialId": str(uuid.uuid4()),
+                        "to": to_val,
+                        "cc": cc_val,
+                        "bcc": bcc_val,
+                        "subject": "Hi",
+                        "emailBody": "Body text",
+                    },
+                    uuid.uuid4(),
+                    _make_db_mock([]),
+                    initial_body={"extra": ["b@x.com"]},
+                )
+                self.assertEqual(nr["status"], "success", nr.get("error"))
+                self.assertEqual(nr["output"]["to"], expected_to)
+                self.assertEqual(nr["output"]["cc"], expected_cc)
+                self.assertEqual(nr["output"]["bcc"], expected_bcc)
+                self.assertEqual(
+                    parse_envelope(nr["output"]["to"]),
+                    [item.strip() for item in expected_to.split(",")],
+                )
+                self.assertEqual(
+                    parse_recipients(nr["output"]["to"]),
+                    [("", item.strip()) for item in expected_to.split(",")],
+                )
+                envelope, msg = _sent_message(server)
+                self.assertEqual(str(make_header(decode_header(msg["To"]))), expected_to)
+                self.assertEqual(str(make_header(decode_header(msg["Cc"]))), expected_cc)
+                self.assertEqual(envelope, expected_env)
+
     def test_empty_list_in_to_fails_before_sending(self) -> None:
         nr, server = _run_send_email(
             {

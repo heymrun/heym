@@ -77,71 +77,69 @@ def _normalize_list_field(value: str) -> str:
     ``evaluate_nonempty_message_template`` serializes Python lists (such as
     ``$slack.file_ids`` or ``$gmailTrigger.file_ids``) as JSON arrays like
     ``'["id-1", "id-2"]'``, even inside a longer template like
-    ``'$gmailTrigger.file_ids, $drive.id'``. Unpack each JSON array into
-    comma-separated items while leaving plain text, RFC 5322 quoted names
-    (``"Doe, John" <j@x.com>``), and unresolved ``$expressions`` unchanged.
+    ``'$gmailTrigger.file_ids, $drive.id'``. Unpack each JSON array only when
+    it is a whole comma-separated item, leaving plain text, RFC 5322 quoted
+    names (``"Doe, John" <j@x.com>``), display names with bracketed tags
+    (``Müller [2] <m@x.com>``), and unresolved ``$expressions`` unchanged.
     """
     if "[" not in value:
         return value
 
     decoder = json.JSONDecoder()
     items: list[str] = []
-    literal_start = 0
-    in_quotes = False
-    escaped = False
     found_array = False
     i = 0
     n = len(value)
-    delimiters = (",", " ", "\t", "\n", "\r")
 
-    def flush_literal(end: int) -> None:
-        chunk = value[literal_start:end].strip()
-        if chunk:
-            items.append(chunk)
-
-    while i < n:
-        ch = value[i]
-        if in_quotes:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_quotes = False
+    while i <= n:
+        item_start = i
+        while i < n and value[i].isspace():
             i += 1
-            continue
 
-        if ch == '"':
-            in_quotes = True
-            i += 1
-            continue
-
-        if ch == ",":
-            flush_literal(i)
-            literal_start = i + 1
-            i += 1
-            continue
-
-        if ch == "[" and (i == 0 or value[i - 1] in delimiters):
+        if i < n and value[i] == "[":
             try:
                 parsed, end = decoder.raw_decode(value, i)
             except ValueError:
-                i += 1
-                continue
-            if isinstance(parsed, list) and (end == n or value[end] in delimiters):
-                found_array = True
-                flush_literal(i)
-                items.extend(_flatten_list_items(parsed))
-                i = end
-                literal_start = end
-                continue
+                parsed = None
+            else:
+                after = end
+                while after < n and value[after].isspace():
+                    after += 1
+                if isinstance(parsed, list) and (after == n or value[after] == ","):
+                    found_array = True
+                    items.extend(_flatten_list_items(parsed))
+                    if after == n:
+                        break
+                    i = after + 1
+                    continue
 
+        in_quotes = False
+        escaped = False
+        while i < n:
+            ch = value[i]
+            if in_quotes:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_quotes = False
+            elif ch == '"':
+                in_quotes = True
+            elif ch == ",":
+                break
+            i += 1
+
+        chunk = value[item_start:i].strip()
+        if chunk:
+            items.append(chunk)
+        if i == n:
+            break
         i += 1
 
     if not found_array:
         return value
 
-    flush_literal(n)
     return ", ".join(items)
 
 

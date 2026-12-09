@@ -283,6 +283,36 @@ class OutlookSendMessageTests(TestCase):
         self.assertEqual(message["ccRecipients"], [{"emailAddress": {"address": "c@x.com"}}])
         self.assertNotIn("bccRecipients", message)
 
+    def test_display_names_with_json_looking_brackets_stay_unchanged(self) -> None:
+        result, send = _run(
+            {
+                **BASE,
+                "to": "Müller [2] <m@x.com>",
+                "cc": "Reports [2024] <r@x.com>",
+                "bcc": "Müller [2] <m@x.com>, Reports [2024] <r@x.com>",
+            }
+        )
+        self.assertEqual(result["status"], "success", result.get("error"))
+        self.assertEqual(result["output"]["to"], "Müller [2] <m@x.com>")
+        self.assertEqual(result["output"]["cc"], "Reports [2024] <r@x.com>")
+        self.assertEqual(result["output"]["bcc"], "Müller [2] <m@x.com>, Reports [2024] <r@x.com>")
+        message, _ = send.call_args.args
+        self.assertEqual(
+            message["toRecipients"],
+            [{"emailAddress": {"address": "Müller [2] <m@x.com>"}}],
+        )
+        self.assertEqual(
+            message["ccRecipients"],
+            [{"emailAddress": {"address": "Reports [2024] <r@x.com>"}}],
+        )
+        self.assertEqual(
+            message["bccRecipients"],
+            [
+                {"emailAddress": {"address": "Müller [2] <m@x.com>"}},
+                {"emailAddress": {"address": "Reports [2024] <r@x.com>"}},
+            ],
+        )
+
 
 EXCHANGE_CONFIG = {
     "auth_mode": "ews",

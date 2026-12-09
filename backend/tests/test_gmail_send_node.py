@@ -358,6 +358,29 @@ class GmailSendMessageTests(unittest.TestCase):
         self.assertEqual(msg["Cc"], "c@x.com")
         self.assertIsNone(msg["Bcc"])
 
+    def test_display_names_with_json_looking_brackets_stay_unchanged(self) -> None:
+        from email.header import decode_header, make_header
+
+        result, send, _ = _run(
+            {
+                **BASE,
+                "to": "Müller [2] <m@x.com>",
+                "cc": "Reports [2024] <r@x.com>",
+                "bcc": "Müller [2] <m@x.com>, Reports [2024] <r@x.com>",
+            }
+        )
+        self.assertEqual(result["status"], "success", result.get("error"))
+        self.assertEqual(result["output"]["to"], "Müller [2] <m@x.com>")
+        self.assertEqual(result["output"]["cc"], "Reports [2024] <r@x.com>")
+        self.assertEqual(result["output"]["bcc"], "Müller [2] <m@x.com>, Reports [2024] <r@x.com>")
+        msg = _sent(send)
+        self.assertEqual(str(make_header(decode_header(msg["To"]))), "Müller [2] <m@x.com>")
+        self.assertEqual(str(make_header(decode_header(msg["Cc"]))), "Reports [2024] <r@x.com>")
+        self.assertEqual(
+            str(make_header(decode_header(msg["Bcc"]))),
+            "Müller [2] <m@x.com>, Reports [2024] <r@x.com>",
+        )
+
 
 class GmailSendFailureTests(unittest.TestCase):
     def test_missing_credential_and_recipient_fail_before_sending(self) -> None:
