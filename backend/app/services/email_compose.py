@@ -8,6 +8,7 @@ RFC 5322 message that SMTP and Gmail send as is.
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from dataclasses import dataclass
@@ -57,6 +58,25 @@ class EmailAttachment:
     content: bytes
 
 
+def _flatten_list_field(value: str) -> str:
+    """A list a ``$`` expression resolved to, written as comma-separated tokens.
+
+    ``$slack.file_ids`` resolves to the JSON text ``["id-1", "id-2"]``. Read as a comma
+    list it leaves brackets and quotes on the first and last token. A field that is not
+    a JSON array of strings is returned as written.
+    """
+    stripped = value.strip()
+    if not (stripped.startswith("[") and stripped.endswith("]")):
+        return value
+    try:
+        items = json.loads(stripped)
+    except ValueError:
+        return value
+    if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+        return value
+    return ",".join(item.strip() for item in items if item.strip())
+
+
 def resolve_email_fields(ctx: NodeExecutionContext) -> EmailFields:
     """Resolve the To, Cc, Bcc, Subject, Body and Attachments fields of the node.
 
@@ -69,13 +89,19 @@ def resolve_email_fields(ctx: NodeExecutionContext) -> EmailFields:
     def field(key: str, default: str = "") -> str:
         return resolve(data.get(key, default), ctx.inputs, ctx.node_id)
 
+    def list_field(key: str) -> str:
+        raw = data.get(key, "")
+        if isinstance(raw, list):
+            return ",".join(str(item).strip() for item in raw if str(item).strip())
+        return _flatten_list_field(field(key))
+
     return EmailFields(
-        to=field("to"),
-        cc=field("cc"),
-        bcc=field("bcc"),
+        to=list_field("to"),
+        cc=list_field("cc"),
+        bcc=list_field("bcc"),
         subject=field("subject"),
         body=field("emailBody", "$input.text"),
-        attachments=field("attachments"),
+        attachments=list_field("attachments"),
     )
 
 
