@@ -1210,6 +1210,33 @@ class TestExpressionEvaluatorServiceEvaluate(unittest.TestCase):
         self.assertEqual(response.result, ["- Ann: T (T.pdf)"])
         self.assertIsNone(response.error)
 
+    def test_array_map_template_escapes_newlines_and_backslashes(self) -> None:
+        ctx = {"items": [{"title": "Doc", "body": "Hello"}]}
+
+        newline_expr = r'$items.map("- item.title (Page: 1)\nBody: item.body\n")'
+        executor_result = WorkflowExecutor(nodes=[], edges=[]).resolve_expression(
+            newline_expr,
+            ctx,
+            preserve_type=True,
+        )
+        self.assertEqual(list(executor_result), ["- Doc (Page: 1)\nBody: Hello\n"])
+
+        response = self._service().evaluate(newline_expr, ctx)
+        self.assertEqual(response.result, ["- Doc (Page: 1)\nBody: Hello\n"])
+        self.assertIsNone(response.error)
+
+        backslash_expr = r'$items.map("C:\\docs\\item.title\\")'
+        executor_result = WorkflowExecutor(nodes=[], edges=[]).resolve_expression(
+            backslash_expr,
+            ctx,
+            preserve_type=True,
+        )
+        self.assertEqual(list(executor_result), ["C:\\docs\\Doc\\"])
+
+        response = self._service().evaluate(backslash_expr, ctx)
+        self.assertEqual(response.result, ["C:\\docs\\Doc\\"])
+        self.assertIsNone(response.error)
+
     def test_template_string_concatenation(self) -> None:
         response = self._service().evaluate("Hello $user.name", {"user": {"name": "John"}})
         self.assertEqual(response.result, "Hello John")

@@ -1033,9 +1033,7 @@ class DotList(list):
             if match.start() > last_end:
                 text_before = expr[last_end : match.start()]
                 if text_before:
-                    # Escape quotes in the string
-                    text_before_escaped = text_before.replace('"', '\\"')
-                    parts.append(f'"{text_before_escaped}"')
+                    parts.append(repr(text_before))
             # Add the item reference (without quotes - it's an expression)
             last_end = self._template_item_ref_end(expr, match, item)
             parts.append(expr[match.start() : last_end])
@@ -1043,9 +1041,7 @@ class DotList(list):
         if last_end < len(expr):
             text_after = expr[last_end:]
             if text_after:
-                # Escape quotes in the string
-                text_after_escaped = text_after.replace('"', '\\"')
-                parts.append(f'"{text_after_escaped}"')
+                parts.append(repr(text_after))
         # Reconstruct concat call
         if len(parts) > 1:
             return "concat(" + ", ".join(parts) + ")"
