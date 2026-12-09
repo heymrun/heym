@@ -82,6 +82,24 @@ class TestResponsesCapability(unittest.TestCase):
             self.assertFalse(model.supports_responses, model.id)
             self.assertEqual(model.responses_support_reason, GOOGLE_RESPONSES_UNSUPPORTED_MESSAGE)
 
+    def test_google_defaults_leave_out_retired_models(self) -> None:
+        retired = {
+            "gemini-2.0-flash-thinking-exp",
+            "gemini-2.0-flash-exp",
+            "gemini-2.0-flash",
+            "gemini-1.5-pro",
+            "gemini-1.5-flash",
+            "gemini-1.0-pro",
+        }
+        models = get_default_google_models()
+        self.assertTrue(models)
+        ids = {model.id for model in models}
+        self.assertFalse(ids & retired, ids & retired)
+
+    def test_google_defaults_flag_reasoning_like_the_live_list(self) -> None:
+        for model in get_default_google_models():
+            self.assertEqual(model.is_reasoning, is_reasoning_model(model.id), model.id)
+
     def test_custom_message_is_a_caveat_not_a_promise(self) -> None:
         """A custom gateway may not implement the endpoint, so the copy has to warn
         rather than promise."""
