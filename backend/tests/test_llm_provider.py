@@ -60,6 +60,23 @@ class TestResponsesCapability(unittest.TestCase):
             self.assertTrue(model.supports_responses, model.id)
             self.assertEqual(model.responses_support_reason, OPENAI_RESPONSES_SUPPORT_MESSAGE)
 
+    def test_openai_defaults_leave_out_retired_models(self) -> None:
+        retired = {
+            "o1",
+            "o1-mini",
+            "o1-preview",
+            "o3-mini",
+            "gpt-4-turbo",
+            "gpt-4",
+            "gpt-3.5-turbo",
+        }
+        ids = {model.id for model in get_default_openai_models()}
+        self.assertFalse(ids & retired, ids & retired)
+
+    def test_openai_defaults_flag_reasoning_like_the_live_list(self) -> None:
+        for model in get_default_openai_models():
+            self.assertEqual(model.is_reasoning, is_reasoning_model(model.id), model.id)
+
     def test_google_defaults_do_not_support_responses(self) -> None:
         for model in get_default_google_models():
             self.assertFalse(model.supports_responses, model.id)
