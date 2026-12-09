@@ -23,6 +23,11 @@ from app.services.llm_trace import LLMTraceContext, record_llm_trace
 from app.services.ssrf_guard import build_guarded_http_client, guard_http_url
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from sqlalchemy.orm import Session
+
+    from app.db.models import Credential
     from app.services.decision_images import PreparedImage
 
 QUESTION_TYPES = ("noul", "choice", "score", "box")
@@ -368,8 +373,15 @@ def call_decision_model(
     return payload
 
 
-def load_decision_credential(credential_id: str) -> dict:
+def load_decision_credential(
+    credential_id: str,
+    lookup: Callable[[Session, uuid.UUID], Credential | None] | None = None,
+) -> dict:
     """Read and decrypt a decision credential by id.
+
+    The Decision node passes ``lookup`` so that only a credential the run's user owns,
+    or that is shared with them or their team, is found. The Model Router leaves it
+    unset: it checks the router owner's access when the router is saved.
 
     Imports sit inside the function so this module stays importable from node
     handlers without pulling the DB layer at import time.
@@ -386,7 +398,10 @@ def load_decision_credential(credential_id: str) -> dict:
         raise DecisionRequestError("Decision credential id is not a valid UUID") from exc
 
     with SessionLocal() as db:
-        credential = db.get(Credential, credential_uuid)
+        if lookup is None:
+            credential = db.get(Credential, credential_uuid)
+        else:
+            credential = lookup(db, credential_uuid)
         if credential is None:
             raise DecisionRequestError("Decision credential not found")
         if credential.type != CredentialType.decision:

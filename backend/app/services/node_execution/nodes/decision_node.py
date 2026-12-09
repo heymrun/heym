@@ -139,7 +139,7 @@ def execute(ctx: NodeExecutionContext) -> object:
                 images=images,
             )
 
-        credential = load_decision_credential(credential_id)
+        credential = load_decision_credential(credential_id, lookup=self._get_accessible_credential)
     except DecisionRequestError as exc:
         raise ValueError(str(exc)) from exc
 
