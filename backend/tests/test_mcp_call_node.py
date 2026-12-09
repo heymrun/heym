@@ -522,8 +522,8 @@ class AgentMcpConnectionTests(unittest.TestCase):
         self.assertIn("headers", str(result.error))
         self.assertNotIn(secret_token, str(result.error))
 
-    def test_agent_node_fails_when_mcp_list_tools_errors(self) -> None:
-        """If listing tools fails for an MCP connection, Agent node must fail instead of skipping."""
+    def test_agent_node_fails_when_mcp_connection_expression_is_unresolved(self) -> None:
+        """Unresolved standalone expressions in Agent MCP connections fail the node."""
         ex = self._make_agent_executor(
             [
                 {
@@ -531,16 +531,87 @@ class AgentMcpConnectionTests(unittest.TestCase):
                     "label": "auth-server",
                     "transport": "sse",
                     "url": "https://mcp.example.com/sse",
-                    "headers": '{"Authorization": "Bearer ok"}',
+                    "headers": "$trigger.missingHeaders",
                 }
             ]
         )
-        ex._list_mcp_tools = MagicMock(side_effect=ValueError("401 Unauthorized"))  # type: ignore[method-assign]
+        ex._list_mcp_tools = MagicMock(return_value=[])  # type: ignore[method-assign]
 
         result = ex.execute_node("agent-1", {})
         self.assertEqual(result.status, "error")
         self.assertIn("auth-server", str(result.error))
-        self.assertIn("401 Unauthorized", str(result.error))
+        self.assertIn("headers", str(result.error))
+
+    def test_agent_node_skips_unreachable_server_on_list_tools_failure(self) -> None:
+        """If listing tools fails (e.g. server down/timeout), keep tools from other servers."""
+        ex = self._make_agent_executor(
+            [
+                {
+                    "id": "conn-down",
+                    "label": "down-server",
+                    "transport": "sse",
+                    "url": "https://down.example.com/sse",
+                },
+                {
+                    "id": "conn-up",
+                    "label": "healthy-server",
+                    "transport": "sse",
+                    "url": "https://healthy.example.com/sse",
+                },
+            ]
+        )
+
+        def fake_list_tools(conn: dict, _timeout: float) -> list[dict]:
+            if conn["id"] == "conn-down":
+                raise TimeoutError("timed out")
+            return [
+                {
+                    "name": "search",
+                    "description": "Search docs",
+                    "parameters": {"type": "object", "properties": {}},
+                    "_source": "mcp",
+                    "_connection": conn,
+                    "_connection_id": "conn-up",
+                    "_mcp_server": "healthy-server",
+                }
+            ]
+
+        ex._list_mcp_tools = fake_list_tools  # type: ignore[method-assign]
+
+        captured_tools: list[list[dict]] = []
+
+        async def fake_exec_llm_with_tools(**kwargs):  # type: ignore[no-untyped-def]
+            captured_tools.append(kwargs.get("tools", []))
+            return {
+                "text": "done",
+                "model": "claude-3-5-sonnet-20241022",
+                "tool_calls": [],
+                "usage": {},
+                "elapsed_ms": 5.0,
+            }
+
+        mock_cred = MagicMock()
+        mock_cred.type = MagicMock()
+        mock_cred.type.value = "anthropic"
+        mock_cred.encrypted_config = b"enc"
+        mock_db = MagicMock()
+        mock_db.query.return_value.filter.return_value.first.return_value = mock_cred
+        mock_db.__enter__ = MagicMock(return_value=mock_db)
+        mock_db.__exit__ = MagicMock(return_value=False)
+
+        with (
+            patch("app.services.llm_service.execute_llm_with_tools", fake_exec_llm_with_tools),
+            patch("app.db.session.SessionLocal", return_value=mock_db),
+            patch("app.services.encryption.decrypt_config", return_value={"api_key": "k"}),
+            patch(
+                "app.services.agent_memory_service.augment_system_instruction_with_memory",
+                side_effect=lambda si, *a, **kw: si,
+            ),
+        ):
+            result = ex.execute_node("agent-1", {})
+
+        self.assertEqual(result.status, "success", result.error)
+        self.assertEqual([t["name"] for t in captured_tools[0]], ["search"])
 
     def test_agent_node_resolves_standalone_and_unquoted_mcp_connections(self) -> None:
         """Agent node resolves standalone and mixed quoted/unquoted MCP connection expressions."""

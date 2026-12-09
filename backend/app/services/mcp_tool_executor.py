@@ -456,7 +456,14 @@ def _normalize_json_field(
     field_name: str,
     empty_default: Any,
 ) -> Any:
-    """Parse and validate a JSON-backed MCP connection field without leaking its value."""
+    """Parse and validate a JSON-backed MCP connection field without leaking its value.
+
+    Editor tool discovery (``POST /api/mcp/fetch-tools``) calls ``_normalize_connection`` on
+    saved configs that contain unresolved ``$...`` expressions without run data. Those
+    expression strings fall back to an empty container here; workflow runs resolve and
+    validate them strictly in ``resolve_mcp_connection`` beforehand. Malformed strings
+    without ``$`` still raise ``ValueError``.
+    """
     if value is None:
         return empty_default
     expected_label = "JSON array" if expected_type is list else "JSON object"
@@ -466,6 +473,8 @@ def _normalize_json_field(
         try:
             parsed = json.loads(value)
         except json.JSONDecodeError as exc:
+            if "$" in value:
+                return [] if expected_type is list else {}
             raise ValueError(f"MCP connection '{field_name}' must be valid JSON") from exc
         if not isinstance(parsed, expected_type):
             raise ValueError(f"MCP connection '{field_name}' must be a {expected_label}")

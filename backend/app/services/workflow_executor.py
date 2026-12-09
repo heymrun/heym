@@ -5468,11 +5468,14 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
             conn_label = str(conn.get("label") or conn.get("id") or f"#{idx + 1}")
             try:
                 conn = self._resolve_mcp_connection(conn, inputs, node_id)
-                conn_timeout = float(conn.get("timeoutSeconds") or tool_timeout_seconds)
+            except Exception as e:
+                raise ValueError(f"MCP connection '{conn_label}' failed: {e}") from e
+            conn_timeout = float(conn.get("timeoutSeconds") or tool_timeout_seconds)
+            try:
                 mcp_tools = self._list_mcp_tools(conn, conn_timeout)
                 merged_tools.extend(mcp_tools)
             except Exception as e:
-                raise ValueError(f"MCP connection '{conn_label}' failed: {e}") from e
+                logger.warning("MCP list_tools failed for %s: %s", conn.get("label", "?"), e)
         mcp_list_ms = round((time.time() - mcp_list_start) * 1000, 2) if mcp_connections else 0.0
         hitl_policy_text = "\n\n".join(
             part for part in (base_system_instruction or "", hitl_guidelines) if part
