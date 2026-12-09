@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 
 from app.db.models import CredentialType
+from app.services.jira_service import _UNSET as _JIRA_UNSET
 from app.services.jira_service import JiraService
 from app.services.node_execution.base import NodeExecutionContext
 from app.services.node_execution.nodes.jira_node import execute
@@ -300,6 +301,36 @@ class JiraServiceTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "at least one field"):
             service.update_issue("ENG-1")
+
+    def test_update_issue_omits_unset_description_from_request_payload(self) -> None:
+        client = MagicMock()
+        client.request.side_effect = [
+            _response(
+                None,
+                status_code=204,
+                method="PUT",
+                url="https://example.atlassian.net/rest/api/3/issue/ENG-1",
+            ),
+            _response(
+                {"id": "10001", "key": "ENG-1", "fields": {"summary": "Updated summary"}},
+                url="https://example.atlassian.net/rest/api/3/issue/ENG-1",
+            ),
+        ]
+        service = JiraService(
+            {
+                "email": "ada@example.com",
+                "api_token": "jira-token",
+                "base_url": "https://example.atlassian.net",
+            },
+            client=client,
+        )
+
+        issue = service.update_issue("ENG-1", summary="Updated summary", description=_JIRA_UNSET)
+
+        self.assertEqual(issue["key"], "ENG-1")
+        put_call = client.request.call_args_list[0]
+        self.assertEqual(put_call.args[0], "PUT")
+        self.assertEqual(put_call.kwargs["json"], {"fields": {"summary": "Updated summary"}})
 
     def test_get_issue_changelog_uses_pagination(self) -> None:
         client = MagicMock()
@@ -1128,6 +1159,35 @@ class JiraNodeHandlerTests(unittest.TestCase):
 
         mock_service.update_issue.assert_called_once()
         self.assertIsNone(mock_service.update_issue.call_args.kwargs["assignee_account_id"])
+        self.assertEqual(result["key"], "ENG-1")
+
+    def test_update_issue_with_empty_description_and_changed_summary_does_not_send_description(
+        self,
+    ) -> None:
+        ctx = _make_ctx(
+            {
+                "credentialId": "cred-1",
+                "jiraOperation": "updateIssue",
+                "jiraIssueKey": "ENG-1",
+                "jiraSummary": "Updated summary",
+                "jiraDescription": "",
+            },
+            {"text": "Upstream text"},
+        )
+        mock_service = MagicMock()
+        mock_service.update_issue.return_value = {"id": "10001", "key": "ENG-1"}
+
+        with _mock_jira_credential(CredentialType.jira):
+            with patch("app.services.jira_service.JiraService", return_value=mock_service):
+                result = execute(ctx)
+
+        mock_service.update_issue.assert_called_once_with(
+            "ENG-1",
+            summary="Updated summary",
+            description=_JIRA_UNSET,
+            assignee_account_id=_JIRA_UNSET,
+            labels=_JIRA_UNSET,
+        )
         self.assertEqual(result["key"], "ENG-1")
 
     def test_add_attachment_decodes_data_url_content(self) -> None:
