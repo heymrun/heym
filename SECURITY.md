@@ -186,3 +186,7 @@ vulnerabilities in Heym:
   the run's actor, so the workflow's author read their credentials and global
   variables from run history (GHSA-m2cg-mg73-qc82), and for contributing both
   remediations.
+- [@BrookeYangRui](https://github.com/BrookeYangRui) for the Decision node
+  loading its credential by id alone, so a signed-in user who saw another user's
+  credential id in a shared workflow, even a read-only one, could spend that
+  user's Decision Model key from a workflow of their own (GHSA-hxj5-pg96-qxcv).

@@ -36,6 +36,9 @@ class _FakeExecutor:
     def _build_llm_trace_context(self, credential_id, node_id):
         return self._trace_context
 
+    def _get_accessible_credential(self, db, credential_id):
+        return None
+
 
 def _base_node(**overrides) -> dict:
     node_data = {
