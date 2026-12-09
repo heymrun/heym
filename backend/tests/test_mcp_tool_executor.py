@@ -38,10 +38,20 @@ class NormalizeConnectionTests(unittest.TestCase):
         result = _normalize_connection(conn)
         self.assertEqual(result["args"], [])
 
-    def test_args_invalid_json_string_becomes_empty_list(self) -> None:
-        conn = {"args": "not-json"}
-        result = _normalize_connection(conn)
-        self.assertEqual(result["args"], [])
+    def test_args_invalid_json_string_raises(self) -> None:
+        secret = "not-json-secret-arg"
+        conn = {"args": secret}
+        with self.assertRaises(ValueError) as ctx:
+            _normalize_connection(conn)
+        self.assertIn("args", str(ctx.exception))
+        self.assertNotIn(secret, str(ctx.exception))
+
+    def test_args_wrong_json_type_raises(self) -> None:
+        conn = {"args": '{"token": "secret"}'}
+        with self.assertRaises(ValueError) as ctx:
+            _normalize_connection(conn)
+        self.assertIn("args", str(ctx.exception))
+        self.assertNotIn("secret", str(ctx.exception))
 
     def test_headers_json_string_parsed_to_dict(self) -> None:
         conn = {"headers": '{"Authorization": "Bearer tok"}'}
@@ -58,10 +68,50 @@ class NormalizeConnectionTests(unittest.TestCase):
         result = _normalize_connection(conn)
         self.assertEqual(result["headers"], {})
 
-    def test_headers_invalid_json_becomes_empty_dict(self) -> None:
-        conn = {"headers": "not-json"}
+    def test_headers_invalid_json_raises(self) -> None:
+        secret = "Bearer super-secret-token"
+        conn = {"headers": secret}
+        with self.assertRaises(ValueError) as ctx:
+            _normalize_connection(conn)
+        self.assertIn("headers", str(ctx.exception))
+        self.assertNotIn(secret, str(ctx.exception))
+
+    def test_headers_wrong_json_type_raises(self) -> None:
+        conn = {"headers": '["Bearer", "secret"]'}
+        with self.assertRaises(ValueError) as ctx:
+            _normalize_connection(conn)
+        self.assertIn("headers", str(ctx.exception))
+        self.assertNotIn("secret", str(ctx.exception))
+
+    def test_env_invalid_json_raises(self) -> None:
+        secret = "API_KEY=super-secret"
+        conn = {"transport": "stdio", "env": secret}
+        with self.assertRaises(ValueError) as ctx:
+            _normalize_connection(conn)
+        self.assertIn("env", str(ctx.exception))
+        self.assertNotIn(secret, str(ctx.exception))
+
+    def test_stdio_ignores_broken_http_fields(self) -> None:
+        conn = {
+            "transport": "stdio",
+            "command": "npx",
+            "args": '["-y", "pkg"]',
+            "headers": "{broken-leftover-header",
+        }
         result = _normalize_connection(conn)
-        self.assertEqual(result["headers"], {})
+        self.assertEqual(result["args"], ["-y", "pkg"])
+
+    def test_http_transports_ignore_broken_stdio_fields(self) -> None:
+        for transport in ("sse", "streamable_http"):
+            conn = {
+                "transport": transport,
+                "url": "https://example.com/mcp",
+                "headers": '{"Authorization": "Bearer tok"}',
+                "args": "{broken-leftover-args",
+                "env": "{broken-leftover-env",
+            }
+            result = _normalize_connection(conn)
+            self.assertEqual(result["headers"], {"Authorization": "Bearer tok"})
 
     def test_original_dict_not_mutated(self) -> None:
         original = {"args": '["-y"]', "headers": "{}"}

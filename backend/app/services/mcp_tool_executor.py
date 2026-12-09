@@ -450,33 +450,45 @@ def _omit_empty_optional_arguments(
     }
 
 
+def _normalize_json_field(
+    value: Any,
+    expected_type: type[dict[str, Any]] | type[list[Any]],
+    field_name: str,
+    empty_default: Any,
+) -> Any:
+    """Parse and validate a JSON-backed MCP connection field without leaking its value."""
+    if value is None:
+        return empty_default
+    expected_label = "JSON array" if expected_type is list else "JSON object"
+    if isinstance(value, str):
+        if not value.strip():
+            return [] if expected_type is list else {}
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"MCP connection '{field_name}' must be valid JSON") from exc
+        if not isinstance(parsed, expected_type):
+            raise ValueError(f"MCP connection '{field_name}' must be a {expected_label}")
+        return parsed
+    if isinstance(value, expected_type):
+        return value
+    raise ValueError(f"MCP connection '{field_name}' must be a {expected_label}")
+
+
 def _normalize_connection(connection: dict[str, Any]) -> dict[str, Any]:
-    """Parse args/headers from JSON strings if needed."""
+    """Parse and validate transport-relevant args/headers/env from JSON strings if needed."""
     conn = dict(connection)
-    args = conn.get("args")
-    if isinstance(args, str) and args.strip():
-        try:
-            conn["args"] = json.loads(args)
-        except json.JSONDecodeError:
-            conn["args"] = []
-    elif not isinstance(args, list):
-        conn["args"] = args or []
-    headers = conn.get("headers")
-    if isinstance(headers, str) and headers.strip():
-        try:
-            conn["headers"] = json.loads(headers)
-        except json.JSONDecodeError:
-            conn["headers"] = {}
-    elif not isinstance(headers, dict):
-        conn["headers"] = headers or {}
-    env = conn.get("env")
-    if isinstance(env, str) and env.strip():
-        try:
-            conn["env"] = json.loads(env)
-        except json.JSONDecodeError:
-            conn["env"] = {}
-    elif env is not None and not isinstance(env, dict):
-        conn["env"] = {}
+    transport = conn.get("transport")
+
+    normalize_stdio = transport == "stdio" or transport is None
+    normalize_http = transport in ("sse", "streamable_http") or transport is None
+
+    if normalize_stdio:
+        conn["args"] = _normalize_json_field(conn.get("args"), list, "args", [])
+        if "env" in conn or conn.get("env") is not None:
+            conn["env"] = _normalize_json_field(conn.get("env"), dict, "env", None)
+    if normalize_http:
+        conn["headers"] = _normalize_json_field(conn.get("headers"), dict, "headers", {})
     return conn
 
 
