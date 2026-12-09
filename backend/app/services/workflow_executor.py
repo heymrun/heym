@@ -3772,33 +3772,10 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         return error_output
 
     def _resolve_mcp_connection(self, conn: dict, inputs: dict, node_id: str | None) -> dict:
-        """Resolve expression DSL in MCP connection env/url/header values."""
-        nid = node_id or ""
-        resolved = dict(conn)
+        """Resolve expression DSL in transport-relevant MCP connection fields."""
+        from app.services.node_execution.mcp_connection import resolve_mcp_connection
 
-        def _resolve_json_like(raw: object, expected_type: type) -> object | None:
-            if isinstance(raw, str) and raw.strip():
-                try:
-                    raw = json.loads(raw)
-                except json.JSONDecodeError:
-                    return None
-            if not isinstance(raw, expected_type):
-                return None
-            return self._resolve_mcp_config_value(raw, inputs, nid)
-
-        env = _resolve_json_like(resolved.get("env"), dict)
-        if env is not None:
-            resolved["env"] = env
-        url = resolved.get("url")
-        if isinstance(url, str) and "$" in url:
-            resolved["url"] = self._resolve_template(url, inputs, nid)
-        headers = _resolve_json_like(resolved.get("headers"), dict)
-        if headers is not None:
-            resolved["headers"] = headers
-        args = _resolve_json_like(resolved.get("args"), list)
-        if args is not None:
-            resolved["args"] = args
-        return resolved
+        return resolve_mcp_connection(self, conn, inputs, node_id)
 
     def _resolve_mcp_config_value(
         self,
@@ -5487,8 +5464,12 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
             )
 
         mcp_list_start = time.time()
-        for conn in mcp_connections:
-            conn = self._resolve_mcp_connection(conn, inputs, node_id)
+        for idx, conn in enumerate(mcp_connections):
+            conn_label = str(conn.get("label") or conn.get("id") or f"#{idx + 1}")
+            try:
+                conn = self._resolve_mcp_connection(conn, inputs, node_id)
+            except Exception as e:
+                raise ValueError(f"MCP connection '{conn_label}' failed: {e}") from e
             conn_timeout = float(conn.get("timeoutSeconds") or tool_timeout_seconds)
             try:
                 mcp_tools = self._list_mcp_tools(conn, conn_timeout)

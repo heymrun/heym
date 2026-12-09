@@ -38,10 +38,20 @@ class NormalizeConnectionTests(unittest.TestCase):
         result = _normalize_connection(conn)
         self.assertEqual(result["args"], [])
 
-    def test_args_invalid_json_string_becomes_empty_list(self) -> None:
-        conn = {"args": "not-json"}
-        result = _normalize_connection(conn)
-        self.assertEqual(result["args"], [])
+    def test_args_invalid_json_string_raises(self) -> None:
+        secret = "not-json-secret-arg"
+        conn = {"args": secret}
+        with self.assertRaises(ValueError) as ctx:
+            _normalize_connection(conn)
+        self.assertIn("args", str(ctx.exception))
+        self.assertNotIn(secret, str(ctx.exception))
+
+    def test_args_wrong_json_type_raises(self) -> None:
+        conn = {"args": '{"token": "secret"}'}
+        with self.assertRaises(ValueError) as ctx:
+            _normalize_connection(conn)
+        self.assertIn("args", str(ctx.exception))
+        self.assertNotIn("secret", str(ctx.exception))
 
     def test_headers_json_string_parsed_to_dict(self) -> None:
         conn = {"headers": '{"Authorization": "Bearer tok"}'}
@@ -58,10 +68,62 @@ class NormalizeConnectionTests(unittest.TestCase):
         result = _normalize_connection(conn)
         self.assertEqual(result["headers"], {})
 
-    def test_headers_invalid_json_becomes_empty_dict(self) -> None:
-        conn = {"headers": "not-json"}
+    def test_headers_invalid_json_raises(self) -> None:
+        secret = "Bearer super-secret-token"
+        conn = {"headers": secret}
+        with self.assertRaises(ValueError) as ctx:
+            _normalize_connection(conn)
+        self.assertIn("headers", str(ctx.exception))
+        self.assertNotIn(secret, str(ctx.exception))
+
+    def test_headers_wrong_json_type_raises(self) -> None:
+        conn = {"headers": '["Bearer", "secret"]'}
+        with self.assertRaises(ValueError) as ctx:
+            _normalize_connection(conn)
+        self.assertIn("headers", str(ctx.exception))
+        self.assertNotIn("secret", str(ctx.exception))
+
+    def test_env_invalid_json_raises(self) -> None:
+        secret = "API_KEY=super-secret"
+        conn = {"transport": "stdio", "env": secret}
+        with self.assertRaises(ValueError) as ctx:
+            _normalize_connection(conn)
+        self.assertIn("env", str(ctx.exception))
+        self.assertNotIn(secret, str(ctx.exception))
+
+    def test_expressions_without_run_data_fall_back_for_fetch_tools(self) -> None:
+        for conn, key, expected in [
+            ({"transport": "stdio", "env": '{"API_KEY": $userInput.body.token}'}, "env", {}),
+            ({"transport": "stdio", "env": "$userInput.body.env"}, "env", {}),
+            ({"transport": "stdio", "args": "$userInput.body.args"}, "args", []),
+            ({"transport": "stdio", "args": '["--token", $userInput.body.token]'}, "args", []),
+            ({"transport": "sse", "headers": "$trigger.headers"}, "headers", {}),
+            ({"transport": "streamable_http", "headers": '{"Auth": $trigger.tok}'}, "headers", {}),
+        ]:
+            result = _normalize_connection(conn)
+            self.assertEqual(result[key], expected)
+
+    def test_stdio_ignores_broken_http_fields(self) -> None:
+        conn = {
+            "transport": "stdio",
+            "command": "npx",
+            "args": '["-y", "pkg"]',
+            "headers": "{broken-leftover-header",
+        }
         result = _normalize_connection(conn)
-        self.assertEqual(result["headers"], {})
+        self.assertEqual(result["args"], ["-y", "pkg"])
+
+    def test_http_transports_ignore_broken_stdio_fields(self) -> None:
+        for transport in ("sse", "streamable_http"):
+            conn = {
+                "transport": transport,
+                "url": "https://example.com/mcp",
+                "headers": '{"Authorization": "Bearer tok"}',
+                "args": "{broken-leftover-args",
+                "env": "{broken-leftover-env",
+            }
+            result = _normalize_connection(conn)
+            self.assertEqual(result["headers"], {"Authorization": "Bearer tok"})
 
     def test_original_dict_not_mutated(self) -> None:
         original = {"args": '["-y"]', "headers": "{}"}
@@ -242,6 +304,80 @@ class ListMcpToolsErrorPathTests(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             list_mcp_tools({"transport": "streamable_http"}, timeout_seconds=5.0)
         self.assertIn("url", str(ctx.exception))
+
+
+class FetchMcpToolsRouteTests(unittest.IsolatedAsyncioTestCase):
+    """POST /api/mcp/fetch-tools keeps working with saved expressions without run data."""
+
+    async def test_fetch_tools_allows_unquoted_and_standalone_expressions_in_env(self) -> None:
+        from app.api.mcp import fetch_mcp_tools
+
+        @asynccontextmanager
+        async def fake_open_transport(
+            _conn: dict[str, Any],
+            _timeout: float,
+            _oauth_user_id: Any = None,
+        ) -> AsyncGenerator[tuple[object, object], None]:
+            yield object(), object()
+
+        class FakeSession:
+            def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+                self.initialize = AsyncMock()
+                self.list_tools = AsyncMock(
+                    return_value=SimpleNamespace(
+                        tools=[SimpleNamespace(name="search", description="Search", inputSchema={})]
+                    )
+                )
+
+            async def __aenter__(self) -> "FakeSession":
+                return self
+
+            async def __aexit__(self, *_args: Any) -> None:
+                return None
+
+        current_user = SimpleNamespace(id="user-1")
+        for env_value in ('{"API_KEY": $userInput.body.token}', "$userInput.body.env"):
+            fake_request = MagicMock()
+            fake_request.json = AsyncMock(
+                return_value={
+                    "connection": {
+                        "transport": "stdio",
+                        "command": "npx",
+                        "env": env_value,
+                    }
+                }
+            )
+            with (
+                patch("app.services.mcp_tool_executor._open_transport", fake_open_transport),
+                patch("app.services.mcp_tool_executor.ClientSession", FakeSession),
+            ):
+                response = await fetch_mcp_tools(fake_request, current_user=current_user)
+            self.assertEqual([t.name for t in response.tools], ["search"])
+
+    async def test_fetch_tools_rejects_malformed_non_expression_without_leaking_value(
+        self,
+    ) -> None:
+        from fastapi import HTTPException
+
+        from app.api.mcp import fetch_mcp_tools
+
+        secret_value = "Bearer top-secret-value"
+        fake_request = MagicMock()
+        fake_request.json = AsyncMock(
+            return_value={
+                "connection": {
+                    "transport": "sse",
+                    "url": "https://example.com/sse",
+                    "headers": secret_value,
+                }
+            }
+        )
+        current_user = SimpleNamespace(id="user-1")
+        with self.assertRaises(HTTPException) as ctx:
+            await fetch_mcp_tools(fake_request, current_user=current_user)
+        self.assertEqual(ctx.exception.status_code, 422)
+        self.assertIn("headers", str(ctx.exception.detail))
+        self.assertNotIn(secret_value, str(ctx.exception.detail))
 
 
 class ExecuteMcpToolSessionToolListTests(unittest.IsolatedAsyncioTestCase):
