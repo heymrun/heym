@@ -68,8 +68,20 @@ _MARKED_PREFIX = re.compile(
 _CAPITAL_PREFIX = re.compile(rf"^\s*{_MODE_WORDS}\b[.,]?\s+(?=\S)")
 _QUOTES = "\"'`“”‘’«»"
 _LABEL = re.compile(r"^\s*title\s*:\s*", re.IGNORECASE)
-# Reasoning blocks emitted inline by local/OpenAI-compatible reasoning models (e.g. DeepSeek-R1, Qwen3).
-_THINK_BLOCK = re.compile(r"<think>.*?(?:</think>|\Z)", re.DOTALL | re.IGNORECASE)
+# Reasoning blocks emitted inline by local reasoning models (e.g. DeepSeek-R1, Qwen3).
+_THINK_BLOCK = re.compile(r"\A\s*<think>.*?(?:</think>|\Z)", re.DOTALL | re.IGNORECASE)
+# Chat templates that put `<think>` in the prompt leave only the closing tag on its own line.
+_UNOPENED_THINK_BLOCK = re.compile(
+    r"\A.*?\r?\n[ \t]*</think>[ \t]*(?:\r?\n|\Z)", re.DOTALL | re.IGNORECASE
+)
+
+
+def strip_reasoning(text: str) -> str:
+    """Drop a leading `<think>...</think>` block or prompt-opened reasoning ending in `</think>`."""
+    stripped, count = _THINK_BLOCK.subn("", text, count=1)
+    if count:
+        return stripped
+    return _UNOPENED_THINK_BLOCK.sub("", text, count=1)
 
 
 def visible_text(content: str) -> str:
@@ -117,7 +129,7 @@ def fallback_title(content: str) -> str:
 
 def clean_intent_title(answer: str) -> str | None:
     """The model's title on one line, unquoted, at most `INTENT_TITLE_MAX_CHARS` long."""
-    without_think = _THINK_BLOCK.sub("", answer)
+    without_think = strip_reasoning(answer)
     line = next((part for part in without_think.splitlines() if part.strip()), "")
     line = _LABEL.sub("", line.replace("**", "").replace("#", "").strip())
     line = strip_mode_prefixes(" ".join(line.split()).strip(_QUOTES).strip())

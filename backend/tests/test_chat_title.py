@@ -98,6 +98,22 @@ class CleanTitleTests(unittest.TestCase):
             "Show recent runs",
         )
         self.assertIsNone(clean_intent_title("<think>\ntruncated reasoning without closing tag"))
+        self.assertEqual(
+            clean_intent_title(
+                "The user wants an expense report.\n</think>\n\nCreate a Berlin trip expense report"
+            ),
+            "Create a Berlin trip expense report",
+        )
+
+    def test_titles_mentioning_think_tags_stay_unchanged(self) -> None:
+        self.assertEqual(
+            clean_intent_title("Strip <think> tags from agent replies"),
+            "Strip <think> tags from agent replies",
+        )
+        self.assertEqual(
+            clean_intent_title("Remove <think> and </think> tags from LLM output"),
+            "Remove <think> and </think> tags from LLM output",
+        )
 
 
 class GenerateTitleTests(unittest.IsolatedAsyncioTestCase):

@@ -112,6 +112,22 @@ class CleanSuggestionTests(TestCase):
         self.assertLessEqual(len(cleaned), NEXT_PROMPT_MAX_CHARS)
         self.assertTrue(cleaned.endswith("word"))
 
+    def test_reasoning_blocks_are_stripped_before_finding_next_message_tag(self) -> None:
+        self.assertEqual(
+            clean_suggestion(
+                "<think>\nI should reply with <next_message>example</next_message>.\n</think>\n"
+                "<next_message>Show the failed runs</next_message>"
+            ),
+            "Show the failed runs",
+        )
+        self.assertEqual(
+            clean_suggestion(
+                "Drafting <next_message>ignored example</next_message>\n</think>\n\n"
+                "<next_message>Export the report as CSV</next_message>"
+            ),
+            "Export the report as CSV",
+        )
+
 
 class GenerateNextPromptTests(IsolatedAsyncioTestCase):
     def _credential(self) -> SimpleNamespace:

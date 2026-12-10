@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from typing import Protocol
 
 from app.db.models import Credential
-from app.services.chat_title import strip_mode_prefixes, visible_text
+from app.services.chat_title import strip_mode_prefixes, strip_reasoning, visible_text
 from app.services.encryption import decrypt_config
 from app.services.llm_provider import is_reasoning_model
 from app.services.llm_service import execute_llm
@@ -117,6 +117,7 @@ def clean_suggestion(answer: str) -> str | None:
     The model answers inside <next_message> tags. An answer without them counts only when its
     first line is a message, not the model's own notes about the conversation.
     """
+    answer = strip_reasoning(answer)
     tagged = _TAGGED.search(answer)
     text = tagged.group(1) if tagged else answer
     line = next((part for part in text.splitlines() if part.strip()), "")
