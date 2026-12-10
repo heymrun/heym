@@ -120,6 +120,7 @@ KNOWN_LIMITS: dict[str, int] = {
     "muse-spark": 1_048_576,
     "llama-4-scout": 10_000_000,
     # MiniMax
+    "minimax-m4": 1_000_000,
     "minimax-m3": 1_000_000,
     "minimax-m2.7": 204_800,
     # xAI

@@ -38,6 +38,15 @@ class TestEstimateTokens(unittest.TestCase):
 
 
 class TestGetContextLimit(unittest.TestCase):
+    def test_minimax_m4_uses_million_token_window_without_provider_lookup(self) -> None:
+        from app.services.context_compressor import get_context_limit
+
+        client = MagicMock()
+        for model in ("MiniMax-M4", "opencode-go/minimax-m4"):
+            with self.subTest(model=model):
+                self.assertEqual(get_context_limit(model, client), 1_000_000)
+        client.models.retrieve.assert_not_called()
+
     def test_known_model_skips_provider_api(self) -> None:
         from app.services.context_compressor import get_context_limit
 
