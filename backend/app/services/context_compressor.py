@@ -18,6 +18,9 @@ from app.services.text_truncation import keep_head_and_tail
 logger = logging.getLogger(__name__)
 
 _CHARS_PER_TOKEN = 4
+# Providers bill an image by its pixel size, not by the length of its base64 data.
+_IMAGE_TOKENS = 1_600
+_IMAGE_PART_TYPES = ("image_url", "input_image")
 # Added to the summary cap of reasoning models, whose cap also counts reasoning tokens.
 _REASONING_HEADROOM_TOKENS = 8_192
 
@@ -149,8 +152,19 @@ _SINGLE_TURN_KEEP_TAIL = 4
 
 
 def _estimate_tokens(messages: list[dict[str, Any]]) -> int:
-    """Estimate token count from messages using a 4-chars-per-token heuristic."""
-    total_chars = sum(len(json.dumps(m, default=str)) for m in messages)
+    """Estimate token count: 4 chars per token, and a flat cost per image part."""
+    total_chars = 0
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, list):
+            parts = [
+                part
+                for part in content
+                if not (isinstance(part, dict) and part.get("type") in _IMAGE_PART_TYPES)
+            ]
+            total_chars += (len(content) - len(parts)) * _IMAGE_TOKENS * _CHARS_PER_TOKEN
+            message = {**message, "content": parts}
+        total_chars += len(json.dumps(message, default=str))
     return total_chars // _CHARS_PER_TOKEN
 
 
