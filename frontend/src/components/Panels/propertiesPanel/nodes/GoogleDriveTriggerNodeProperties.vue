@@ -4,7 +4,11 @@ import { AlertTriangle } from "lucide-vue-next";
 import Input from "@/components/ui/Input.vue";
 import Label from "@/components/ui/Label.vue";
 import Select from "@/components/ui/Select.vue";
-import { driveEventOptions, selectedEvents, toggleEvent } from "@/lib/googleTriggerConfig";
+import {
+  driveEventOptions,
+  normalizeDriveEventsForScope,
+  toggleEvent,
+} from "@/lib/googleTriggerConfig";
 import type { GoogleTriggerEvent } from "@/types/workflow";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
 import { useTriggerPollInterval } from "./useTriggerPollInterval";
@@ -27,7 +31,20 @@ const scope = computed<"folder" | "file">(() =>
   selectedNode.value?.data.gdtScope === "file" ? "file" : "folder",
 );
 const eventOptions = computed(() => driveEventOptions(scope.value));
-const events = computed<GoogleTriggerEvent[]>(() => selectedEvents(selectedNode.value?.data.gdtEvents));
+const events = computed<GoogleTriggerEvent[]>(() =>
+  normalizeDriveEventsForScope(selectedNode.value?.data.gdtEvents, scope.value),
+);
+
+function setScope(raw: string): void {
+  const nextScope: "folder" | "file" = raw === "file" ? "file" : "folder";
+  updateNodeData("gdtScope", nextScope);
+  if (nextScope === "file" && Array.isArray(selectedNode.value?.data.gdtEvents)) {
+    const filtered = normalizeDriveEventsForScope(selectedNode.value.data.gdtEvents, nextScope);
+    if (filtered.length !== selectedNode.value.data.gdtEvents.length) {
+      updateNodeData("gdtEvents", filtered);
+    }
+  }
+}
 
 function setEvent(event: GoogleTriggerEvent, enabled: boolean): void {
   updateNodeData("gdtEvents", toggleEvent(events.value, event, enabled));
@@ -65,7 +82,7 @@ function setEvent(event: GoogleTriggerEvent, enabled: boolean): void {
         <Select
           :model-value="scope"
           :options="scopeOptions"
-          @update:model-value="updateNodeData('gdtScope', $event || 'folder')"
+          @update:model-value="setScope($event || 'folder')"
         />
       </div>
 

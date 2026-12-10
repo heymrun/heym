@@ -58,6 +58,8 @@ class DriveTriggerConfig:
             return "no credential selected"
         if self.scope == "file" and not self.file_id:
             return "no file selected"
+        if not self.events:
+            return "no events selected"
         return None
 
     def scope_fingerprint(self) -> str:
@@ -109,6 +111,8 @@ class SheetsTriggerConfig:
             return "no spreadsheet selected"
         if not self.sheet_name:
             return "no sheet name"
+        if not self.events:
+            return "no events selected"
         return None
 
     def scope_fingerprint(self, header_fingerprint: str) -> str:

@@ -32,6 +32,15 @@ export function selectedEvents(raw: unknown): GoogleTriggerEvent[] {
   return GOOGLE_TRIGGER_EVENTS.filter((event) => raw.includes(event));
 }
 
+/** Filter stored Drive events to those allowed by the target scope. */
+export function normalizeDriveEventsForScope(
+  raw: unknown,
+  scope: "folder" | "file",
+): GoogleTriggerEvent[] {
+  const allowed = new Set(driveEventOptions(scope).map((option) => option.value));
+  return selectedEvents(raw).filter((event) => allowed.has(event));
+}
+
 export function toggleEvent(
   current: GoogleTriggerEvent[],
   event: GoogleTriggerEvent,

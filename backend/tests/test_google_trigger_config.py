@@ -45,6 +45,22 @@ class DriveConfigTests(unittest.TestCase):
         config = parse_drive_config({"credentialId": "cred", "gdtScope": "file"})
         self.assertEqual(config.problem(), "no file selected")
 
+    def test_file_scope_with_only_created_event_is_a_problem(self) -> None:
+        config = parse_drive_config(
+            {
+                "credentialId": "cred",
+                "gdtScope": "file",
+                "gdtFileId": "1AbC",
+                "gdtEvents": ["created"],
+            }
+        )
+        self.assertEqual(config.events, frozenset())
+        self.assertEqual(config.problem(), "no events selected")
+
+    def test_empty_events_is_a_problem(self) -> None:
+        config = parse_drive_config({"credentialId": "cred", "gdtEvents": []})
+        self.assertEqual(config.problem(), "no events selected")
+
     def test_missing_credential_is_a_problem(self) -> None:
         self.assertEqual(parse_drive_config({}).problem(), "no credential selected")
 
@@ -82,6 +98,12 @@ class SheetsConfigTests(unittest.TestCase):
     def test_missing_spreadsheet_is_a_problem(self) -> None:
         config = parse_sheets_config({"credentialId": "c"})
         self.assertEqual(config.problem(), "no spreadsheet selected")
+
+    def test_empty_events_is_a_problem(self) -> None:
+        config = parse_sheets_config(
+            {"credentialId": "c", "gstSpreadsheetId": "S1", "gstEvents": []}
+        )
+        self.assertEqual(config.problem(), "no events selected")
 
     def test_header_is_off_only_when_set_false(self) -> None:
         base = {"credentialId": "c", "gstSpreadsheetId": "S1"}

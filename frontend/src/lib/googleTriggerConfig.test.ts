@@ -4,6 +4,7 @@ import {
   SHEETS_EVENT_OPTIONS,
   driveEventOptions,
   googleTriggerProblems,
+  normalizeDriveEventsForScope,
   selectedEvents,
   toggleEvent,
 } from "./googleTriggerConfig";
@@ -23,6 +24,13 @@ describe("googleTriggerConfig", () => {
   it("toggles events in a stable order", () => {
     expect(toggleEvent(["deleted"], "created", true)).toEqual(["created", "deleted"]);
     expect(toggleEvent(["created", "deleted"], "created", false)).toEqual(["deleted"]);
+  });
+
+  it("prunes disallowed events when normalizing Drive events for file scope", () => {
+    expect(normalizeDriveEventsForScope(["created"], "file")).toEqual([]);
+    expect(normalizeDriveEventsForScope(["created", "updated"], "file")).toEqual(["updated"]);
+    expect(normalizeDriveEventsForScope(undefined, "file")).toEqual(["updated", "deleted"]);
+    expect(normalizeDriveEventsForScope(["created", "updated"], "folder")).toEqual(["created", "updated"]);
   });
 
   it("flags a Drive file scope without a file", () => {
