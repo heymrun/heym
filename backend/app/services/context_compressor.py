@@ -55,6 +55,16 @@ KNOWN_LIMITS: dict[str, int] = {
     "o3": 200_000,
     "o1": 200_000,
     # Anthropic Claude
+    # 4.6 and later have a 1M window (dash ids, and dot ids from OpenRouter).
+    # They must stay above "claude-opus-4" and "claude-sonnet-4", which also match.
+    "claude-opus-4-6": 1_000_000,
+    "claude-opus-4.6": 1_000_000,
+    "claude-opus-4-7": 1_000_000,
+    "claude-opus-4.7": 1_000_000,
+    "claude-opus-4-8": 1_000_000,
+    "claude-opus-4.8": 1_000_000,
+    "claude-sonnet-4-6": 1_000_000,
+    "claude-sonnet-4.6": 1_000_000,
     "claude-opus-4": 200_000,
     "claude-sonnet-4": 200_000,
     "claude-3-7-sonnet": 200_000,

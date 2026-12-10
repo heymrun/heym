@@ -104,6 +104,26 @@ class TestGetContextLimit(unittest.TestCase):
         for model, limit in expected.items():
             self.assertEqual(get_context_limit(model, MagicMock()), limit, model)
 
+    def test_claude_4_6_and_later_use_the_1m_window(self) -> None:
+        from app.services.context_compressor import get_context_limit
+
+        expected = {
+            "claude-opus-4-6": 1_000_000,
+            "claude-opus-4-7": 1_000_000,
+            "claude-opus-4-8": 1_000_000,
+            "claude-sonnet-4-6": 1_000_000,
+            "anthropic/claude-opus-4.6": 1_000_000,
+            "anthropic/claude-opus-4.7": 1_000_000,
+            "anthropic/claude-opus-4.8": 1_000_000,
+            "anthropic/claude-sonnet-4.6": 1_000_000,
+            "claude-opus-4-20250514": 200_000,
+            "claude-opus-4-5-20251101": 200_000,
+            "claude-sonnet-4-20250514": 200_000,
+            "claude-sonnet-4-5-20250929": 200_000,
+        }
+        for model, limit in expected.items():
+            self.assertEqual(get_context_limit(model, MagicMock()), limit, model)
+
     def test_gemini_model_matched_by_substring(self) -> None:
         from app.services.context_compressor import get_context_limit
 

@@ -7720,6 +7720,15 @@ export function usePropertiesPanelController() {
     "o3": 200_000,
     "o1": 200_000,
     // Anthropic Claude
+    // 1M window models. Keys are matched by substring, so keep these above the 200K ones.
+    "claude-opus-4-6": 1_000_000,
+    "claude-opus-4.6": 1_000_000,
+    "claude-opus-4-7": 1_000_000,
+    "claude-opus-4.7": 1_000_000,
+    "claude-opus-4-8": 1_000_000,
+    "claude-opus-4.8": 1_000_000,
+    "claude-sonnet-4-6": 1_000_000,
+    "claude-sonnet-4.6": 1_000_000,
     "claude-opus-4": 200_000,
     "claude-sonnet-4": 200_000,
     "claude-3-7-sonnet": 200_000,
