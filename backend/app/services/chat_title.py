@@ -68,6 +68,8 @@ _MARKED_PREFIX = re.compile(
 _CAPITAL_PREFIX = re.compile(rf"^\s*{_MODE_WORDS}\b[.,]?\s+(?=\S)")
 _QUOTES = "\"'`“”‘’«»"
 _LABEL = re.compile(r"^\s*title\s*:\s*", re.IGNORECASE)
+# Reasoning blocks emitted inline by local/OpenAI-compatible reasoning models (e.g. DeepSeek-R1, Qwen3).
+_THINK_BLOCK = re.compile(r"<think>.*?(?:</think>|\Z)", re.DOTALL | re.IGNORECASE)
 
 
 def visible_text(content: str) -> str:
@@ -115,7 +117,8 @@ def fallback_title(content: str) -> str:
 
 def clean_intent_title(answer: str) -> str | None:
     """The model's title on one line, unquoted, at most `INTENT_TITLE_MAX_CHARS` long."""
-    line = next((part for part in answer.splitlines() if part.strip()), "")
+    without_think = _THINK_BLOCK.sub("", answer)
+    line = next((part for part in without_think.splitlines() if part.strip()), "")
     line = _LABEL.sub("", line.replace("**", "").replace("#", "").strip())
     line = strip_mode_prefixes(" ".join(line.split()).strip(_QUOTES).strip())
     line = line.strip(_QUOTES).rstrip(".,:;").strip()
