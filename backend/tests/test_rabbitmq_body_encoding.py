@@ -117,6 +117,14 @@ class RabbitmqSendBodyTests(unittest.TestCase):
         self.assertEqual(json.loads(self._body(BODY)), {"order": 42})
         self.assertEqual(self._body("order shipped"), b"order shipped")
 
+    def test_a_blank_body_is_rejected_and_nothing_is_published(self) -> None:
+        for template in ("", "   \n", None):
+            with self.subTest(template=template):
+                result = _run_send({**self.TARGET, "rabbitmqMessageBody": template})
+                self.assertEqual(result["status"], "error")
+                self.assertIn("requires a message body", result["error"])
+                self.assertIsNone(result["published"])
+
     def test_encode_body(self) -> None:
         from app.services.rabbitmq_pool import _encode_body
 

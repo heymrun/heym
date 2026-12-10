@@ -64,6 +64,9 @@ def execute(ctx: NodeExecutionContext) -> object:
             raise ValueError("RabbitMQ Send requires routing key or queue name")
 
         message_body_template = node_data.get("rabbitmqMessageBody", "$input")
+        # A cleared body would render as str(inputs) and publish every upstream output.
+        if not str(message_body_template or "").strip():
+            raise ValueError("RabbitMQ Send requires a message body")
         message_body_str = render_json_template(self, message_body_template, inputs, node_id)
 
         try:
