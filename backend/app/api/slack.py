@@ -30,6 +30,7 @@ from app.db.models import (
 from app.db.session import async_session_maker
 from app.services.background_tasks import spawn_background_task
 from app.services.cluster.dispatch import dispatch_workflow, log_offloaded_run
+from app.services.cluster.run_secrets import REDACTED
 from app.services.credential_access import get_accessible_credential
 from app.services.encryption import decrypt_config
 from app.services.global_variables_service import get_global_variables_context
@@ -220,6 +221,19 @@ async def _get_signing_secret(db: AsyncSession, credential_id: str) -> str | Non
     return config.get("signing_secret")
 
 
+def _without_verification_token(event_body: dict[str, Any]) -> dict[str, Any]:
+    """The Events API body as a run receives it, with Slack's verification token redacted.
+
+    Slack still sends its deprecated verification `token` in every Events API body. Heym
+    checks the signing secret and never reads the token, and no workflow needs it, so the
+    run gets a copy without it. The token then reaches no run input, node output, queue
+    row or execution history row. The caller's body is left as it is.
+    """
+    if "token" not in event_body:
+        return event_body
+    return {**event_body, "token": REDACTED}
+
+
 async def _execute_workflow_background(
     workflow: Workflow,
     node_id: str,
@@ -232,7 +246,7 @@ async def _execute_workflow_background(
         inputs: dict[str, Any] = {
             "triggered_by": "Slack",
             "trigger_node_id": node_id,
-            "event": event_body,
+            "event": _without_verification_token(event_body),
             "headers": safe_headers,
         }
 
