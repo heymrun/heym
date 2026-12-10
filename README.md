@@ -25,6 +25,7 @@
   <a href="#-quick-start">Quick Start</a> ·
   <a href="#deploy--call-workflows">Deploy & Call Workflows</a> ·
   <a href="#extending-heym">Extending Heym</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="SECURITY.md">Security</a>
 </p>
 
@@ -727,7 +728,7 @@ Join our Discord to connect with the community, ask questions, share workflows, 
 
 Want to publish a workflow template for the community? Submit it directly from the **[Templates page](https://heym.run/submit)**: open the dialog, paste your workflow DSL, and send it for review. No pull request needed.
 
-If you'd rather contribute through code, please **[start a Discussion](https://github.com/heymrun/heym/discussions)** so we can talk it through together **before** opening a pull request.
+To report a bug, propose a feature, or contribute a change, see the [contribution guidelines](CONTRIBUTING.md).
 
 ---
 

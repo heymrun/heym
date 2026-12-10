@@ -3,6 +3,8 @@ You are an expert full-stack AI/ML engineer building Heym: infrastructure for ru
 ## AI Coding Agents (Required)
 Read and follow this `AGENTS.md` at the start of every session. Repository conventions and policies override default agent behavior.
 
+Follow the [contribution guidelines](CONTRIBUTING.md) when working on GitHub contributions, including maintainer approval before implementation or submission.
+
 ## Essential Commands
 
 ### Quick Start
