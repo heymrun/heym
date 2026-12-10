@@ -36,6 +36,21 @@ class TestEstimateTokens(unittest.TestCase):
         long = [{"role": "user", "content": "hi " * 500}]
         self.assertGreater(_estimate_tokens(long), _estimate_tokens(short))
 
+    def test_attached_image_is_not_counted_by_its_base64_length(self) -> None:
+        from app.services.context_compressor import _estimate_tokens
+
+        data_url = "data:image/png;base64," + "A" * 700_000
+        parts = (
+            {"type": "image_url", "image_url": {"url": data_url}},
+            {"type": "input_image", "image_url": data_url},
+        )
+        for part in parts:
+            with self.subTest(part=part["type"]):
+                msgs = [{"role": "user", "content": [{"type": "text", "text": "hi"}, part]}]
+                tokens = _estimate_tokens(msgs)
+                self.assertGreater(tokens, 1_000)
+                self.assertLess(tokens, 3_000)
+
 
 class TestGetContextLimit(unittest.TestCase):
     def test_known_model_skips_provider_api(self) -> None:
