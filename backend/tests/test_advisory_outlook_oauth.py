@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from app.api import outlook_oauth as oauth
+from app.api import work_credential_oauth as work_oauth
 from app.config import settings
 from app.services.outlook_service import OUTLOOK_SCOPES
 
@@ -155,7 +156,7 @@ class TestOutlookOAuthRoutes(unittest.IsolatedAsyncioTestCase):
         request = Request(
             {"type": "http", "scheme": "https", "server": ("app.test", 443), "headers": []}
         )
-        with patch.object(oauth, "resolve_public_origin", return_value="https://app.test"):
+        with patch.object(work_oauth, "resolve_public_origin", return_value="https://app.test"):
             response = await oauth.authorize(
                 oauth.AuthorizeRequest(credential_id=self.credential_id),
                 request,

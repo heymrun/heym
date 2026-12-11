@@ -14,13 +14,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_token_client
 from app.api.google_drive_oauth import _popup_html
+from app.api.work_credential_oauth import (
+    CompleteRequest,
+    CompleteResponse,
+    complete_work_credential_oauth,
+    credential_oauth_redirect_uri,
+)
 from app.config import settings
 from app.db.models import Credential, CredentialType, User
 from app.db.session import get_db
 from app.services.encryption import decrypt_config, encrypt_config
 from app.services.google_meet_service import GOOGLE_MEET_SCOPE
-from app.services.public_url import resolve_public_origin
-from app.services.work_integration import WORK_CLIENT, get_work_integration
+from app.services.work_integration import WORK_CLIENT
 
 router = APIRouter()
 _STATE_TYPE = "google_meet_oauth_state"
@@ -33,15 +38,6 @@ class AuthorizeRequest(BaseModel):
 
 class AuthorizeResponse(BaseModel):
     auth_url: str
-
-
-class CompleteRequest(BaseModel):
-    code: str
-    state: str
-
-
-class CompleteResponse(BaseModel):
-    credential_id: uuid.UUID
 
 
 def create_oauth_state(
@@ -117,16 +113,9 @@ async def authorize(
     if not client_id or not str(config.get("client_secret", "")).strip():
         raise HTTPException(400, "Google Meet credential requires client_id and client_secret")
     for_work = token_client == WORK_CLIENT
-    if for_work:
-        integration = await get_work_integration(db)
-        if not (integration.enabled and integration.work_url):
-            raise HTTPException(
-                409, "Configure the Heym Work address before connecting Google Meet"
-            )
-        origin = integration.work_url
-    else:
-        origin = resolve_public_origin(request)
-    redirect_uri = origin.rstrip("/") + _CALLBACK_PATH
+    redirect_uri = await credential_oauth_redirect_uri(
+        request, db, _CALLBACK_PATH, for_work=for_work
+    )
     state = create_oauth_state(
         str(current_user.id), str(credential.id), client_id, redirect_uri, for_work=for_work
     )
@@ -163,12 +152,9 @@ async def complete_work_oauth(
     token_client: str | None = Depends(get_token_client),
 ) -> CompleteResponse:
     """Complete the callback for the same signed-in Work user who started it."""
-    if token_client != WORK_CLIENT:
-        raise HTTPException(403, "A Heym Work session is required")
-    payload = handle_callback_state(body.state)
-    if not payload or not payload.get("for_work") or payload["user_id"] != str(current_user.id):
-        raise HTTPException(400, "Invalid or expired state")
-    return CompleteResponse(credential_id=await _exchange_code(body.code, payload, db))
+    return await complete_work_credential_oauth(
+        body, current_user.id, db, token_client, handle_callback_state, _exchange_code
+    )
 
 
 async def _exchange_code(code: str, payload: dict, db: AsyncSession) -> uuid.UUID:

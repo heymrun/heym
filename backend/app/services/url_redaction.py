@@ -15,6 +15,7 @@ from app.services.agent_tool_observability import _is_sensitive_key
 
 _REDACTED = "[REDACTED]"
 _URL_SENSITIVE_EXACT_KEYS = frozenset({"auth", "key", "session", "sig", "signature"})
+_CREDENTIAL_OAUTH_CALLBACK = re.compile(r"/api/credentials/[^/]+/oauth/callback/?")
 
 
 def _is_sensitive_query_param(name: str) -> bool:
@@ -110,7 +111,7 @@ def redact_url(url: str) -> str:
 
         hostname = (parsed.hostname or "").lower()
         path = _redact_path(hostname, parsed.path)
-        query = _redact_query(parsed.query)
+        query = "" if _CREDENTIAL_OAUTH_CALLBACK.fullmatch(path) else _redact_query(parsed.query)
 
         return urlunsplit((parsed.scheme, netloc, path, query, parsed.fragment))
     except Exception:

@@ -12,14 +12,20 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_token_client
 from app.api.google_drive_oauth import _popup_html
+from app.api.work_credential_oauth import (
+    CompleteRequest,
+    CompleteResponse,
+    complete_work_credential_oauth,
+    credential_oauth_redirect_uri,
+)
 from app.config import settings
 from app.db.models import Credential, CredentialType, User
 from app.db.session import get_db
 from app.services.encryption import decrypt_config, encrypt_config
 from app.services.gmail_service import GMAIL_BASE, GMAIL_SCOPE
-from app.services.public_url import resolve_public_origin
+from app.services.work_integration import WORK_CLIENT
 
 router = APIRouter()
 _STATE_TYPE = "gmail_oauth_state"
@@ -34,7 +40,9 @@ class AuthorizeResponse(BaseModel):
     auth_url: str
 
 
-def create_oauth_state(user_id: str, credential_id: str, client_id: str, redirect_uri: str) -> str:
+def create_oauth_state(
+    user_id: str, credential_id: str, client_id: str, redirect_uri: str, *, for_work: bool = False
+) -> str:
     """Sign short-lived state without putting the client secret in the browser URL."""
     return jwt.encode(
         {
@@ -42,6 +50,7 @@ def create_oauth_state(user_id: str, credential_id: str, client_id: str, redirec
             "credential_id": credential_id,
             "client_id": client_id,
             "redirect_uri": redirect_uri,
+            "for_work": for_work,
             "type": _STATE_TYPE,
             "exp": datetime.now(timezone.utc) + timedelta(minutes=10),
         },
@@ -65,7 +74,7 @@ def handle_callback_state(state: str) -> dict | None:
         return None
 
 
-def build_auth_url(client_id: str, redirect_uri: str, state: str) -> str:
+def build_auth_url(client_id: str, redirect_uri: str, state: str, *, for_work: bool = False) -> str:
     """Request Gmail read and label permissions with offline token refresh."""
     return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(
         {
@@ -74,7 +83,7 @@ def build_auth_url(client_id: str, redirect_uri: str, state: str) -> str:
             "response_type": "code",
             "scope": GMAIL_SCOPE,
             "access_type": "offline",
-            "prompt": "consent",
+            "prompt": "select_account consent" if for_work else "consent",
             "state": state,
         }
     )
@@ -86,6 +95,7 @@ async def authorize(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    token_client: str | None = Depends(get_token_client),
 ) -> AuthorizeResponse:
     """Authorize an existing Gmail credential owned by the current user."""
     result = await db.execute(
@@ -102,9 +112,16 @@ async def authorize(
     client_id = str(config.get("client_id", "")).strip()
     if not client_id or not str(config.get("client_secret", "")).strip():
         raise HTTPException(400, "Gmail credential requires client_id and client_secret")
-    redirect_uri = resolve_public_origin(request).rstrip("/") + _CALLBACK_PATH
-    state = create_oauth_state(str(current_user.id), str(credential.id), client_id, redirect_uri)
-    return AuthorizeResponse(auth_url=build_auth_url(client_id, redirect_uri, state))
+    for_work = token_client == WORK_CLIENT
+    redirect_uri = await credential_oauth_redirect_uri(
+        request, db, _CALLBACK_PATH, for_work=for_work
+    )
+    state = create_oauth_state(
+        str(current_user.id), str(credential.id), client_id, redirect_uri, for_work=for_work
+    )
+    return AuthorizeResponse(
+        auth_url=build_auth_url(client_id, redirect_uri, state, for_work=for_work)
+    )
 
 
 @router.get("/callback", response_class=HTMLResponse)
@@ -118,8 +135,29 @@ async def callback(
     if error or not code or not state:
         return HTMLResponse(_popup_html(False, message="Google authorization was cancelled"))
     payload = handle_callback_state(state)
-    if not payload:
+    if not payload or payload.get("for_work"):
         return HTMLResponse(_popup_html(False, message="Invalid or expired state"))
+    try:
+        credential_id = await _exchange_code(code, payload, db)
+    except HTTPException as exc:
+        return HTMLResponse(_popup_html(False, message=exc.detail))
+    return HTMLResponse(_popup_html(True, credential_id=str(credential_id)))
+
+
+@router.post("/work/complete", response_model=CompleteResponse)
+async def complete_work_oauth(
+    body: CompleteRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    token_client: str | None = Depends(get_token_client),
+) -> CompleteResponse:
+    """Complete OAuth for the same signed-in Work user who started it."""
+    return await complete_work_credential_oauth(
+        body, current_user.id, db, token_client, handle_callback_state, _exchange_code
+    )
+
+
+async def _exchange_code(code: str, payload: dict, db: AsyncSession) -> uuid.UUID:
     result = await db.execute(
         select(Credential).where(
             Credential.id == uuid.UUID(payload["credential_id"]),
@@ -129,10 +167,10 @@ async def callback(
     )
     credential = result.scalar_one_or_none()
     if credential is None:
-        return HTMLResponse(_popup_html(False, message="Gmail credential not found"))
+        raise HTTPException(404, "Gmail credential not found")
     config = decrypt_config(credential.encrypted_config)
     if config.get("client_id") != payload["client_id"] or not config.get("client_secret"):
-        return HTMLResponse(_popup_html(False, message="Credential changed; reconnect it"))
+        raise HTTPException(409, "Credential changed; reconnect it")
     try:
         async with httpx.AsyncClient(timeout=30) as client:
             response = await client.post(
@@ -150,27 +188,23 @@ async def callback(
             if not tokens.get("access_token") or not (
                 tokens.get("refresh_token") or config.get("refresh_token")
             ):
-                return HTMLResponse(
-                    _popup_html(False, message="Google did not grant offline access; reconnect")
-                )
+                raise HTTPException(400, "Google did not grant offline access; reconnect")
             scope = str(tokens.get("scope") or GMAIL_SCOPE)
             if GMAIL_SCOPE not in scope.split():
-                return HTMLResponse(
-                    _popup_html(False, message="Allow Heym to read and organize your Gmail")
-                )
+                raise HTTPException(400, "Allow Heym to read and organize your Gmail")
             profile = await client.get(
                 f"{GMAIL_BASE}/profile",
                 headers={"Authorization": f"Bearer {tokens['access_token']}"},
             )
-    except (httpx.HTTPError, ValueError, TypeError, KeyError):
-        return HTMLResponse(_popup_html(False, message="Google token exchange failed; reconnect"))
+    except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(400, "Google token exchange failed; reconnect") from exc
     try:
         profile.raise_for_status()
         email_address = str(profile.json().get("emailAddress") or "")
-    except (httpx.HTTPError, ValueError, AttributeError):
-        return HTMLResponse(
-            _popup_html(False, message="Gmail did not answer; enable the Gmail API for this client")
-        )
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        raise HTTPException(
+            400, "Gmail did not answer; enable the Gmail API for this client"
+        ) from exc
     config.update(
         {
             "access_token": tokens["access_token"],
@@ -184,4 +218,4 @@ async def callback(
     )
     credential.encrypted_config = encrypt_config(config)
     await db.commit()
-    return HTMLResponse(_popup_html(True, credential_id=str(credential.id)))
+    return credential.id

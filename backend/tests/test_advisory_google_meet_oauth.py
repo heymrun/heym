@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from app.api import google_meet_oauth as oauth
+from app.api import work_credential_oauth as work_oauth
 from app.config import settings
 from app.services.google_meet_service import GOOGLE_MEET_SCOPE
 
@@ -92,7 +93,7 @@ class TestGoogleMeetOAuthRoutes(unittest.IsolatedAsyncioTestCase):
         request = Request(
             {"type": "http", "scheme": "https", "server": ("app.test", 443), "headers": []}
         )
-        with patch.object(oauth, "resolve_public_origin", return_value="https://app.test"):
+        with patch.object(work_oauth, "resolve_public_origin", return_value="https://app.test"):
             response = await oauth.authorize(
                 oauth.AuthorizeRequest(credential_id=self.credential_id),
                 request,
@@ -116,7 +117,9 @@ class TestGoogleMeetOAuthRoutes(unittest.IsolatedAsyncioTestCase):
         work_url = "https://work.test"
         request = Request({"type": "http", "headers": [(b"origin", b"https://unrelated.test")]})
         with patch.object(
-            oauth, "get_work_integration", return_value=MagicMock(enabled=True, work_url=work_url)
+            work_oauth,
+            "get_work_integration",
+            return_value=MagicMock(enabled=True, work_url=work_url),
         ):
             response = await oauth.authorize(
                 oauth.AuthorizeRequest(credential_id=self.credential_id),
