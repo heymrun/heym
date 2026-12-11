@@ -98,13 +98,42 @@ class TestGoogleMeetOAuthRoutes(unittest.IsolatedAsyncioTestCase):
                 request,
                 MagicMock(id=self.user_id),
                 self.db,
+                None,
             )
         self.assertIn("accounts.google.com", response.auth_url)
+        params = parse_qs(urlparse(response.auth_url).query)
+        self.assertEqual(
+            params["redirect_uri"], ["https://app.test/api/credentials/google-meet/oauth/callback"]
+        )
+        self.assertEqual(params["prompt"], ["consent"])
         query = self.db.execute.call_args.args[0]
         sql = str(query)
         self.assertIn("credentials.owner_id", sql)
         self.assertIn("credentials.type", sql)
         self.assertIn(self.user_id, query.compile().params.values())
+
+    async def test_work_authorizes_the_new_credential_on_the_configured_origin(self) -> None:
+        work_url = "https://work.test"
+        request = Request({"type": "http", "headers": [(b"origin", b"https://unrelated.test")]})
+        with patch.object(
+            oauth, "get_work_integration", return_value=MagicMock(enabled=True, work_url=work_url)
+        ):
+            response = await oauth.authorize(
+                oauth.AuthorizeRequest(credential_id=self.credential_id),
+                request,
+                MagicMock(id=self.user_id),
+                self.db,
+                "work",
+            )
+        params = parse_qs(urlparse(response.auth_url).query)
+        redirect_uri = f"{work_url}/api/credentials/google-meet/oauth/callback"
+        self.assertEqual(params["redirect_uri"], [redirect_uri])
+        self.assertEqual(set(params["prompt"][0].split()), {"select_account", "consent"})
+        state = oauth.handle_callback_state(params["state"][0])
+        self.assertTrue(state["for_work"])
+        self.assertEqual(state["credential_id"], str(self.credential_id))
+        self.assertEqual(state["redirect_uri"], redirect_uri)
+        self.assertNotIn("client_secret", state)
 
     async def test_authorize_rejects_inaccessible_credential(self) -> None:
         self.db.execute.return_value.scalar_one_or_none.return_value = None
@@ -114,8 +143,65 @@ class TestGoogleMeetOAuthRoutes(unittest.IsolatedAsyncioTestCase):
                 MagicMock(),
                 MagicMock(id=self.user_id),
                 self.db,
+                "work",
             )
         self.assertEqual(caught.exception.status_code, 404)
+
+    async def test_work_callback_saves_only_the_new_credential_and_returns_its_id(self) -> None:
+        redirect_uri = "https://work.test/api/credentials/google-meet/oauth/callback"
+        state = oauth.create_oauth_state(
+            str(self.user_id), str(self.credential_id), "client", redirect_uri, for_work=True
+        )
+        self.config.pop("refresh_token")
+        response = httpx.Response(
+            200,
+            json={"access_token": "new-access", "refresh_token": "new-refresh"},
+            request=httpx.Request("POST", "https://oauth2.googleapis.com/token"),
+        )
+        with (
+            patch.object(oauth.httpx, "AsyncClient") as manager,
+            patch.object(oauth, "encrypt_config", return_value="new-encrypted") as encrypt,
+        ):
+            client = manager.return_value.__aenter__.return_value
+            client.post = AsyncMock(return_value=response)
+            result = await oauth.complete_work_oauth(
+                oauth.CompleteRequest(code="google-code", state=state),
+                MagicMock(id=self.user_id),
+                self.db,
+                "work",
+            )
+        self.assertEqual(result.model_dump(), {"credential_id": self.credential_id})
+        self.assertEqual(client.post.call_args.kwargs["data"]["redirect_uri"], redirect_uri)
+        self.assertEqual(encrypt.call_args.args[0]["refresh_token"], "new-refresh")
+        query = self.db.execute.call_args.args[0]
+        self.assertIn(self.credential_id, query.compile().params.values())
+        self.assertIn(self.user_id, query.compile().params.values())
+        self.db.commit.assert_awaited_once()
+
+    async def test_work_callback_rejects_a_different_user_or_client(self) -> None:
+        work_state = oauth.create_oauth_state(
+            str(self.user_id), str(self.credential_id), "client", "https://work.test", for_work=True
+        )
+        for state, user_id, client, status_code in (
+            (work_state, uuid.uuid4(), "work", 400),
+            (work_state, self.user_id, None, 403),
+            (self.state, self.user_id, "work", 400),
+        ):
+            with (
+                self.subTest(user_id=user_id, client=client),
+                self.assertRaises(HTTPException) as caught,
+            ):
+                await oauth.complete_work_oauth(
+                    oauth.CompleteRequest(code="google-code", state=state),
+                    MagicMock(id=user_id),
+                    self.db,
+                    client,
+                )
+            self.assertEqual(caught.exception.status_code, status_code)
+        response = await oauth.callback("google-code", work_state, None, self.db)
+        self.assertIn("Invalid or expired state", response.body.decode())
+        self.db.execute.assert_not_awaited()
+        self.db.commit.assert_not_awaited()
 
     async def test_callback_preserves_refresh_token_and_only_returns_credential_id(self) -> None:
         response = httpx.Response(
