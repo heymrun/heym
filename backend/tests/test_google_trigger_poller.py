@@ -261,6 +261,50 @@ class PollerTests(unittest.IsolatedAsyncioTestCase):
         dispatch.assert_not_awaited()
         self.assertNotEqual(store.key_id, "older-key")
 
+    async def test_unticking_all_events_still_consumes_changes_so_reticking_starts_no_gap_runs(
+        self,
+    ) -> None:
+        class DiffingSource(FakeSource):
+            def fetch(self, credential_config):
+                return self.live_items
+
+            def diff(self, stored, live):
+                return [_change(key, "created") for key in live if key not in stored]
+
+        store = await self._baselined(DiffingSource(live_items={"a": {"r": 2, "c": ["a"]}}))
+
+        gap_items = {
+            "a": {"r": 2, "c": ["a"]},
+            "b": {"r": 3, "c": ["b"]},
+            "c": {"r": 4, "c": ["c"]},
+        }
+        gap_dispatch = AsyncMock()
+        await self._poll(
+            store,
+            DiffingSource(events=frozenset(), live_items=gap_items),
+            gap_dispatch,
+        )
+        gap_dispatch.assert_not_awaited()
+        self.assertEqual(set(store.items), {"a", "b", "c"})
+
+        resumed_dispatch = AsyncMock()
+        await self._poll(
+            store,
+            DiffingSource(events=frozenset({"created"}), live_items=gap_items),
+            resumed_dispatch,
+        )
+        resumed_dispatch.assert_not_awaited()
+
+        after_items = {**gap_items, "d": {"r": 5, "c": ["d"]}}
+        new_dispatch = AsyncMock()
+        await self._poll(
+            store,
+            DiffingSource(events=frozenset({"created"}), live_items=after_items),
+            new_dispatch,
+        )
+        new_dispatch.assert_awaited_once()
+        self.assertEqual(set(store.items), {"a", "b", "c", "d"})
+
 
 class PollOnceTests(unittest.IsolatedAsyncioTestCase):
     async def test_cleanup_keeps_only_active_trigger_nodes(self) -> None:

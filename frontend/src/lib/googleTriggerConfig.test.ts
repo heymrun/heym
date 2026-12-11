@@ -4,6 +4,7 @@ import {
   SHEETS_EVENT_OPTIONS,
   driveEventOptions,
   googleTriggerProblems,
+  hasSelectedEventForOptions,
   selectedEvents,
   toggleEvent,
 } from "./googleTriggerConfig";
@@ -23,6 +24,13 @@ describe("googleTriggerConfig", () => {
   it("toggles events in a stable order", () => {
     expect(toggleEvent(["deleted"], "created", true)).toEqual(["created", "deleted"]);
     expect(toggleEvent(["created", "deleted"], "created", false)).toEqual(["deleted"]);
+  });
+
+  it("checks whether any selected event applies to the offered options", () => {
+    expect(hasSelectedEventForOptions(["created"], driveEventOptions("folder"))).toBe(true);
+    expect(hasSelectedEventForOptions(["created"], driveEventOptions("file"))).toBe(false);
+    expect(hasSelectedEventForOptions([], SHEETS_EVENT_OPTIONS)).toBe(false);
+    expect(hasSelectedEventForOptions(["updated"], SHEETS_EVENT_OPTIONS)).toBe(true);
   });
 
   it("flags a Drive file scope without a file", () => {

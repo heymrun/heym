@@ -34,13 +34,40 @@ test("Google Drive Trigger switches between folder and file scope", async ({ pag
     const panel = page.locator(".properties-panel");
     await expect(panel.getByTestId("gdt-credential-field")).toBeVisible();
     await expect(panel.getByTestId("gdt-folder-field")).toBeVisible();
-    await expect(panel.getByTestId("gdt-events-field").getByLabel("File created")).toBeChecked();
+    const events = panel.getByTestId("gdt-events-field");
+    await expect(events.getByLabel("File created")).toBeChecked();
+    await expect(panel.getByTestId("gdt-no-events-warning")).toHaveCount(0);
     await expect(panel.getByTestId("gdt-output-fields")).toContainText("$contractsFolder.file.id");
 
+    // Round trip: folder -> file -> folder preserves "File created"
     await panel.getByTestId("gdt-scope-field").locator("select").selectOption("file");
     await expect(panel.getByTestId("gdt-file-field")).toBeVisible();
     await expect(panel.getByTestId("gdt-folder-field")).toHaveCount(0);
-    await expect(panel.getByTestId("gdt-events-field").getByLabel("File created")).toHaveCount(0);
+    await expect(events.getByLabel("File created")).toHaveCount(0);
+    await expect(events.getByLabel("File updated")).toBeChecked();
+    await expect(panel.getByTestId("gdt-no-events-warning")).toHaveCount(0);
+
+    await panel.getByTestId("gdt-scope-field").locator("select").selectOption("folder");
+    await expect(events.getByLabel("File created")).toBeChecked();
+    await expect(events.getByLabel("File updated")).toBeChecked();
+
+    // Only "File created" selected -> switching to file shows the inline warning, and returning restores it
+    await events.getByLabel("File updated").uncheck();
+    await events.getByLabel("File deleted").uncheck();
+    await expect(events.getByLabel("File created")).toBeChecked();
+    await expect(panel.getByTestId("gdt-no-events-warning")).toHaveCount(0);
+
+    await panel.getByTestId("gdt-scope-field").locator("select").selectOption("file");
+    await expect(events.getByLabel("File updated")).not.toBeChecked();
+    await expect(events.getByLabel("File deleted")).not.toBeChecked();
+    await expect(panel.getByTestId("gdt-no-events-warning")).toBeVisible();
+
+    await panel.getByTestId("gdt-scope-field").locator("select").selectOption("folder");
+    await expect(events.getByLabel("File created")).toBeChecked();
+    await expect(panel.getByTestId("gdt-no-events-warning")).toHaveCount(0);
+
+    await events.getByLabel("File created").uncheck();
+    await expect(panel.getByTestId("gdt-no-events-warning")).toBeVisible();
   } finally {
     await deleteWorkflow(page, workflow.id);
   }
@@ -78,6 +105,11 @@ test("Google Sheets Trigger shows key column, write-back warning and outputs", a
     const events = panel.getByTestId("gst-events-field");
     await expect(events.getByLabel("Row added")).toBeChecked();
     await expect(events.getByLabel("Row updated")).not.toBeChecked();
+    await expect(panel.getByTestId("gst-no-events-warning")).toHaveCount(0);
+    await events.getByLabel("Row added").uncheck();
+    await expect(panel.getByTestId("gst-no-events-warning")).toBeVisible();
+    await events.getByLabel("Row added").check();
+    await expect(panel.getByTestId("gst-no-events-warning")).toHaveCount(0);
     await expect(panel.getByTestId("gst-output-fields")).toContainText("$newLead.row.rowIndex");
   } finally {
     await deleteWorkflow(page, workflow.id);
