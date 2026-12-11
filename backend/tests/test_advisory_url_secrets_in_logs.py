@@ -112,6 +112,12 @@ class RedactUrlTests(unittest.TestCase):
         url = "https://example.com/v1/models?pageSize=20&pageToken=next_page_abc123&limit=50&offset=0&wait=true&author=john"
         self.assertEqual(redact_url(url), url)
 
+    def test_oauth_callback_query_is_removed(self) -> None:
+        for provider in ("google-meet", "gmail", "outlook", "outlook-calendar", "linear"):
+            path = f"/api/credentials/{provider}/oauth/callback"
+            with self.subTest(provider=provider):
+                self.assertEqual(redact_url(f"{path}?code=one-time-code&state=signed-state"), path)
+
     def test_mixed_query_params_redacts_only_sensitive(self) -> None:
         url = "https://example.com/items?pageSize=10&key=my-secret-key&pageToken=abc"
         expected = "https://example.com/items?pageSize=10&key=[REDACTED]&pageToken=abc"

@@ -12,8 +12,14 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_token_client
 from app.api.google_drive_oauth import _popup_html
+from app.api.work_credential_oauth import (
+    CompleteRequest,
+    CompleteResponse,
+    complete_work_credential_oauth,
+    credential_oauth_redirect_uri,
+)
 from app.config import settings
 from app.db.models import Credential, CredentialType, User
 from app.db.session import get_db
@@ -28,7 +34,7 @@ from app.services.outlook_service import (
     oauth_tenant,
     token_url,
 )
-from app.services.public_url import resolve_public_origin
+from app.services.work_integration import WORK_CLIENT
 
 router = APIRouter()
 _STATE_TYPE = "outlook_oauth_state"
@@ -44,7 +50,13 @@ class AuthorizeResponse(BaseModel):
 
 
 def create_oauth_state(
-    user_id: str, credential_id: str, client_id: str, tenant: str, redirect_uri: str
+    user_id: str,
+    credential_id: str,
+    client_id: str,
+    tenant: str,
+    redirect_uri: str,
+    *,
+    for_work: bool = False,
 ) -> str:
     """Sign short-lived state without putting the client secret in the browser URL."""
     return jwt.encode(
@@ -54,6 +66,7 @@ def create_oauth_state(
             "client_id": client_id,
             "tenant": tenant,
             "redirect_uri": redirect_uri,
+            "for_work": for_work,
             "type": _STATE_TYPE,
             "exp": datetime.now(timezone.utc) + timedelta(minutes=10),
         },
@@ -99,6 +112,7 @@ async def authorize(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    token_client: str | None = Depends(get_token_client),
 ) -> AuthorizeResponse:
     """Authorize an existing Outlook credential owned by the current user."""
     result = await db.execute(
@@ -123,9 +137,12 @@ async def authorize(
         tenant = oauth_tenant(config)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    redirect_uri = resolve_public_origin(request).rstrip("/") + _CALLBACK_PATH
+    for_work = token_client == WORK_CLIENT
+    redirect_uri = await credential_oauth_redirect_uri(
+        request, db, _CALLBACK_PATH, for_work=for_work
+    )
     state = create_oauth_state(
-        str(current_user.id), str(credential.id), client_id, tenant, redirect_uri
+        str(current_user.id), str(credential.id), client_id, tenant, redirect_uri, for_work=for_work
     )
     return AuthorizeResponse(auth_url=build_auth_url(client_id, tenant, redirect_uri, state))
 
@@ -141,8 +158,29 @@ async def callback(
     if error or not code or not state:
         return HTMLResponse(_popup_html(False, message="Microsoft authorization was cancelled"))
     payload = handle_callback_state(state)
-    if not payload:
+    if not payload or payload.get("for_work"):
         return HTMLResponse(_popup_html(False, message="Invalid or expired state"))
+    try:
+        credential_id = await _exchange_code(code, payload, db)
+    except HTTPException as exc:
+        return HTMLResponse(_popup_html(False, message=exc.detail))
+    return HTMLResponse(_popup_html(True, credential_id=str(credential_id)))
+
+
+@router.post("/work/complete", response_model=CompleteResponse)
+async def complete_work_oauth(
+    body: CompleteRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    token_client: str | None = Depends(get_token_client),
+) -> CompleteResponse:
+    """Complete OAuth for the same signed-in Work user who started it."""
+    return await complete_work_credential_oauth(
+        body, current_user.id, db, token_client, handle_callback_state, _exchange_code
+    )
+
+
+async def _exchange_code(code: str, payload: dict, db: AsyncSession) -> uuid.UUID:
     result = await db.execute(
         select(Credential).where(
             Credential.id == uuid.UUID(payload["credential_id"]),
@@ -152,7 +190,7 @@ async def callback(
     )
     credential = result.scalar_one_or_none()
     if credential is None:
-        return HTMLResponse(_popup_html(False, message="Outlook credential not found"))
+        raise HTTPException(404, "Outlook credential not found")
     config = decrypt_config(credential.encrypted_config)
     try:
         tenant = oauth_tenant(config)
@@ -163,7 +201,7 @@ async def callback(
         or tenant != payload["tenant"]
         or not config.get("client_secret")
     ):
-        return HTMLResponse(_popup_html(False, message="Credential changed; reconnect it"))
+        raise HTTPException(409, "Credential changed; reconnect it")
     try:
         async with httpx.AsyncClient(timeout=30) as client:
             response = await client.post(
@@ -182,30 +220,24 @@ async def callback(
             if not tokens.get("access_token") or not (
                 tokens.get("refresh_token") or config.get("refresh_token")
             ):
-                return HTMLResponse(
-                    _popup_html(False, message="Microsoft did not grant offline access; reconnect")
-                )
+                raise HTTPException(400, "Microsoft did not grant offline access; reconnect")
             scope = str(tokens.get("scope") or "")
             if not has_mail_scope(scope):
-                return HTMLResponse(
-                    _popup_html(False, message="Allow Heym to read and organize your Outlook mail")
-                )
+                raise HTTPException(400, "Allow Heym to read and organize your Outlook mail")
             profile = await client.get(
                 GRAPH_BASE,
                 params={"$select": "mail,userPrincipalName"},
                 headers={"Authorization": f"Bearer {tokens['access_token']}"},
             )
-    except (httpx.HTTPError, ValueError, TypeError, KeyError):
-        return HTMLResponse(
-            _popup_html(False, message="Microsoft token exchange failed; reconnect")
-        )
+    except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(400, "Microsoft token exchange failed; reconnect") from exc
     try:
         profile.raise_for_status()
         email_address = account_address(profile.json())
-    except (httpx.HTTPError, ValueError, AttributeError):
-        return HTMLResponse(
-            _popup_html(False, message="Microsoft Graph did not answer; check the app permissions")
-        )
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        raise HTTPException(
+            400, "Microsoft Graph did not answer; check the app permissions"
+        ) from exc
     config.update(
         {
             "access_token": tokens["access_token"],
@@ -219,4 +251,4 @@ async def callback(
     )
     credential.encrypted_config = encrypt_config(config)
     await db.commit()
-    return HTMLResponse(_popup_html(True, credential_id=str(credential.id)))
+    return credential.id

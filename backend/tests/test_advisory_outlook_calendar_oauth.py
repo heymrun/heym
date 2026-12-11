@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from app.api import outlook_calendar_oauth as oauth
+from app.api import work_credential_oauth as work_oauth
 from app.config import settings
 from app.services.outlook_calendar_service import OUTLOOK_CALENDAR_SCOPES
 
@@ -139,7 +140,7 @@ class TestOutlookCalendarOAuthRoutes(unittest.IsolatedAsyncioTestCase):
         request = Request(
             {"type": "http", "scheme": "https", "server": ("app.test", 443), "headers": []}
         )
-        with patch.object(oauth, "resolve_public_origin", return_value="https://app.test"):
+        with patch.object(work_oauth, "resolve_public_origin", return_value="https://app.test"):
             response = await oauth.authorize(
                 oauth.AuthorizeRequest(credential_id=self.credential_id),
                 request,
@@ -157,7 +158,7 @@ class TestOutlookCalendarOAuthRoutes(unittest.IsolatedAsyncioTestCase):
     async def test_an_outlook_mail_credential_is_never_selected(self) -> None:
         from app.db.models import CredentialType
 
-        with patch.object(oauth, "resolve_public_origin", return_value="https://app.test"):
+        with patch.object(work_oauth, "resolve_public_origin", return_value="https://app.test"):
             await oauth.authorize(
                 oauth.AuthorizeRequest(credential_id=self.credential_id),
                 MagicMock(),
