@@ -51,7 +51,7 @@ function copyEventsUrl(): void {
           class="text-xs text-amber-500 flex items-center gap-1"
         >
           <AlertTriangle class="h-3 w-3" />
-          No credential set — requests will not be verified
+          Credential with a signing secret is required — Slack events are rejected without one
         </p>
         <p
           v-else

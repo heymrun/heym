@@ -479,5 +479,119 @@ class TestSlackFailClosedEmptySecret(unittest.IsolatedAsyncioTestCase):
         mock_execute_background.assert_not_awaited()
 
 
+class TestSlackTriggerEventShape(unittest.TestCase):
+    """slackTrigger unwraps Events API envelopes while preserving legacy paths."""
+
+    @staticmethod
+    def _events_api_body() -> dict:
+        return {
+            "type": "event_callback",
+            "team_id": "T0123ABCD",
+            "event_id": "Ev0123ABCD",
+            "authorizations": [{"user_id": "U0BOT", "is_bot": True}],
+            "event": {
+                "type": "message",
+                "text": "hello",
+                "user": "U0123ABCD",
+                "channel": "C0123ABCD",
+                "ts": "1765399999.000100",
+                "files": [
+                    {"id": "F0FILE001", "name": "claim.pdf"},
+                    {"id": "F0FILE002", "name": "notes.txt"},
+                ],
+            },
+        }
+
+    @staticmethod
+    def _run_trigger_to_set(event_body: dict, mappings: list[dict[str, str]]) -> tuple[dict, dict]:
+        from app.services.workflow_executor import WorkflowExecutor
+
+        nodes = [
+            {
+                "id": "trigger",
+                "type": "slackTrigger",
+                "position": {"x": 0, "y": 0},
+                "data": {"label": "slackEvent"},
+            },
+            {
+                "id": "probe",
+                "type": "set",
+                "position": {"x": 300, "y": 0},
+                "data": {"label": "probe", "mappings": mappings},
+            },
+        ]
+        edges = [{"id": "e1", "source": "trigger", "target": "probe"}]
+        result = WorkflowExecutor(nodes=nodes, edges=edges, actor_user_id=uuid.uuid4()).execute(
+            workflow_id=uuid.uuid4(),
+            initial_inputs={"event": event_body, "headers": {"x-slack-request-timestamp": "123"}},
+        )
+        assert result.status == "success"
+        trigger_out = next(r for r in result.node_results if r["node_id"] == "trigger")["output"]
+        probe_out = next(r for r in result.node_results if r["node_id"] == "probe")["output"]
+        return trigger_out, probe_out
+
+    def test_events_api_body_resolves_documented_and_legacy_paths(self) -> None:
+        body = self._events_api_body()
+        trigger_out, probe_out = self._run_trigger_to_set(
+            body,
+            [
+                {"key": "text", "value": "$slackEvent.event.text"},
+                {"key": "user", "value": "$slackEvent.event.user"},
+                {"key": "channel", "value": "$slackEvent.event.channel"},
+                {"key": "ts", "value": "$slackEvent.event.ts"},
+                {"key": "files", "value": "$slackEvent.event.files"},
+                {"key": "type", "value": "$slackEvent.event.type"},
+                {"key": "legacy_text", "value": "$slackEvent.event.event.text"},
+                {"key": "team_id", "value": "$slackEvent.event.team_id"},
+                {"key": "event_id", "value": "$slackEvent.event.event_id"},
+                {"key": "authorizations", "value": "$slackEvent.event.authorizations"},
+            ],
+        )
+
+        self.assertEqual(set(trigger_out), {"event", "headers"})
+        self.assertEqual(probe_out["text"], "hello")
+        self.assertEqual(probe_out["user"], "U0123ABCD")
+        self.assertEqual(probe_out["channel"], "C0123ABCD")
+        self.assertEqual(probe_out["ts"], "1765399999.000100")
+        self.assertEqual(probe_out["files"], body["event"]["files"])
+        self.assertEqual(probe_out["type"], "message")
+        self.assertEqual(probe_out["legacy_text"], "hello")
+        self.assertEqual(probe_out["team_id"], "T0123ABCD")
+        self.assertEqual(probe_out["event_id"], "Ev0123ABCD")
+        self.assertEqual(probe_out["authorizations"], body["authorizations"])
+
+    def test_non_event_callback_body_passes_through_unchanged(self) -> None:
+        body = {
+            "type": "message",
+            "team_id": "T0123ABCD",
+            "event": {"type": "reaction_added", "text": "nested"},
+        }
+        trigger_out, probe_out = self._run_trigger_to_set(
+            body,
+            [
+                {"key": "type", "value": "$slackEvent.event.type"},
+                {"key": "nested_text", "value": "$slackEvent.event.event.text"},
+                {"key": "top_text", "value": "$slackEvent.event.text"},
+            ],
+        )
+
+        self.assertEqual(trigger_out["event"], body)
+        self.assertEqual(probe_out["type"], "message")
+        self.assertEqual(probe_out["nested_text"], "nested")
+        self.assertIsNone(probe_out["top_text"])
+
+    def test_slack_files_source_of_extracts_same_ids_for_both_shapes(self) -> None:
+        from app.services import slack_files
+
+        body = self._events_api_body()
+        trigger_out, _ = self._run_trigger_to_set(body, [])
+
+        raw_source = slack_files.source_of("xoxb-test", body)
+        unwrapped_source = slack_files.source_of("xoxb-test", trigger_out["event"])
+
+        self.assertEqual(raw_source.file_ids, ["F0FILE001", "F0FILE002"])
+        self.assertEqual(unwrapped_source.file_ids, ["F0FILE001", "F0FILE002"])
+
+
 if __name__ == "__main__":
     unittest.main()

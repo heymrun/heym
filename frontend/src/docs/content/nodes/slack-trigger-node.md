@@ -88,7 +88,7 @@ slackTrigger → llm → slack
 - Timestamps older than **5 minutes** are rejected (replay attack prevention)
 - Slack's legacy verification `token` in the event body is replaced with `[redacted]` before the run starts, so it never reaches run history or downstream nodes. Heym verifies requests with the signing secret only.
 - Sensitive headers (`x-slack-signature`, `authorization`, etc.) are stripped before they reach downstream nodes
-- If no credential is set the node runs without verification — only recommended for local testing
+- A credential with a signing secret (`slack_trigger` or `slack_bot`) is required; incoming Slack events are rejected without one
 
 ## Notes
 

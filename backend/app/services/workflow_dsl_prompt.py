@@ -232,9 +232,11 @@ In workflow expressions:
 - **Output fields available downstream**:
   - `$<label>.event` — full Slack event object
   - `$<label>.event.channel_type` — `"im"` for a DM, `"channel"` or `"group"` otherwise
+  - `$<label>.event.channel` — channel ID
   - `$<label>.event.type` — event type (e.g., `"message"`, `"reaction_added"`)
   - `$<label>.event.text` — message text (when applicable)
   - `$<label>.event.user` — Slack user ID who triggered the event
+  - `$<label>.event.ts` — event timestamp
   - `$<label>.event.files` — files shared with the message (download them with the `slack` node's `downloadFile`)
   - `$<label>.headers` — sanitized HTTP headers from Slack
 
