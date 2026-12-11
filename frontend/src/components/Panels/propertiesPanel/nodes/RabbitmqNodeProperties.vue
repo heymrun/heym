@@ -175,7 +175,7 @@ const {
         <Label>Message Body</Label>
         <ExpressionInput
           ref="rabbitmqMessageBodyInputRef"
-          :model-value="selectedNode.data.rabbitmqMessageBody || ''"
+          :model-value="selectedNode.data.rabbitmqMessageBody ?? '$input'"
           placeholder="$input or {&quot;key&quot;: &quot;value&quot;}"
           :rows="4"
           :nodes="workflowStore.nodes"
@@ -193,7 +193,7 @@ const {
           @update:model-value="updateNodeData('rabbitmqMessageBody', $event)"
         />
         <p class="text-xs text-muted-foreground">
-          JSON message body to send (supports expressions)
+          JSON message body to send (supports expressions; an empty field sends an empty message)
         </p>
       </div>
 

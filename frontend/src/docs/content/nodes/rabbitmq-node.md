@@ -19,7 +19,7 @@ The **RabbitMQ** node sends or receives messages from RabbitMQ queues and exchan
 | `rabbitmqExchange` | string | Exchange name (optional for send) |
 | `rabbitmqRoutingKey` | string | Routing key (for send) |
 | `rabbitmqQueueName` | string | Queue name (required for receive, optional for send) |
-| `rabbitmqMessageBody` | expression | Message body for send (supports expressions) |
+| `rabbitmqMessageBody` | expression | Message body for send (supports expressions; defaults to `$input`, an empty field sends an empty message) |
 | `rabbitmqDelayMs` | number | x-delay header in ms (delayed message plugin) |
 
 ## Operations
@@ -30,7 +30,7 @@ Publishes a message to a queue or exchange.
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `rabbitmqMessageBody` | yes | JSON or string body |
+| `rabbitmqMessageBody` | optional | JSON or string body (defaults to `$input`; an empty field sends an empty message) |
 | `rabbitmqQueueName` | optional | Direct queue target |
 | `rabbitmqExchange` | optional | Exchange name |
 | `rabbitmqRoutingKey` | optional | Routing key |

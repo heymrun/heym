@@ -3479,7 +3479,7 @@ accepts at most two nested levels of block children per request.
   - `rabbitmqExchange`: Exchange name (optional, for send operation)
   - `rabbitmqRoutingKey`: Routing key for message delivery (for send operation)
   - `rabbitmqQueueName`: Queue name (required for receive, optional for send)
-  - `rabbitmqMessageBody`: JSON message body to send (for send operation, supports expressions)
+  - `rabbitmqMessageBody`: JSON message body to send (for send operation, optional, defaults to `$input`, supports expressions; an empty field sends an empty message)
   - `rabbitmqDelayMs`: x-delay header in milliseconds for delayed message exchange plugin (for send operation)
 
 **Send Operation Output properties**:
