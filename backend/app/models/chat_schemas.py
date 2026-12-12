@@ -12,6 +12,7 @@ CONVERSATION_INSTRUCTIONS_MAX = 8000
 
 
 class ConversationCreate(BaseModel):
+    board_id: uuid.UUID | None = None
     title: str = "New Chat"
     # "space": a conversation shared with `team_id` (Heym Work's Spaces).
     source: Literal["chat", "space"] = "chat"
@@ -25,7 +26,18 @@ ConversationTitle = Annotated[
 ]
 
 
+ChatProjectName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+]
+
+
+class ChatProjectRename(BaseModel):
+    name: ChatProjectName
+    new_name: ChatProjectName
+
+
 class ConversationUpdate(BaseModel):
+    project: ChatProjectName | None = None
     title: ConversationTitle | None = None
     is_pinned: bool | None = None
     instructions: str | None = Field(default=None, max_length=CONVERSATION_INSTRUCTIONS_MAX)
@@ -69,6 +81,8 @@ class ConversationResponse(BaseModel):
     # Who started it: "work" (Heym Work), "claude" or "chatgpt"; None when unknown.
     client: str | None = None
     team_id: uuid.UUID | None = None
+    project: str | None = None
+    board_id: uuid.UUID | None = None
     is_pinned: bool
     is_running: bool
     has_unread: bool
@@ -155,6 +169,8 @@ class ConversationDetailResponse(BaseModel):
     source: str = "chat"
     client: str | None = None
     team_id: uuid.UUID | None = None
+    project: str | None = None
+    board_id: uuid.UUID | None = None
     is_pinned: bool
     is_running: bool
     has_unread: bool

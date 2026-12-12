@@ -2417,6 +2417,10 @@ class DashboardConversation(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False, default="New Chat")
+    project: Mapped[str | None] = mapped_column(String(80))
+    board_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("boards.id", ondelete="SET NULL")
+    )
     # Where the conversation originated: "chat" (the Chat tab), "mcp" (the heym_chat MCP
     # tool), "a2a" (an A2A client), "workflow" (a Heym node's Send Chat Message) or
     # "workflow_temp" (the same without chat history: never listed, deleted after its turn).
