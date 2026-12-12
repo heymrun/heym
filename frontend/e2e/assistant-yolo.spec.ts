@@ -77,7 +77,8 @@ async function mockAssistantCredentials(page: Page, credentialId: string): Promi
       ],
     });
   });
-  await page.route(`**/api/credentials/${credentialId}/models`, async (route) => {
+  // Only the placeholder needs a mocked list. Exercise model discovery on the test server.
+  await page.route(`**/api/credentials/${CREDENTIAL_ID}/models`, async (route) => {
     await route.fulfill({
       json: [{ id: MODEL_ID, name: MODEL_ID, is_reasoning: false, supports_batch: false }],
     });
@@ -138,6 +139,16 @@ test("YOLO streams the result of five runs before the model finishes", async ({ 
   const turns: ServerResponse[] = [];
   const model = createServer((request, response) => {
     request.resume();
+    // Parallel editors share the test user and can discover this credential mid-turn.
+    if (request.method === "GET" && request.url === "/v1/models") {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ data: [{ id: MODEL_ID }] }));
+      return;
+    }
+    if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
+      response.writeHead(404).end();
+      return;
+    }
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     turns.push(response);
   });
