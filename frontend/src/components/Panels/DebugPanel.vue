@@ -60,6 +60,7 @@ import {
   applyYoloToolStart,
   extractYoloDirective,
   stripYoloBlock,
+  visibleYoloDraft,
   type YoloInputDraft,
   type YoloInputState,
 } from "@/features/assistant-yolo/yoloProtocol";
@@ -1529,8 +1530,6 @@ const aiPanelFrameStyle = computed(() => {
     bottom: "auto",
   };
 });
-const aiLoading = ref(false);
-const thinkingWord = useThinkingWord(aiLoading);
 const aiStreaming = ref(false);
 /** While the AI Builder writes a workflow, which workflow and nodes it has written so far. */
 const streamingBuilderProgress = computed((): string | null => {
@@ -1586,6 +1585,14 @@ const aiModelOptions = computed<SelectOption[]>(() =>
 );
 
 const aiMessages = ref<ChatMessage[]>([]);
+const streamingYoloText = computed((): string | null => {
+  if (!aiStreaming.value || !yoloLoopActive.value) return null;
+  return visibleYoloDraft(lastAssistantMessage()?.content ?? "");
+});
+const aiLoading = computed(() =>
+  aiStreaming.value && !(streamingYoloText.value ?? lastAssistantMessage()?.content),
+);
+const thinkingWord = useThinkingWord(aiLoading);
 const aiConversationId = ref(randomUUID());
 const aiInputMessage = ref("");
 const aiMessagesContainer = ref<HTMLDivElement | null>(null);
@@ -1659,9 +1666,10 @@ const {
 
 const renderedAiMessages = computed<ChatMessage[]>(() => {
   if (mirroredAssistant.value) return mirroredTranscript.value.map((msg) => ({ ...msg }));
+  const waiting = aiLoading.value ? lastAssistantMessage() : null;
   return aiMessages.value.filter((msg) =>
     msg.role !== "assistant"
-    || msg.content.length > 0
+    || (msg !== waiting && msg.content.length > 0)
     || Boolean(msg.yoloSteps?.length)
     || Boolean(msg.yoloInputs)
     || Boolean(msg.clarify),
@@ -2093,13 +2101,14 @@ function handleClarifySubmit(msg: ChatMessage, answers: ClarifyAnswer[]): void {
 }
 
 function stopAiStreaming(): void {
+  const message = lastAssistantMessage();
+  if (message && streamingYoloText.value !== null) message.content = streamingYoloText.value;
   if (aiAbortController.value) {
     aiAbortController.value.abort();
     aiAbortController.value = null;
   }
   aiStreaming.value = false;
-  aiLoading.value = false;
-  void yoloLoop.stop(lastAssistantMessage() ?? undefined);
+  void yoloLoop.stop(message ?? undefined);
 }
 
 function stopYoloFromCard(msg: ChatMessage): void {
@@ -2136,8 +2145,8 @@ function streamAssistantReply(requestText: string, options: StreamAssistantReply
   });
 
   aiStreaming.value = true;
-  aiLoading.value = true;
-  aiAbortController.value = new AbortController();
+  const controller = new AbortController();
+  aiAbortController.value = controller;
 
   const historyForRequest = conversationHistory.value.slice(0, -2);
 
@@ -2163,15 +2172,15 @@ function streamAssistantReply(requestText: string, options: StreamAssistantReply
       targetNodeDoc: workflowStore.aiFocusNode ? NODE_DOC_SLUGS[workflowStore.aiFocusNode.type] : undefined,
     },
     (text) => {
-      aiLoading.value = false;
+      if (controller.signal.aborted) return;
       const lastMsg = lastAssistantMessage();
       if (lastMsg) {
         lastMsg.content += text;
       }
     },
     () => {
+      if (controller.signal.aborted) return;
       aiStreaming.value = false;
-      aiLoading.value = false;
       aiAbortController.value = null;
       const lastMsg = lastAssistantMessage();
       if (!lastMsg) return;
@@ -2182,8 +2191,8 @@ function streamAssistantReply(requestText: string, options: StreamAssistantReply
       handleBuilderResponse(lastMsg, isAskMode);
     },
     (error) => {
+      if (controller.signal.aborted) return;
       aiStreaming.value = false;
-      aiLoading.value = false;
       aiAbortController.value = null;
       const lastMsg = lastAssistantMessage();
       if (lastMsg) {
@@ -2191,7 +2200,7 @@ function streamAssistantReply(requestText: string, options: StreamAssistantReply
       }
       if (options.useYolo) yoloLoop.abandon();
     },
-    aiAbortController.value.signal,
+    controller.signal,
     options.useYolo ? yoloStreamHandlers() : undefined,
   );
 }
@@ -2911,6 +2920,9 @@ function handleAiKeydown(event: KeyboardEvent): void {
 
 /** What a bubble shows: the clarify card and the YOLO steps render their blocks instead. */
 function visibleMessageText(msg: ChatMessage): string {
+  if (streamingYoloText.value !== null && msg === lastAssistantMessage()) {
+    return streamingYoloText.value;
+  }
   return stripYoloBlock(msg.clarify ? stripClarifyBlock(msg.content) : msg.content);
 }
 
@@ -4199,7 +4211,7 @@ function renderContent(content: string): string {
           </div>
 
           <div
-            v-if="aiLoading && !aiMessages[aiMessages.length - 1]?.content"
+            v-if="aiLoading"
             class="loading-indicator"
           >
             <Loader2 class="w-3 h-3 animate-spin" />

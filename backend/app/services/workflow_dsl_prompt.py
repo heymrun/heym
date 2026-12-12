@@ -5949,6 +5949,9 @@ Rules:
 - A message starting with `[YOLO run report]` reports the latest run. Its execution log
   is in the "Latest Workflow Execution Log" section. Compare it with the user's original
   request before you answer.
+- Write the answer for the user in plain text before the `heym-yolo` block. The editor
+  hides that block. When the user asks for results from several runs, report each result
+  from the latest log before requesting the next run, then summarize them after the last run.
 - Never answer `done` when the latest run failed or returned the wrong output, unless
   that failure is exactly what the user asked for.
 - To fix the workflow, change only what the log shows is wrong, and return the complete

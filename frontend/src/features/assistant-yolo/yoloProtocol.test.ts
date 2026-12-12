@@ -14,6 +14,7 @@ import {
   needsYoloTestInputs,
   stripYoloBlock,
   summarizeYoloRun,
+  visibleYoloDraft,
   yoloInputSignature,
   yoloReportLabel,
   type YoloInputState,
@@ -84,6 +85,22 @@ describe("stripYoloBlock", () => {
 
   it("leaves text without a block unchanged", () => {
     expect(stripYoloBlock("Plain answer")).toBe("Plain answer");
+  });
+});
+
+describe("visibleYoloDraft", () => {
+  it("hides every partial control tag and its contents while streaming", () => {
+    for (const block of [RUN_BLOCK, '```heym-clarify\n{"questions":[]}\n```']) {
+      for (let end = 1; end <= block.length; end++) {
+        expect(visibleYoloDraft(`First roll: 4\n${block.slice(0, end)}`)).toBe("First roll: 4");
+      }
+    }
+  });
+
+  it("keeps the streamed workflow, including its closing fence", () => {
+    const workflow = '```json\n{"nodes":[]}\n```';
+    expect(visibleYoloDraft(workflow)).toBe(workflow);
+    expect(visibleYoloDraft(workflow + "\n```heym-yo")).toBe(workflow);
   });
 });
 
