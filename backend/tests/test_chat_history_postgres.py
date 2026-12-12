@@ -9,11 +9,13 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
+from fastapi import HTTPException
 from sqlalchemy import delete
 
 from app.api import chats
-from app.db.models import DashboardConversation, DashboardMessage, User
+from app.db.models import Board, DashboardConversation, DashboardMessage, User
 from app.db.session import async_session_maker, engine
+from app.models.chat_schemas import ChatProjectRename, ConversationCreate, ConversationUpdate
 
 
 class ChatHistoryPostgresTests(unittest.IsolatedAsyncioTestCase):
@@ -87,6 +89,110 @@ class ChatHistoryPostgresTests(unittest.IsolatedAsyncioTestCase):
         async with async_session_maker() as db:
             result = await chats.list_conversations(q=q, current_user=self.user, db=db)
         return {item.id: item.match_snippet for item in result.conversations}
+
+    async def test_pin_and_move_preserve_recency_and_each_other(self) -> None:
+        async with async_session_maker() as db:
+            cid = self.ids["title"]
+            before = await chats.get_conversation(cid, self.user, db)
+            await chats.update_conversation(
+                cid, ConversationUpdate(project=" Sales "), self.user, db
+            )
+            pinned = await chats.update_conversation(
+                cid, ConversationUpdate(is_pinned=True), self.user, db
+            )
+            self.assertEqual(pinned.updated_at, before.updated_at)
+            self.assertEqual(pinned.project, "Sales")
+            first = (await chats.list_conversations(self.user, db)).conversations[0]
+            self.assertEqual(first.id, cid)
+            self.assertEqual(first.project, "Sales")
+            moved = await chats.update_conversation(
+                cid, ConversationUpdate(project=None), self.user, db
+            )
+            self.assertIsNone(moved.project)
+            self.assertTrue(moved.is_pinned)
+            with self.assertRaises(HTTPException):
+                await chats.update_conversation(
+                    self.ids["space"], ConversationUpdate(project="Sales"), self.user, db
+                )
+
+    async def test_rename_project_includes_pins_and_preserves_history(self) -> None:
+        async with async_session_maker() as db:
+            for key in ("title", "message"):
+                await chats.update_conversation(
+                    self.ids[key],
+                    ConversationUpdate(project="Sales", is_pinned=key == "title"),
+                    self.user,
+                    db,
+                )
+            before = (await chats.list_conversations(self.user, db)).conversations
+            other = User(email=f"other_{self.user_id}@example.com", name="Other")
+            db.add(other)
+            await db.flush()
+            private = DashboardConversation(user_id=other.id, project="Sales")
+            db.add(private)
+            await db.flush()
+            try:
+                await chats.rename_chat_project(
+                    ChatProjectRename(name="Sales", new_name=" Revenue "), self.user, db
+                )
+                after = (await chats.list_conversations(self.user, db)).conversations
+                self.assertEqual(
+                    [(c.id, c.is_pinned, c.updated_at) for c in before],
+                    [(c.id, c.is_pinned, c.updated_at) for c in after],
+                )
+                self.assertEqual(
+                    {c.id for c in after if c.project == "Revenue"},
+                    {self.ids["title"], self.ids["message"]},
+                )
+                await db.refresh(private)
+                self.assertEqual(private.project, "Sales")
+            finally:
+                await db.execute(delete(User).where(User.id == other.id))
+                await db.commit()
+
+    async def test_project_rename_refuses_collisions_and_unknown_names(self) -> None:
+        async with async_session_maker() as db:
+            for key, name in (("title", "Sales"), ("message", "Legal")):
+                await chats.update_conversation(
+                    self.ids[key], ConversationUpdate(project=name), self.user, db
+                )
+            for old, new, code in (("Sales", "Legal", 409), ("Unknown", "Marketing", 404)):
+                with self.assertRaises(HTTPException) as error:
+                    await chats.rename_chat_project(
+                        ChatProjectRename(name=old, new_name=new), self.user, db
+                    )
+                self.assertEqual(error.exception.status_code, code)
+            detail = await chats.get_conversation(self.ids["title"], self.user, db)
+            self.assertEqual(detail.project, "Sales")
+
+    async def test_board_link_requires_access_and_leaves_history_intact(self) -> None:
+        async with async_session_maker() as db:
+            board = Board(owner_id=self.user_id, name="Support")
+            db.add(board)
+            await db.commit()
+            body = ConversationCreate(board_id=board.id)
+            created = await chats.create_conversation(body, self.user, db, "work")
+            detail = await chats.get_conversation(created.id, self.user, db)
+            self.assertEqual(detail.board_id, board.id)
+            listing = await chats.list_conversations(self.user, db)
+            self.assertEqual(listing.conversations[0].board_id, board.id)
+            other = User(email=f"other_{self.user_id}@example.com", name="Other")
+            db.add(other)
+            await db.flush()
+            board.owner_id = other.id
+            await db.flush()
+            self.assertIsNone((await chats.get_conversation(created.id, self.user, db)).board_id)
+            listing = await chats.list_conversations(self.user, db)
+            self.assertIsNone(listing.conversations[0].board_id)
+            with self.assertRaises(HTTPException):
+                await chats.create_conversation(body, self.user, db, "work")
+
+            await db.delete(board)
+            await db.flush()
+            await db.delete(other)
+            await db.commit()
+            db.expire_all()
+            self.assertIsNone((await chats.get_conversation(created.id, self.user, db)).board_id)
 
     async def test_without_a_query_every_listed_conversation_comes_back(self) -> None:
         found = await self._search(None)

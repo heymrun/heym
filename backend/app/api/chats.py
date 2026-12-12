@@ -17,6 +17,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.ai_assistant import (
     _ATTACHMENT_ROUTING_INSTRUCTIONS,
@@ -50,6 +51,7 @@ from app.db.models import (
 )
 from app.db.session import async_session_maker
 from app.models.chat_schemas import (
+    ChatProjectRename,
     ContextSummaryResponse,
     ConversationCreate,
     ConversationDetailResponse,
@@ -76,6 +78,7 @@ from app.models.chat_schemas import (
     SendMessageResponse,
 )
 from app.services import chat_task_registry as registry
+from app.services.board_access import reachable_board_ids
 from app.services.chat_access import SPACE_CONVERSATION_SOURCE, conversation_access_clause
 from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS, stored_attachments
 from app.services.chat_build_mode import BuildRequest
@@ -1609,6 +1612,15 @@ async def _saved_workflow_links(
     return tuple(links)
 
 
+async def _conversation_response(
+    db: AsyncSession, user_id: uuid.UUID, conversation: DashboardConversation
+) -> ConversationResponse:
+    result = ConversationResponse.model_validate(conversation)
+    if result.board_id and not await reachable_board_ids(db, {result.board_id}, user_id):
+        result.board_id = None
+    return result
+
+
 @router.get("", response_model=ConversationListResponse)
 async def list_conversations(
     current_user: User = Depends(get_current_user),
@@ -1639,6 +1651,12 @@ async def list_conversations(
         query = with_search(query, search)
     conversations = (await db.execute(query)).scalars().all()
     items = [ConversationResponse.model_validate(c) for c in conversations]
+    boards = await reachable_board_ids(
+        db, {c.board_id for c in items if c.board_id}, current_user.id
+    )
+    for item in items:
+        if item.board_id not in boards:
+            item.board_id = None
     if search is not None:
         by_message = [item.id for item in items if not title_matches(item.title, search)]
         snippets = await match_snippets(db, by_message, search)
@@ -1658,6 +1676,10 @@ async def create_conversation(
     One created with Heym Work's token is marked as Work's; the body cannot claim it.
     """
     shared = body.source == SPACE_CONVERSATION_SOURCE
+    if body.board_id and (
+        shared or not await reachable_board_ids(db, {body.board_id}, current_user.id)
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Board not found")
     if not shared and (body.team_id is not None or body.instructions is not None):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -1673,6 +1695,7 @@ async def create_conversation(
         user_id=current_user.id,
         title=body.title or DEFAULT_CONVERSATION_TITLE,
         source=body.source,
+        board_id=body.board_id,
         client=WORK_CONVERSATION_CLIENT if token_client == WORK_CLIENT else None,
         team_id=body.team_id,
         instructions=(body.instructions or "").strip() or None,
@@ -1708,6 +1731,37 @@ async def clear_conversations(
     )
     await db.commit()
     await asyncio.to_thread(delete_all_chat_workspaces, current_user.id)
+
+
+@router.post("/projects/rename", status_code=status.HTTP_204_NO_CONTENT)
+async def rename_chat_project(
+    body: ChatProjectRename,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Rename a personal chat project without changing conversation recency."""
+    personal = (
+        DashboardConversation.user_id == current_user.id,
+        DashboardConversation.source.notin_(
+            [TEMPORARY_CONVERSATION_SOURCE, SPACE_CONVERSATION_SOURCE]
+        ),
+    )
+    if body.name != body.new_name and await db.scalar(
+        select(DashboardConversation.id)
+        .where(*personal, DashboardConversation.project == body.new_name)
+        .limit(1)
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="A chat project already has that name."
+        )
+    result = await db.execute(
+        update(DashboardConversation)
+        .where(*personal, DashboardConversation.project == body.name)
+        .values(project=body.new_name, updated_at=DashboardConversation.updated_at)
+    )
+    if not result.rowcount:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Chat project not found.")
+    await db.commit()
 
 
 @router.get("/quick-prompts", response_model=QuickPromptsResponse)
@@ -1828,19 +1882,11 @@ async def get_conversation(
         latest = sorted_messages[-1]
         versions = await reply_versions(db, latest.id) if latest.version_count else []
         message_responses[-1] = _latest_reply_response(latest, versions)
+    summary = await _conversation_response(db, current_user.id, conversation)
     return ConversationDetailResponse(
-        id=conversation.id,
-        title=conversation.title,
-        source=conversation.source,
-        client=conversation.client,
-        team_id=conversation.team_id,
-        is_pinned=conversation.is_pinned,
-        is_running=conversation.is_running,
-        has_unread=conversation.has_unread,
+        **summary.model_dump(exclude={"match_snippet"}),
         last_credential_id=conversation.last_credential_id,
         last_model=conversation.last_model,
-        created_at=conversation.created_at,
-        updated_at=conversation.updated_at,
         messages=message_responses,
         queued_messages=[_queued_message_response(item) for item in sorted_queue],
         first_request=_first_request_response(conversation, sorted_messages),
@@ -1861,7 +1907,7 @@ async def update_conversation(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ConversationResponse:
-    """Rename, pin, or change instructions or team.
+    """Rename, pin, move to a project, or change instructions or team.
 
     In a team conversation the members may change the title and instructions (a Space's name
     and settings); pinning and the team stay with the owner.
@@ -1871,6 +1917,17 @@ async def update_conversation(
         body.is_pinned is not None or body.team_id is not None
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+    moving = "project" in body.model_fields_set
+    if moving:
+        if (
+            conversation.user_id != current_user.id
+            or conversation.source == SPACE_CONVERSATION_SOURCE
+        ):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+        conversation.project = body.project
+    if moving or body.is_pinned is not None:
+        # Organizing history does not make an older chat the latest conversation.
+        flag_modified(conversation, "updated_at")
     if body.title is not None:
         conversation.title = body.title
     if body.is_pinned is not None:
@@ -1887,7 +1944,7 @@ async def update_conversation(
         conversation.team_id = body.team_id
     await db.commit()
     await db.refresh(conversation)
-    return ConversationResponse.model_validate(conversation)
+    return await _conversation_response(db, current_user.id, conversation)
 
 
 @router.post(
@@ -1996,7 +2053,7 @@ async def generate_conversation_title(
     """Generate a deterministic title for a new conversation."""
     conversation = await _get_conversation_or_404(conversation_id, current_user.id, db)
     if conversation.title != DEFAULT_CONVERSATION_TITLE:
-        return ConversationResponse.model_validate(conversation)
+        return await _conversation_response(db, current_user.id, conversation)
 
     msg_result = await db.execute(
         select(DashboardMessage)
@@ -2006,14 +2063,14 @@ async def generate_conversation_title(
     messages = msg_result.scalars().all()
     user_message = next((m for m in messages if m.role == "user" and m.content.strip()), None)
     if user_message is None:
-        return ConversationResponse.model_validate(conversation)
+        return await _conversation_response(db, current_user.id, conversation)
     title = fallback_title(user_message.content)
     if title != DEFAULT_CONVERSATION_TITLE and conversation.title == DEFAULT_CONVERSATION_TITLE:
         conversation.title = title
         await db.commit()
         await db.refresh(conversation)
 
-    return ConversationResponse.model_validate(conversation)
+    return await _conversation_response(db, current_user.id, conversation)
 
 
 @router.post("/{conversation_id}/cancel", status_code=status.HTTP_204_NO_CONTENT)
