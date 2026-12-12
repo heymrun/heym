@@ -4,7 +4,7 @@ import asyncio
 import json
 import unittest
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 from threading import Event
 from types import SimpleNamespace
 from typing import Any
@@ -53,6 +53,10 @@ def _answer(content: str | None = None, tool_calls: list[Any] | None = None) -> 
     return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
 
 
+def _chunk(text: str) -> SimpleNamespace:
+    return SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=text))])
+
+
 def _execute_call(
     call_id: str, workflow_id: str, inputs: dict[str, Any] | None = None
 ) -> SimpleNamespace:
@@ -99,6 +103,78 @@ def _turn(client: Any, runner: Any, cancel_event: Event | None = None, **overrid
 
 
 class YoloTurnTests(unittest.IsolatedAsyncioTestCase):
+    async def test_run_report_streams_before_the_model_finishes_without_replaying_text(
+        self,
+    ) -> None:
+        release = Event()
+        first = "Five rolls: "
+        last = '2, 1, 4, 3, 6.\n```heym-yolo\n{"action":"done"}\n```'
+
+        def chunks() -> Iterator[SimpleNamespace]:
+            yield _chunk(first)
+            if not release.wait(5):
+                raise TimeoutError("The editor did not receive the first chunk")
+            yield _chunk(last)
+            usage = SimpleNamespace(prompt_tokens=10, completion_tokens=7, total_tokens=17)
+            yield SimpleNamespace(choices=[], usage=usage)
+
+        client, completions = _fake_client([chunks()])
+        cancel = Event()
+        trace = LLMTraceContext(
+            user_id=uuid.uuid4(), credential_id=uuid.uuid4(), source="assistant"
+        )
+        turn = _turn(
+            client,
+            AsyncMock(),
+            cancel,
+            messages=[{"role": "user", "content": "[YOLO run report] Attempt 5 of 5"}],
+            trace_context=trace,
+        )
+        stream = stream_until_disconnect(
+            turn,
+            is_disconnected=AsyncMock(return_value=False),
+            cancel_event=cancel,
+            keepalive_seconds=10,
+        )
+        with (
+            patch("app.services.assistant_yolo.record_llm_trace") as record_trace,
+            patch("app.services.assistant_yolo.record_run_history") as record_history,
+        ):
+            try:
+                line = await asyncio.wait_for(anext(stream), timeout=2)
+                self.assertEqual(
+                    json.loads(line.removeprefix("data: ")), {"type": "content", "text": first}
+                )
+            finally:
+                release.set()
+            remaining = await _events(stream)
+
+        self.assertTrue(completions.calls[0]["stream"])
+        self.assertEqual(remaining, [{"type": "content", "text": last}, {"type": "done"}])
+        self.assertEqual(record_trace.call_args.kwargs["total_tokens"], 17)
+        self.assertEqual(record_trace.call_args.kwargs["response"]["text"], first + last)
+        self.assertEqual(record_history.call_args.kwargs["outputs"]["text"], first + last)
+
+    async def test_cancelling_after_a_chunk_never_finishes_the_turn(self) -> None:
+        cancel = Event()
+        client, _ = _fake_client([iter([_chunk("First"), _chunk(" more")])])
+        stream = _turn(client, AsyncMock(), cancel)
+        self.assertIn("First", await anext(stream))
+        cancel.set()
+        self.assertEqual(await _events(stream), [])
+
+    async def test_truncated_round_does_not_run_tools_or_signal_done(self) -> None:
+        chunk = _chunk("Checking.")
+        chunk.choices[0].delta.tool_calls = [_execute_call("call-1", OTHER_WORKFLOW_ID)]
+        chunk.choices[0].finish_reason = "length"
+        client, _ = _fake_client([iter([chunk])])
+        runner = AsyncMock()
+
+        events = await _events(_turn(client, runner))
+
+        runner.assert_not_awaited()
+        self.assertEqual([event["type"] for event in events], ["content", "error"])
+
     async def test_answer_without_tools_streams_content_then_done(self) -> None:
         client, completions = _fake_client([_answer("Here is the workflow")])
         runner = AsyncMock()
@@ -232,36 +308,39 @@ class YoloTurnOpenCodeSessionTests(unittest.IsolatedAsyncioTestCase):
 
         def respond(request: httpx.Request) -> httpx.Response:
             sessions.append(request.headers["x-opencode-session"])
-            message: dict[str, Any] = {"role": "assistant", "content": "done"}
-            finish_reason = "stop"
+            self.assertTrue(json.loads(request.content)["stream"])
             if len(sessions) == 1:
-                message = {
-                    "role": "assistant",
-                    "content": None,
-                    "tool_calls": [
-                        {
-                            "id": "call-1",
-                            "type": "function",
-                            "function": {
-                                "name": "execute_workflow",
-                                "arguments": json.dumps(
-                                    {"workflow_id": OTHER_WORKFLOW_ID, "inputs": {}}
-                                ),
-                            },
-                        }
-                    ],
+                args = json.dumps({"workflow_id": OTHER_WORKFLOW_ID, "inputs": {"dice": 3}})
+                call = {
+                    "index": 0,
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {"name": "execute_workflow", "arguments": args[:20]},
                 }
+                rest = {"index": 0, "function": {"arguments": args[20:]}}
+                deltas = [
+                    {"content": "Checking. "},
+                    {"tool_calls": [call]},
+                    {"tool_calls": [rest]},
+                ]
                 finish_reason = "tool_calls"
-            return httpx.Response(
-                200,
-                json={
+            else:
+                deltas = [{"content": "All "}, {"content": "done."}]
+                finish_reason = "stop"
+            choices = [{"index": 0, "delta": delta, "finish_reason": None} for delta in deltas]
+            choices.append({"index": 0, "delta": {}, "finish_reason": finish_reason})
+            body = ""
+            for choice in choices:
+                chunk = {
                     "id": "test",
-                    "object": "chat.completion",
+                    "object": "chat.completion.chunk",
                     "created": 0,
                     "model": "test",
-                    "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
-                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-                },
+                    "choices": [choice],
+                }
+                body += f"data: {json.dumps(chunk)}\n\n"
+            return httpx.Response(
+                200, headers={"content-type": "text/event-stream"}, text=body + "data: [DONE]\n\n"
             )
 
         http_client = httpx.Client(transport=httpx.MockTransport(respond))
@@ -274,9 +353,15 @@ class YoloTurnOpenCodeSessionTests(unittest.IsolatedAsyncioTestCase):
         )
 
         # kimi-k3 is served on Chat Completions; OpenCode's gpt-* models are Responses-only.
-        events = await _events(_turn(client, AsyncMock(return_value=_outcome()), model="kimi-k3"))
+        runner = AsyncMock(return_value=_outcome())
+        events = await _events(_turn(client, runner, model="kimi-k3"))
 
-        self.assertEqual(events[-1], {"type": "done"})
+        runner.assert_awaited_once_with(OTHER_WORKFLOW_ID, {"dice": 3})
+        self.assertEqual(
+            [event["type"] for event in events],
+            ["content", "tool_start", "tool_end", "content", "content", "done"],
+        )
+        self.assertEqual("".join(e.get("text", "") for e in events), "Checking. All done.")
         self.assertEqual(sessions, ["conversation-1", "conversation-1"])
 
 

@@ -18,9 +18,10 @@ from typing import Any
 from openai import OpenAI
 
 from app.services.agent_tool_observability import summarize_tool_calls
-from app.services.llm_chat_bridge import completion_caller
+from app.services.chat_round_stream import RoundAnswer, RoundDraft, stream_round
 from app.services.llm_provider import is_reasoning_model
 from app.services.llm_trace import LLMTraceContext, record_llm_trace
+from app.services.llm_transport import is_truncated_turn
 from app.services.run_history import record_run_history
 
 YOLO_TRIGGER_SOURCE = "ai_assistant"
@@ -241,14 +242,13 @@ async def stream_yolo_assistant_turn(
 ) -> AsyncGenerator[str, None]:
     """Stream one YOLO turn as SSE lines: tool steps, the model's answer, then ``done``.
 
-    Rounds are non-streaming completions, as in Dashboard Chat, because tool calling is
-    more reliable across providers that way. The workflow being edited is refused: the
-    editor tests it on the canvas.
+    Forward text as it arrives. Only the assembled answer can trigger tool calls,
+    and only the editor can run the workflow being edited.
     """
     request_kwargs: dict[str, Any] = {
         "model": model,
         "tools": [YOLO_EXECUTE_WORKFLOW_TOOL],
-        "stream": False,
+        "stream": True,
     }
     if not is_reasoning_model(model):
         request_kwargs["temperature"] = YOLO_TEMPERATURE
@@ -261,10 +261,20 @@ async def stream_yolo_assistant_turn(
     tool_calls_run = 0
     try:
         while not cancel_event.is_set():
-            response = await asyncio.to_thread(
-                completion_caller(client, model), messages=conversation, **request_kwargs
-            )
-            if cancel_event.is_set():
+            response = None
+            streamed_text = False
+            async for event in stream_round(
+                client, cancel_event, throttle_drafts=False, messages=conversation, **request_kwargs
+            ):
+                if cancel_event.is_set():
+                    return
+                if isinstance(event, RoundDraft):
+                    streamed_text = True
+                    record.text_parts.append(event.text)
+                    yield _sse({"type": "content", "text": event.text})
+                elif isinstance(event, RoundAnswer):
+                    response = event.completion
+            if response is None or cancel_event.is_set():
                 return
             record.add_usage(getattr(response, "usage", None))
             choice = response.choices[0] if response.choices else None
@@ -272,10 +282,17 @@ async def stream_yolo_assistant_turn(
                 record.error = "No response from the model"
                 yield _sse({"type": "error", "message": record.error})
                 return
+            if is_truncated_turn(getattr(choice, "finish_reason", None)):
+                record.error = "The model reached its output limit before completing the response."
+                yield _sse({"type": "error", "message": record.error})
+                return
             message = choice.message
-            if message.content:
+            # Some providers return a whole completion without any drafts.
+            if message.content and not streamed_text:
                 record.text_parts.append(message.content)
                 yield _sse({"type": "content", "text": message.content})
+            if cancel_event.is_set():
+                return
             tool_calls = list(message.tool_calls or [])
             if not tool_calls:
                 yield _sse({"type": "done"})

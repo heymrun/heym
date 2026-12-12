@@ -221,10 +221,11 @@ def _pause_for_retry(stop: Event, cancel_event: Event | None) -> bool:
 
 
 async def stream_round(
-    client: Any, cancel_event: Event | None, **kwargs: Any
+    client: Any, cancel_event: Event | None, *, throttle_drafts: bool = True, **kwargs: Any
 ) -> AsyncIterator[RoundDraft | RoundProgress | RoundAnswer]:
     """Run one model request, yielding drafts and progress as it streams, then its answer.
 
+    Consumers that append each delta directly can disable draft batching.
     A model stream error or an HTTP error before any text is sent is tried again, up to
     ten times, three seconds apart. Text already on its way to the turn is not replayed.
     """
@@ -331,7 +332,7 @@ async def stream_round(
             now = time.monotonic()
             if text:
                 unsent.append(text)
-            if unsent and now - flushed_at >= DRAFT_FLUSH_SECONDS:
+            if unsent and (not throttle_drafts or now - flushed_at >= DRAFT_FLUSH_SECONDS):
                 yield RoundDraft("".join(unsent))
                 unsent.clear()
                 flushed_at = now
