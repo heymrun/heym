@@ -41,6 +41,18 @@ class DriveConfigTests(unittest.TestCase):
         self.assertEqual(config.file_id, "1AbC")
         self.assertEqual(config.events, frozenset({"updated"}))
 
+    def test_file_scope_with_only_created_has_empty_events_and_no_problem(self) -> None:
+        config = parse_drive_config(
+            {
+                "credentialId": "cred",
+                "gdtScope": "file",
+                "gdtFileId": "1AbC",
+                "gdtEvents": ["created"],
+            }
+        )
+        self.assertEqual(config.events, frozenset())
+        self.assertIsNone(config.problem())
+
     def test_file_scope_without_a_file_is_a_problem(self) -> None:
         config = parse_drive_config({"credentialId": "cred", "gdtScope": "file"})
         self.assertEqual(config.problem(), "no file selected")
@@ -87,6 +99,13 @@ class SheetsConfigTests(unittest.TestCase):
         base = {"credentialId": "c", "gstSpreadsheetId": "S1"}
         self.assertTrue(parse_sheets_config({**base, "gstHasHeader": None}).has_header)
         self.assertFalse(parse_sheets_config({**base, "gstHasHeader": False}).has_header)
+
+    def test_empty_events_still_polls_without_a_problem(self) -> None:
+        config = parse_sheets_config(
+            {"credentialId": "c", "gstSpreadsheetId": "S1", "gstEvents": []}
+        )
+        self.assertEqual(config.events, frozenset())
+        self.assertIsNone(config.problem())
 
     def test_scope_fingerprint_tracks_header_and_key_column(self) -> None:
         base = {"credentialId": "c", "gstSpreadsheetId": "S1"}

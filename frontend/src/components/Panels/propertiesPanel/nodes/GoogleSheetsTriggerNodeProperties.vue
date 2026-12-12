@@ -4,7 +4,12 @@ import { AlertTriangle } from "lucide-vue-next";
 import Input from "@/components/ui/Input.vue";
 import Label from "@/components/ui/Label.vue";
 import Select from "@/components/ui/Select.vue";
-import { SHEETS_EVENT_OPTIONS, selectedEvents, toggleEvent } from "@/lib/googleTriggerConfig";
+import {
+  SHEETS_EVENT_OPTIONS,
+  hasSelectedEventForOptions,
+  selectedEvents,
+  toggleEvent,
+} from "@/lib/googleTriggerConfig";
 import type { GoogleTriggerEvent } from "@/types/workflow";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
 import { useTriggerPollInterval } from "./useTriggerPollInterval";
@@ -19,6 +24,9 @@ const {
 } = useTriggerPollInterval(selectedNode, updateNodeData, 1);
 
 const events = computed<GoogleTriggerEvent[]>(() => selectedEvents(selectedNode.value?.data.gstEvents));
+const hasSelectedEvent = computed<boolean>(() =>
+  hasSelectedEventForOptions(events.value, SHEETS_EVENT_OPTIONS),
+);
 const hasHeader = computed<boolean>(() => selectedNode.value?.data.gstHasHeader !== false);
 
 function setEvent(event: GoogleTriggerEvent, enabled: boolean): void {
@@ -129,6 +137,14 @@ function setEvent(event: GoogleTriggerEvent, enabled: boolean): void {
             class="text-xs cursor-pointer select-none"
           >{{ option.label }}</label>
         </div>
+        <p
+          v-if="!hasSelectedEvent"
+          class="text-xs text-amber-500 flex items-center gap-1"
+          data-testid="gst-no-events-warning"
+        >
+          <AlertTriangle class="h-3 w-3 shrink-0" />
+          No event selected: no runs will start
+        </p>
         <p
           class="text-xs text-amber-500 flex items-start gap-1"
           data-testid="gst-write-back-warning"

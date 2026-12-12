@@ -4,7 +4,12 @@ import { AlertTriangle } from "lucide-vue-next";
 import Input from "@/components/ui/Input.vue";
 import Label from "@/components/ui/Label.vue";
 import Select from "@/components/ui/Select.vue";
-import { driveEventOptions, selectedEvents, toggleEvent } from "@/lib/googleTriggerConfig";
+import {
+  driveEventOptions,
+  hasSelectedEventForOptions,
+  selectedEvents,
+  toggleEvent,
+} from "@/lib/googleTriggerConfig";
 import type { GoogleTriggerEvent } from "@/types/workflow";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
 import { useTriggerPollInterval } from "./useTriggerPollInterval";
@@ -28,6 +33,9 @@ const scope = computed<"folder" | "file">(() =>
 );
 const eventOptions = computed(() => driveEventOptions(scope.value));
 const events = computed<GoogleTriggerEvent[]>(() => selectedEvents(selectedNode.value?.data.gdtEvents));
+const hasSelectedEvent = computed<boolean>(() =>
+  hasSelectedEventForOptions(events.value, eventOptions.value),
+);
 
 function setEvent(event: GoogleTriggerEvent, enabled: boolean): void {
   updateNodeData("gdtEvents", toggleEvent(events.value, event, enabled));
@@ -121,6 +129,14 @@ function setEvent(event: GoogleTriggerEvent, enabled: boolean): void {
             class="text-xs cursor-pointer select-none"
           >{{ option.label }}</label>
         </div>
+        <p
+          v-if="!hasSelectedEvent"
+          class="text-xs text-amber-500 flex items-center gap-1"
+          data-testid="gdt-no-events-warning"
+        >
+          <AlertTriangle class="h-3 w-3 shrink-0" />
+          No event selected: no runs will start
+        </p>
         <p class="text-xs text-muted-foreground">
           Deleted also covers files moved to the trash or out of the folder.
         </p>

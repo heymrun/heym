@@ -43,6 +43,14 @@ export function toggleEvent(
   return GOOGLE_TRIGGER_EVENTS.filter((item) => next.has(item));
 }
 
+/** Whether at least one selected event applies to the offered options. */
+export function hasSelectedEventForOptions(
+  events: readonly GoogleTriggerEvent[],
+  options: readonly GoogleTriggerEventOption[],
+): boolean {
+  return options.some((option) => events.includes(option.value));
+}
+
 /** Validation messages for a Google trigger node, excluding the credential check. */
 export function googleTriggerProblems(type: NodeType, data: NodeData): string[] {
   const problems: string[] = [];
@@ -51,8 +59,7 @@ export function googleTriggerProblems(type: NodeType, data: NodeData): string[] 
     if (scope === "file" && !String(data.gdtFileId ?? "").trim()) {
       problems.push("File is not specified");
     }
-    const allowed = driveEventOptions(scope).map((option) => option.value);
-    if (!selectedEvents(data.gdtEvents).some((event) => allowed.includes(event))) {
+    if (!hasSelectedEventForOptions(selectedEvents(data.gdtEvents), driveEventOptions(scope))) {
       problems.push("Select at least one event");
     }
   } else if (type === "googleSheetsTrigger") {
@@ -60,7 +67,9 @@ export function googleTriggerProblems(type: NodeType, data: NodeData): string[] 
     if (data.gstSheetName !== undefined && !String(data.gstSheetName).trim()) {
       problems.push("Sheet name is not specified");
     }
-    if (selectedEvents(data.gstEvents).length === 0) problems.push("Select at least one event");
+    if (!hasSelectedEventForOptions(selectedEvents(data.gstEvents), SHEETS_EVENT_OPTIONS)) {
+      problems.push("Select at least one event");
+    }
   } else {
     return problems;
   }
