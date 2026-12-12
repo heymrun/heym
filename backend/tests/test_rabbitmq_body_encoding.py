@@ -117,6 +117,30 @@ class RabbitmqSendBodyTests(unittest.TestCase):
         self.assertEqual(json.loads(self._body(BODY)), {"order": 42})
         self.assertEqual(self._body("order shipped"), b"order shipped")
 
+    def test_empty_body_publishes_zero_bytes(self) -> None:
+        result = _run_send({**self.TARGET, "rabbitmqMessageBody": ""}, [{"id": 1}])
+        self.assertEqual(result["status"], "success", result["error"])
+        self.assertEqual(result["published"]["body"], b"")
+
+    def test_missing_and_null_body_publish_upstream_output_as_json(self) -> None:
+        expected = {
+            "headers": {},
+            "query": {},
+            "body": {"items": [{"id": 1}]},
+            "items": [{"id": 1}],
+        }
+        for node_data in (
+            dict(self.TARGET),
+            {**self.TARGET, "rabbitmqMessageBody": None},
+        ):
+            result = _run_send(node_data, [{"id": 1}])
+            self.assertEqual(result["status"], "success", result["error"])
+            self.assertEqual(json.loads(result["published"]["body"]), expected)
+
+    def test_whitespace_body_is_published_unchanged(self) -> None:
+        self.assertEqual(self._body("   ", [{"id": 1}]), b"   ")
+        self.assertEqual(self._body("\t\n ", [{"id": 1}]), b"\t\n ")
+
     def test_encode_body(self) -> None:
         from app.services.rabbitmq_pool import _encode_body
 

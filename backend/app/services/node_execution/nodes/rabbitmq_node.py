@@ -63,17 +63,24 @@ def execute(ctx: NodeExecutionContext) -> object:
         if not routing_key and not exchange_name:
             raise ValueError("RabbitMQ Send requires routing key or queue name")
 
-        message_body_template = node_data.get("rabbitmqMessageBody", "$input")
-        message_body_str = render_json_template(self, message_body_template, inputs, node_id)
+        # Missing or null defaults to "$input"; an explicit "" publishes an empty (0-byte) body
+        # instead of letting evaluate_message_template("") fall back to str(inputs).
+        message_body_template = node_data.get("rabbitmqMessageBody")
+        if message_body_template == "":
+            message_body: object = ""
+        else:
+            if message_body_template is None:
+                message_body_template = "$input"
+            message_body_str = render_json_template(self, message_body_template, inputs, node_id)
 
-        try:
-            message_body = (
-                json.loads(message_body_str)
-                if isinstance(message_body_str, str)
-                else message_body_str
-            )
-        except json.JSONDecodeError:
-            message_body = message_body_str
+            try:
+                message_body = (
+                    json.loads(message_body_str)
+                    if isinstance(message_body_str, str)
+                    else message_body_str
+                )
+            except json.JSONDecodeError:
+                message_body = message_body_str
 
         delay_ms = node_data.get("rabbitmqDelayMs")
         if delay_ms:
