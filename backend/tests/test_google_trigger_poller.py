@@ -21,6 +21,8 @@ from app.services.google_triggers.poller import (
     MAX_RUNS_PER_POLL,
     GoogleTriggerPoller,
 )
+from app.services.google_triggers.sheets_source import build_snapshot
+from app.services.google_triggers.sources import SheetsSource
 from app.services.google_triggers.state_store import Claim, ClaimedPoll
 from app.services.trigger_run_dispatch import TriggerDispatchNotStartedError
 
@@ -264,46 +266,49 @@ class PollerTests(unittest.IsolatedAsyncioTestCase):
     async def test_unticking_all_events_still_consumes_changes_so_reticking_starts_no_gap_runs(
         self,
     ) -> None:
-        class DiffingSource(FakeSource):
-            def fetch(self, credential_config):
-                return self.live_items
+        store = FakeStore()
+        credential_id = str(uuid.uuid4())
+        rows: list[list[str]] = [["Name"], ["Alice"]]
 
-            def diff(self, stored, live):
-                return [_change(key, "created") for key in live if key not in stored]
+        def _node(events: list[str]) -> dict:
+            return {
+                "id": "n1",
+                "type": "googleSheetsTrigger",
+                "data": {
+                    "credentialId": credential_id,
+                    "gstSpreadsheetId": "S1",
+                    "gstSheetName": "Leads",
+                    "gstHasHeader": True,
+                    "gstEvents": events,
+                },
+            }
 
-        store = await self._baselined(DiffingSource(live_items={"a": {"r": 2, "c": ["a"]}}))
+        async def _run_poll(events: list[str]) -> AsyncMock:
+            dispatch = AsyncMock()
+            poller = GoogleTriggerPoller(store=store, dispatch=dispatch, secret=SECRET)
+            with (
+                patch.object(poller, "_load_credential", AsyncMock(return_value={"t": 1})),
+                patch.object(
+                    SheetsSource,
+                    "fetch",
+                    lambda _self, _cfg: build_snapshot(rows, has_header=True),
+                ),
+            ):
+                await poller.poll_node(WORKFLOW, _node(events))
+                await poller.wait_for_runs()
+            return dispatch
 
-        gap_items = {
-            "a": {"r": 2, "c": ["a"]},
-            "b": {"r": 3, "c": ["b"]},
-            "c": {"r": 4, "c": ["c"]},
-        }
-        gap_dispatch = AsyncMock()
-        await self._poll(
-            store,
-            DiffingSource(events=frozenset(), live_items=gap_items),
-            gap_dispatch,
-        )
-        gap_dispatch.assert_not_awaited()
-        self.assertEqual(set(store.items), {"a", "b", "c"})
+        (await _run_poll(["created"])).assert_not_awaited()
 
-        resumed_dispatch = AsyncMock()
-        await self._poll(
-            store,
-            DiffingSource(events=frozenset({"created"}), live_items=gap_items),
-            resumed_dispatch,
-        )
-        resumed_dispatch.assert_not_awaited()
+        rows.extend([["Bob"], ["Carol"]])
+        (await _run_poll([])).assert_not_awaited()
 
-        after_items = {**gap_items, "d": {"r": 5, "c": ["d"]}}
-        new_dispatch = AsyncMock()
-        await self._poll(
-            store,
-            DiffingSource(events=frozenset({"created"}), live_items=after_items),
-            new_dispatch,
-        )
+        (await _run_poll(["created"])).assert_not_awaited()
+
+        rows.append(["Dave"])
+        new_dispatch = await _run_poll(["created"])
         new_dispatch.assert_awaited_once()
-        self.assertEqual(set(store.items), {"a", "b", "c", "d"})
+        self.assertEqual(new_dispatch.await_args.kwargs["inputs"]["change"]["row"]["Name"], "Dave")
 
 
 class PollOnceTests(unittest.IsolatedAsyncioTestCase):
