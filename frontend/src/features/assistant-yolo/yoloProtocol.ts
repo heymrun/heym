@@ -178,6 +178,22 @@ export function stripYoloBlock(content: string): string {
   return (content.slice(0, fence.start) + content.slice(fence.end)).trim();
 }
 
+/** Keep control blocks out of the live reply even when their opening tag spans chunks. */
+export function visibleYoloDraft(content: string): string {
+  const tags = [YOLO_FENCE, "```heym-clarify"];
+  for (const tag of tags) {
+    const start = content.indexOf(tag);
+    if (start >= 0) return content.slice(0, start).trimEnd();
+  }
+  const lineStart = content.lastIndexOf("\n") + 1;
+  const tail = content.slice(lineStart).trimStart();
+  if (!tail || !tags.some((tag) => tag.startsWith(tail))) return content;
+  const before = content.slice(0, lineStart);
+  // Three backticks can also close the workflow JSON immediately above.
+  if (tail === "```" && before.split("```").length % 2 === 0) return content;
+  return before.trimEnd();
+}
+
 /** Clarify pauses; workflow JSON always runs; `done` without JSON finishes. */
 export function decideYoloNextAction(shape: YoloResponseShape): YoloNextAction {
   if (shape.hasClarify) return { kind: "pause" };

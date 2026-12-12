@@ -1,10 +1,15 @@
+import { once } from "node:events";
+import { createServer, type ServerResponse } from "node:http";
+
 import { expect, test, type Page, type Route } from "@playwright/test";
+
+import type { ExecutionLogForAssistant } from "../src/lib/executionLog";
 
 import { createWorkflow, deleteWorkflow, prepareAuthenticatedPage } from "./support";
 
 /**
- * YOLO mode in the canvas AI Assistant. `/api/ai/workflow-assistant` is mocked with
- * canned turns; the workflow it builds really runs on the canvas.
+ * The workflow really runs on the canvas. Most tests stub the assistant endpoint.
+ * The streaming test stubs only the model and controls when each chunk arrives.
  */
 
 const CREDENTIAL_ID = "00000000-0000-4000-8000-00000000e2e1";
@@ -57,12 +62,12 @@ function sse(text: string): string {
   );
 }
 
-async function mockAssistantCredentials(page: Page): Promise<void> {
+async function mockAssistantCredentials(page: Page, credentialId: string): Promise<void> {
   await page.route("**/api/credentials/llm", async (route) => {
     await route.fulfill({
       json: [
         {
-          id: CREDENTIAL_ID,
+          id: credentialId,
           name: "E2E LLM",
           type: "openai",
           masked_value: null,
@@ -72,7 +77,7 @@ async function mockAssistantCredentials(page: Page): Promise<void> {
       ],
     });
   });
-  await page.route(`**/api/credentials/${CREDENTIAL_ID}/models`, async (route) => {
+  await page.route(`**/api/credentials/${credentialId}/models`, async (route) => {
     await route.fulfill({
       json: [{ id: MODEL_ID, name: MODEL_ID, is_reasoning: false, supports_batch: false }],
     });
@@ -96,22 +101,126 @@ async function mockAssistantTurns(
   return requests;
 }
 
-async function openAssistant(page: Page, workflowId: string): Promise<void> {
+async function openAssistant(
+  page: Page,
+  workflowId: string,
+  credentialId = CREDENTIAL_ID,
+): Promise<void> {
+  await mockAssistantCredentials(page, credentialId);
   await page.goto(`/workflows/${workflowId}`);
-  await page.getByTitle("AI Assistant").click();
+  await page.getByTitle("AI Assistant", { exact: true }).click();
   await expect(page.getByTestId("ai-assistant-title-toggle")).toBeVisible();
   await expect(page.getByPlaceholder("What do you want to automate...")).toBeEnabled();
 }
 
-async function sendPrompt(page: Page): Promise<void> {
+async function sendPrompt(page: Page, prompt = PROMPT): Promise<void> {
   const input = page.getByPlaceholder("What do you want to automate...");
-  await input.fill(PROMPT);
+  await input.fill(prompt);
   await input.press("Enter");
 }
 
 test.beforeEach(async ({ page }) => {
   await prepareAuthenticatedPage(page);
-  await mockAssistantCredentials(page);
+});
+
+function modelChunk(content: string, finish = false): string {
+  const chunk = {
+    id: "roll",
+    model: MODEL_ID,
+    object: "chat.completion.chunk",
+    created: 0,
+    choices: [{ index: 0, delta: { content }, finish_reason: finish ? "stop" : null }],
+  };
+  return `data: ${JSON.stringify(chunk)}\n\n${finish ? "data: [DONE]\n\n" : ""}`;
+}
+
+test("YOLO streams the result of five runs before the model finishes", async ({ page }) => {
+  const turns: ServerResponse[] = [];
+  const model = createServer((request, response) => {
+    request.resume();
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    turns.push(response);
+  });
+  const workflow = await createWorkflow(page, `YOLO Dice ${Date.now()}`, [
+    {
+      id: "roll",
+      type: "set",
+      position: { x: 0, y: 0 },
+      data: { label: "rollDice", mappings: [{ key: "dice", value: "$randomInt(1, 6)" }] },
+    },
+    {
+      id: "result",
+      type: "output",
+      position: { x: 300, y: 0 },
+      data: { label: "result", message: "$rollDice.dice" },
+    },
+  ], [{ id: "roll-result", source: "roll", target: "result" }]);
+  let credentialId: string | undefined;
+  try {
+    model.listen(0, "127.0.0.1");
+    await once(model, "listening");
+    const address = model.address();
+    if (!address || typeof address === "string") throw new Error("Missing test model port");
+    const credential = await page.request.post("/api/credentials", {
+      data: {
+        type: "custom",
+        name: `Dice model ${Date.now()}`,
+        config: { base_url: `http://127.0.0.1:${address.port}`, api_key: "test-dice" },
+      },
+    });
+    expect(credential.ok()).toBe(true);
+    credentialId = ((await credential.json()) as { id: string }).id;
+    await openAssistant(page, workflow.id, credentialId);
+    await page.getByTestId("ai-assistant-yolo-checkbox").check();
+    const input = page.getByPlaceholder("What do you want to automate...");
+    await sendPrompt(page, "Roll five times and tell me the results");
+
+    const answer = page.locator(".ai-message.assistant .message-content").last();
+    const rolls: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      await expect.poll(() => turns.length).toBe(i + 1);
+      const text = i === 0 ? "Rolling." : `Roll ${i} was ${rolls[i - 1]}.`;
+      turns[i].write(modelChunk(text));
+      await expect(answer).toHaveText(text);
+      await expect(page.getByTestId("ai-assistant-yolo-report")).toHaveCount(i);
+      const report = page.waitForRequest("**/api/ai/workflow-assistant");
+      turns[i].end(modelChunk('\n```heym-yolo\n{"action":"run"}\n```', true));
+      const { execution_log } = (await report).postDataJSON() as { execution_log: ExecutionLogForAssistant };
+      const dice = Number(execution_log.node_results[0].output.dice);
+      expect(dice).toBeGreaterThanOrEqual(1);
+      expect(dice).toBeLessThanOrEqual(6);
+      rolls.push(dice);
+    }
+
+    await expect.poll(() => turns.length).toBe(6);
+    const verified = page.getByText("Verified in 5 attempts");
+    turns[5].write(modelChunk("Five rolls: "));
+    await expect(answer).toHaveText("Five rolls:");
+    await expect(answer).toBeVisible();
+    await expect(input).toBeDisabled();
+    turns[5].write(modelChunk(rolls.join(", ") + "\n```heym-yo"));
+    await expect(answer).toHaveText(`Five rolls: ${rolls.join(", ")}`);
+    await expect(verified).toBeHidden();
+    turns[5].end(modelChunk('lo\n{"action":"done","summary":"Five rolls"}\n```', true));
+    await expect(verified).toBeVisible();
+    await expect(answer).toHaveText(`Five rolls: ${rolls.join(", ")}`);
+    await expect(input).toBeEnabled();
+
+    // Stopping a follow-up preserves its visible text and discards the unfinished command.
+    await sendPrompt(page, "Roll again");
+    await expect.poll(() => turns.length).toBe(7);
+    turns[6].write(modelChunk("Rolling again.\n```heym-yo"));
+    await expect(answer).toHaveText("Rolling again.");
+    await page.locator(".ai-panel").getByTitle("Stop", { exact: true }).click();
+    await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+    await expect(answer).toHaveText("Rolling again.");
+    await expect(page.getByTestId("ai-assistant-yolo-report")).toHaveCount(5);
+  } finally {
+    model.close();
+    model.closeAllConnections();
+    await deleteWorkflow(page, workflow.id);
+    if (credentialId) await page.request.delete(`/api/credentials/${credentialId}`);
+  }
 });
 
 test("YOLO mode builds, runs and verifies a workflow on the canvas", async ({ page }) => {
