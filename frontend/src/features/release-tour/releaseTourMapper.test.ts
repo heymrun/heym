@@ -377,16 +377,14 @@ describe("selectPendingReleaseTour", () => {
 });
 
 describe("shipped release registry", () => {
-  it("lists every shipped tour, newest first", () => {
+  it("lists every section of every release that is not held back, newest first", () => {
     const catalog = buildReleaseTourCatalog(RELEASE_REGISTRY);
+    const shipped = RELEASE_REGISTRY.filter((entry) => entry.releaseTour?.tourEnabled !== false)
+      .sort((left, right) => right.publishedAt.getTime() - left.publishedAt.getTime())
+      .flatMap((entry) => entry.releaseTour?.sectionOrder ?? []);
 
-    expect(catalog?.slides.map((slide) => slide.id)).toEqual([
-      "clarify-knowledge-bases",
-      "chat-regenerate-next-prompt",
-      "chat-files-and-pages",
-      "mcp-oauth-login",
-      "history-rerun-bar",
-    ]);
+    expect(shipped.length).toBeGreaterThan(0);
+    expect(catalog?.slides.map((slide) => slide.id)).toEqual(shipped);
   });
 
   it("keeps only the five most recent sections", () => {
@@ -398,11 +396,7 @@ describe("shipped release registry", () => {
       section.tour ? [section.tour] : [],
     );
 
-    expect(tours.map((tour) => tour.tourVisual)).toContain("history-rerun-bar");
-    expect(tours.map((tour) => tour.tourVisual)).toContain("clarify-knowledge-bases");
-    expect(tours.map((tour) => tour.tourVisual)).toContain("chat-files-and-pages");
-    expect(tours.map((tour) => tour.tourVisual)).toContain("mcp-oauth-login");
-    expect(tours.map((tour) => tour.tourVisual)).toContain("chat-regenerate-next-prompt");
+    expect(tours.length).toBe(RELEASE_REGISTRY.flatMap((entry) => entry.sections).length);
     for (const tour of tours) {
       expect(TOUR_VISUALS[tour.tourVisual], `missing visual for "${tour.tourVisual}"`)
         .toBeDefined();

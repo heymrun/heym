@@ -5,9 +5,9 @@ import type { ReleaseEntry } from "@/features/release-tour/releaseTour.types";
  *
  * Adding a feature: append a section, list its id in `sectionOrder`, give it
  * `tour` metadata with a unique `tourVisual` key, and register a matching
- * visual component in `tourVisuals.ts`. Releases ship with `tourEnabled: true`,
- * so the tour opens as soon as the work merges; set it to `false` only to hold
- * a release back on purpose.
+ * visual component in `tourVisuals.ts`. Leave `tourEnabled` out: a release is
+ * on by default, so the tour opens as soon as the work merges. Write
+ * `tourEnabled: false` only to hold a release back on purpose.
  *
  * No revision to bump: the stored id is derived from the slide ids, so changing
  * `sectionOrder` re-marks the release unseen and the tour reopens on its own.
@@ -25,7 +25,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
       label: "New in Heym",
       introTitle: "New in this release",
       introDescription: "Choose or create a vector store while planning a RAG request, regenerate a reply, take the suggested next message, and have Chat make files and read web pages.",
-      tourEnabled: true,
       sectionOrder: ["clarify-knowledge-bases", "chat-regenerate-next-prompt", "chat-files-and-pages"],
     },
     sections: [{
@@ -78,7 +77,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
       label: "New in Heym",
       introTitle: "New in this release",
       introDescription: "Sign in to a remote MCP server from the Agent and MCP Call connections.",
-      tourEnabled: true,
       sectionOrder: ["mcp-oauth-login"],
     },
     sections: [{
@@ -104,7 +102,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
       label: "New in Heym",
       introTitle: "New in this release",
       introDescription: "Bulk pin all nodes with one keypress and re-run past executions with or without their recorded outputs.",
-      tourEnabled: true,
       sectionOrder: ["history-rerun-bar"],
     },
     sections: [{

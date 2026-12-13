@@ -33,6 +33,7 @@ export interface ReleaseTourMeta {
   introTitle: string;
   introDescription: string;
   introCoverImage?: string;
+  /** On unless set to `false`; leave it out so a new release ships with its tour. */
   tourEnabled?: boolean;
   sectionOrder: string[];
 }
