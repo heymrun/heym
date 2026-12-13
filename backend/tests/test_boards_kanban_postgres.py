@@ -19,6 +19,7 @@ from app.models.board_schemas import (
     CardCreateRequest,
     CardMoveRequest,
     CardUpdateRequest,
+    ColumnCreateRequest,
     ColumnUpdateRequest,
 )
 from app.services import board_run_service
@@ -143,6 +144,72 @@ class AutoAdvanceTests(KanbanPgCase):
             self.assertIsNone((await db.get(Board, created.id)).description)
         # The model learns it from the tool description, as update_board_task says it.
         self.assertIn("null clears the description", chat_boards._TOOLS["update_board"][1])
+
+    async def test_a_null_column_color_clears_it_and_a_missing_one_keeps_it(self) -> None:
+        async with self.session() as db:
+            created = await boards_api.create_board(
+                request=BoardCreateRequest(name="Launch"),
+                db=db,
+                current_user=self.owner,
+            )
+            column = await boards_api.create_column(
+                board_id=created.id,
+                request=ColumnCreateRequest(name="Triage", color="#8b5cf6"),
+                db=db,
+                current_user=self.owner,
+            )
+            renamed = await boards_api.update_column(
+                board_id=created.id,
+                column_id=column.id,
+                request=ColumnUpdateRequest(name="Inbox"),
+                db=db,
+                current_user=self.owner,
+            )
+            self.assertEqual(renamed.color, "#8b5cf6")
+            reordered = await boards_api.update_column(
+                board_id=created.id,
+                column_id=column.id,
+                request=ColumnUpdateRequest(position=0),
+                db=db,
+                current_user=self.owner,
+            )
+            self.assertEqual(reordered.position, 0)
+            self.assertEqual(reordered.color, "#8b5cf6")
+            # What the Column settings dialog sends when "No color" is selected.
+            cleared = await boards_api.update_column(
+                board_id=created.id,
+                column_id=column.id,
+                request=ColumnUpdateRequest(
+                    name="Inbox",
+                    color=None,
+                    ai_instructions=None,
+                    workflow_ids=[],
+                ),
+                db=db,
+                current_user=self.owner,
+            )
+            self.assertIsNone(cleared.color)
+        async with self.session() as db:
+            self.assertIsNone((await db.get(BoardColumn, column.id)).color)
+            await boards_api.update_column(
+                board_id=created.id,
+                column_id=column.id,
+                request=ColumnUpdateRequest(color="#22d3ee"),
+                db=db,
+                current_user=self.owner,
+            )
+            answer = await chat_boards.call_board_tool(
+                db,
+                self.owner,
+                "update_board_column",
+                {"board_id": str(created.id), "column_id": str(column.id), "color": None},
+                BASE,
+            )
+            self.assertTrue(answer["updated"])
+            self.assertIsNone(answer["column"]["color"])
+            self.assertIsNone((await db.get(BoardColumn, column.id)).color)
+        # The model learns it from the tool description, as update_board says it.
+        self.assertIn("null clears the color", chat_boards._TOOLS["update_board_column"][1])
 
     async def test_without_auto_advance_a_card_stays_in_an_empty_column(self) -> None:
         board, columns = await make_board(self.engine, self.owner, auto_advance=False)

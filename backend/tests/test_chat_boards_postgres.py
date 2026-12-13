@@ -235,9 +235,11 @@ class ChatBoardToolTests(unittest.IsolatedAsyncioTestCase):
             "create_board_column",
             board_id=str(self.board.id),
             name="Review",
+            color="#8b5cf6",
             position=2,
         )
         self.assertEqual(added["column"]["position"], 2)
+        self.assertEqual(added["column"]["color"], "#8b5cf6")
         renamed = await self.call(
             self.writer,
             "update_board_column",
@@ -246,6 +248,15 @@ class ChatBoardToolTests(unittest.IsolatedAsyncioTestCase):
             name="Legal review",
         )
         self.assertEqual(renamed["column"]["name"], "Legal review")
+        self.assertEqual(renamed["column"]["color"], "#8b5cf6")
+        cleared = await self.call(
+            self.writer,
+            "update_board_column",
+            board_id=str(self.board.id),
+            column_id=added["column"]["id"],
+            color=None,
+        )
+        self.assertIsNone(cleared["column"]["color"])
         await self.add(self.owner, "NDA", column_id=added["column"]["id"])
         refused = await self.call(
             self.owner,

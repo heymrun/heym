@@ -33,6 +33,7 @@ from app.db.models import (
     User,
 )
 from app.models.board_schemas import (
+    COLOR_MAX_LENGTH,
     NAME_MAX_LENGTH,
     TITLE_MAX_LENGTH,
     BoardCreateRequest,
@@ -146,7 +147,7 @@ class DeleteBoardArgs(BoardArgs):
 
 class CreateColumnArgs(BoardArgs):
     name: str = Field(min_length=1, max_length=NAME_MAX_LENGTH)
-    color: str | None = Field(default=None, max_length=32)
+    color: str | None = Field(default=None, max_length=COLOR_MAX_LENGTH)
     position: int | None = Field(default=None, ge=0, description="0 is the leftmost column.")
 
 
@@ -156,7 +157,7 @@ class ColumnArgs(BoardArgs):
 
 class UpdateColumnArgs(ColumnArgs):
     name: str | None = Field(default=None, min_length=1, max_length=NAME_MAX_LENGTH)
-    color: str | None = Field(default=None, max_length=32)
+    color: str | None = Field(default=None, max_length=COLOR_MAX_LENGTH)
     position: int | None = Field(default=None, ge=0, description="0 is the leftmost column.")
 
 
@@ -884,7 +885,8 @@ _TOOLS: dict[str, tuple[type[_Args], str, str, Handler]] = {
     ),
     "update_board_column": (
         UpdateColumnArgs,
-        "Rename, recolor or reorder a column. Workflow chains are set in the Board tab.",
+        "Rename, recolor or reorder a column. Only the fields passed change; null clears "
+        "the color. Workflow chains are set in the Board tab.",
         "Updating column...",
         _update_column,
     ),

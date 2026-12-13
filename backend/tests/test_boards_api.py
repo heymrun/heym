@@ -4,10 +4,14 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from fastapi import HTTPException
+import httpx
+from fastapi import FastAPI, HTTPException
 
 from app.api import boards as boards_api
+from app.api.deps import get_current_user
+from app.db.session import get_db
 from app.models.board_schemas import (
+    COLOR_MAX_LENGTH,
     BoardCreateRequest,
     CardCreateRequest,
     CardMoveRequest,
@@ -1072,3 +1076,122 @@ class TestReorderColumns(unittest.IsolatedAsyncioTestCase):
 
         order = sorted(columns, key=lambda c: c.position)
         self.assertEqual([c.name for c in order], ["B", "C", "A"])
+
+
+class TestColumnColorRoutes(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.user = _User()
+        self.db = AsyncMock()
+        self.db.add = MagicMock()
+        _wire_db_inserts(self.db)
+        app = FastAPI()
+        app.include_router(boards_api.router, prefix="/api/boards")
+        app.dependency_overrides[get_current_user] = lambda: self.user
+        app.dependency_overrides[get_db] = lambda: self.db
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://heym"
+        )
+        self.addAsyncCleanup(self.client.aclose)
+
+    def _board(self) -> MagicMock:
+        board = MagicMock()
+        board.id = uuid.uuid4()
+        board.owner_id = self.user.id
+        board.name = "Board"
+        return board
+
+    def _column(self, board_id: uuid.UUID, color: str | None = "#8b5cf6") -> MagicMock:
+        column = MagicMock()
+        column.id = uuid.uuid4()
+        column.board_id = board_id
+        column.name = "Triage"
+        column.position = 0
+        column.color = color
+        column.ai_instructions = None
+        return column
+
+    async def test_column_color_length_boundary_through_routes(self) -> None:
+        board = self._board()
+        column = self._column(board.id)
+        max_color = "x" * COLOR_MAX_LENGTH
+        too_long = "x" * (COLOR_MAX_LENGTH + 1)
+
+        with patch.object(boards_api, "audit"):
+            self.db.execute = AsyncMock(
+                side_effect=[_result_with(scalar=board), _result_with(scalar_one=0)]
+            )
+            created = await self.client.post(
+                f"/api/boards/{board.id}/columns",
+                json={"name": "Triage", "color": max_color},
+            )
+            self.assertEqual(created.status_code, 201)
+            self.assertEqual(created.json()["color"], max_color)
+
+            self.db.execute = AsyncMock(
+                side_effect=[
+                    _result_with(scalar=board),
+                    _result_with(scalar=column),
+                    _result_with(scalars_list=[]),
+                ]
+            )
+            updated = await self.client.patch(
+                f"/api/boards/{board.id}/columns/{column.id}",
+                json={"color": max_color},
+            )
+            self.assertEqual(updated.status_code, 200)
+            self.assertEqual(updated.json()["color"], max_color)
+
+            self.db.execute = AsyncMock()
+            self.db.commit.reset_mock()
+            rejected_create = await self.client.post(
+                f"/api/boards/{board.id}/columns",
+                json={"name": "Triage", "color": too_long},
+            )
+            self.assertEqual(rejected_create.status_code, 422)
+            rejected_update = await self.client.patch(
+                f"/api/boards/{board.id}/columns/{column.id}",
+                json={"color": too_long},
+            )
+            self.assertEqual(rejected_update.status_code, 422)
+            self.db.execute.assert_not_awaited()
+            self.db.commit.assert_not_awaited()
+
+    async def test_patch_column_null_color_clears_and_omitted_color_keeps(self) -> None:
+        board = self._board()
+        column = self._column(board.id, color="#8b5cf6")
+
+        with patch.object(boards_api, "audit"):
+            self.db.execute = AsyncMock(
+                side_effect=[
+                    _result_with(scalar=board),
+                    _result_with(scalar=column),
+                    _result_with(scalars_list=[]),
+                ]
+            )
+            kept = await self.client.patch(
+                f"/api/boards/{board.id}/columns/{column.id}",
+                json={"name": "Renamed"},
+            )
+            self.assertEqual(kept.status_code, 200)
+            self.assertEqual(kept.json()["color"], "#8b5cf6")
+
+            self.db.execute = AsyncMock(
+                side_effect=[
+                    _result_with(scalar=board),
+                    _result_with(scalar=column),
+                    _result_with(scalars_list=[]),
+                    _result_with(scalars_list=[]),
+                ]
+            )
+            cleared = await self.client.patch(
+                f"/api/boards/{board.id}/columns/{column.id}",
+                json={
+                    "name": "Renamed",
+                    "color": None,
+                    "ai_instructions": None,
+                    "workflow_ids": [],
+                },
+            )
+            self.assertEqual(cleared.status_code, 200)
+            self.assertIsNone(cleared.json()["color"])
+            self.assertIsNone(column.color)

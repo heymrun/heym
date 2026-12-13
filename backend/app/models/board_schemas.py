@@ -14,6 +14,7 @@ CardPriority = Literal["low", "medium", "high", "urgent"]
 # PostgreSQL from the Board tab and failed as a 500.
 NAME_MAX_LENGTH = 255
 TITLE_MAX_LENGTH = 500
+COLOR_MAX_LENGTH = 32
 
 
 class CardFieldsRequest(BaseModel):
@@ -128,12 +129,12 @@ class BoardUpdateRequest(BaseModel):
 class ColumnCreateRequest(BaseModel):
     name: str = Field(max_length=NAME_MAX_LENGTH)
     position: int | None = None
-    color: str | None = None
+    color: str | None = Field(default=None, max_length=COLOR_MAX_LENGTH)
 
 
 class ColumnUpdateRequest(BaseModel):
     name: str | None = Field(default=None, max_length=NAME_MAX_LENGTH)
-    color: str | None = None
+    color: str | None = Field(default=None, max_length=COLOR_MAX_LENGTH)
     position: int | None = None
     ai_instructions: str | None = None
     workflow_ids: list[uuid.UUID] | None = None
