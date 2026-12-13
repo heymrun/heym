@@ -238,8 +238,7 @@ onUnmounted(() => {
           class="p-4"
         >
           <div
-            class="overflow-hidden rounded-lg border border-border bg-surface-elevated"
-            :class="{ 'h-[208px]': currentSlide.tourVisual !== 'heym-board-reads' }"
+            class="h-[208px] overflow-hidden rounded-lg border border-border bg-surface-elevated"
             data-testid="release-tour-visual"
           >
             <Transition

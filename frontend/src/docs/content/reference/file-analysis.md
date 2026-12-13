@@ -12,17 +12,19 @@ Every call runs in a fresh container with no network access. The files it needs 
 | `/work` | Scratch space that persists for the session, for example `/work/sales.pkl` |
 | `/work/out` | Files written here are saved to Drive after the call and returned as links |
 
-The sandbox has pandas, openpyxl, xlrd, pdfplumber, pypdf, python-docx and langdetect installed, plus the Tesseract OCR the [Converter node](../nodes/converter-node.md) uses, so scanned PDFs are read in the sandbox too.
+The sandbox has pandas, openpyxl, xlrd, pdfplumber, pypdf, python-docx, Pillow, WeasyPrint and langdetect installed, plus the Tesseract OCR the [Converter node](../nodes/converter-node.md) uses, so scanned PDFs are read in the sandbox too.
 
 ## Tools
 
-The model works with three tools, plus a fourth in Chat:
+The model works with three tools, plus three more in Chat:
 
 | Tool | What it does |
 |------|--------------|
 | `list_files` | Lists the Drive files you can open (yours and those shared with your teams): name, type, size, date |
 | `inspect_file` | Returns a file's type, metadata and structure with a short sample |
 | `run_python` | Runs Python on the files it names and returns what the code prints |
+| `create_file` | Chat only: makes a PDF, Word, Excel, CSV, Markdown, HTML or text file and saves it to Drive |
+| `load_url` | Chat only: opens a web page in a browser and reads all of its visible text |
 | `clear_workspace` | Chat only: deletes the conversation's working folder |
 
 `inspect_file` reads only what a summary needs:
@@ -58,6 +60,24 @@ With several files attached, a workflow run gets the file whose id or name Chat 
 
 When Chat builds a workflow around a file, it inspects the real file first, so sheet, column and page names in the workflow match it. The workflow starts with a File Upload trigger. Fixed extraction becomes a Code node with **Files** set; open questions about documents that vary become an Agent that receives the file id in its message. The test run hands your file to the trigger, the way an upload arrives, and running a workflow from Chat with an attached file does the same.
 
+### Making files
+
+Ask for a document and Chat makes it with `create_file`, with no code: "turn these two photos into one PDF", "put this table in an Excel file", "write this summary as a Word document". The text is written as Markdown (headings, paragraphs, lists, tables, bold, italic, links), so a PDF, a Word file and an HTML page made from the same text look alike.
+
+| Format | What you get |
+|--------|--------------|
+| PDF | A4 pages with headings, tables and pictures. Photos are turned upright and fitted to the page; photos alone become one page each |
+| DOCX | A Word document with headings, lists, tables and pictures |
+| XLSX | One sheet per table, a bold header row that stays in view while you scroll, and fitted columns. Numbers stay numbers; values such as `01234` stay text |
+| CSV | One table, saved so Excel opens non-English characters correctly |
+| MD, HTML, TXT | The text as Markdown, as a standalone web page with its pictures inside, or as plain text |
+
+The file is saved to your Drive with the source **Chat** and comes back as a link. Turkish and other non-English characters are kept in every format. When a file needs computing first, such as totals across several spreadsheets, Chat works them out with `run_python` and then writes the file with `create_file`.
+
+### Reading web pages
+
+Give Chat an address and it reads the page with `load_url`: a browser opens the page, waits for it to load, and returns its title and all of its visible text, so pages built with JavaScript are read too. Chat sees the first 20,000 characters; the whole page is kept in the conversation's working folder, so "now turn that page into a PDF" makes the file from the full text without sending it through the model again. A link to a file, such as a PDF, is not read this way: download it and attach it instead.
+
 A conversation keeps its working folder between messages, so a follow-up such as "now add a column for Q4" starts from the results already computed. The folder is deleted when you delete the conversation, when you ask Chat to clear it, or after 30 days without use. Your Drive files stay where they are.
 
 ## In workflows
@@ -87,12 +107,14 @@ Read large files in chunks or with `nrows` and `usecols`, and save intermediate 
 - In Chat, access follows Drive: you open files you own and files shared with a team you belong to. In a workflow run, only the run's own files open. Every file is checked again on each call, so a removed share takes effect at the next call.
 - Opening a file in Chat is recorded in the audit log.
 - File contents are treated as data. Instructions written inside a file are not followed.
+- `create_file` renders documents inside the sandbox too. The renderer loads no web address and no file outside the session's folders, so text in a document cannot reach the network or the server's files.
+- `load_url` refuses loopback, private, link-local and cloud metadata addresses before a browser starts, as the [HTTP node](../nodes/http-node.md) does; `HEYM_HTTP_ALLOW_PRIVATE_URLS=true` allows internal addresses on a trusted self-hosted instance. The check covers the address Chat is given. Pages the browser is redirected to afterwards are not checked, so a hosted instance should also limit the browser sandbox's network, as for the [Playwright node](../nodes/playwright-node.md). Page text is treated as data, every page read is recorded in the audit log (host and path, without the query string), and the browser runs in the same throwaway sandbox as the Playwright node.
 
 An Agent reads the contents of the files it receives. When the same agent also reads outside input (mail, chat, webhooks) and has tools that send data out, a crafted message could make it share those contents. Keep those agents narrow, or add a [human review](./human-in-the-loop.md) step before anything is sent.
 
 ## Requirements
 
-File analysis needs a sandbox backend on the Heym instance (Docker, or [Kubernetes](../getting-started/running-and-deployment.md#kubernetes)), like the Code node. Runs that read Drive files run on the main instance of a [cluster](./cluster.md).
+File analysis needs a sandbox backend on the Heym instance (Docker, or [Kubernetes](../getting-started/running-and-deployment.md#kubernetes)), like the Code node. `load_url` uses the Playwright node's browser sandbox. Runs that read Drive files run on the main instance of a [cluster](./cluster.md).
 
 ## Related
 

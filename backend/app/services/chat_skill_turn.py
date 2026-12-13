@@ -161,16 +161,17 @@ def skill_use_instructions(skill_names: list[str]) -> str:
         "request, inside Heym. Do this:",
         "1. Call apply_skill. It puts the skill on a Request -> Agent -> Result workflow.",
         "2. When the user names something to read first (a website or page, a file), get it "
-        "before the skill runs. An attached file: use it. A web page: run a page loader from "
-        "the workflow list with that URL, once, and put the page text it returns into the "
-        "Request text. A page loader is a workflow whose name or description says it loads, "
+        "before the skill runs. An attached file: use it. A web page: call load_url with that "
+        "URL, once, and put the page text it returns into the Request text. When load_url "
+        "cannot read it, run a page loader from the workflow list with that URL instead, "
+        "once. A page loader is a workflow whose name or description says it loads, "
         "fetches, scrapes or crawls a web page and returns the page's content. A workflow "
         "made for another job is not one, even when it reads pages on the way: never run "
         "Skill Discover, or any workflow that searches, discovers, reviews or answers in its "
-        "own format, to get a page. When the list has no page loader, or the loader you ran "
-        "did not return the page text, stop before running the skill: say in one sentence "
-        "that no workflow here can load that page, and ask the user to paste its text, "
-        "attach it as a file, or let you build a page loader. Never stand in for the "
+        "own format, to get a page. When neither load_url nor a page loader returned the "
+        "page text, stop before running the skill: say in one sentence that the page could "
+        "not be loaded, and ask the user to paste its text, attach it as a file, or let you "
+        "build a page loader. Never stand in for the "
         "page with search_documentation, Heym's documentation or your own knowledge.",
         "3. Call run_workflow_test with the user's request (and what you gathered) as the "
         "Request text. The agent runs the skill's Python scripts through its skill tool "
@@ -181,7 +182,8 @@ def skill_use_instructions(skill_names: list[str]) -> str:
         "Never build another workflow for the request and never add, remove or replace nodes: "
         "no HTTP, Code, LLM, loop or other steps around or instead of the skill. save_workflow "
         "refuses that in this chat; it may only change the settings of the skill workflow's "
-        "nodes. run_python is off in this chat: the skill makes the files, not your own code.",
+        "nodes. run_python and create_file are off in this chat: the skill makes the files, "
+        "not your own code.",
         "",
         f"{LOADER_RULE} Build a page loader only when the user asks for one. Test it with "
         "run_workflow_test, then run it with execute_workflow and the URL, and go on with "

@@ -1,7 +1,8 @@
 """Playwright node execution.
 
-Owns everything specific to the ``playwright`` node: script assembly, the scrubbed
-subprocess environment, auth-state resolution, and the sandbox/subprocess run. The
+Owns everything specific to the ``playwright`` node: script assembly, auth-state
+resolution, and the sandbox/subprocess run (with ``playwright_sandbox``'s scrubbed
+environment). The
 executor keeps only orchestration, so this module reaches back through
 ``NodeExecutionContext.executor`` for shared services such as expression resolution
 and cancellation.
@@ -16,6 +17,9 @@ import time
 from typing import TYPE_CHECKING
 
 from app.services.node_execution.base import NodeExecutionContext
+from app.services.playwright_sandbox import (
+    scrubbed_subprocess_env as _scrubbed_playwright_subprocess_env,
+)
 
 if TYPE_CHECKING:
     from app.services.workflow_executor import WorkflowExecutor
@@ -58,50 +62,6 @@ except Exception as e:
 def _indent(text: str, spaces: int) -> str:
     prefix = " " * spaces
     return "\n".join(prefix + line for line in text.splitlines())
-
-
-# Environment variables the Playwright subprocess is allowed to inherit. Everything else
-# (SECRET_KEY, ENCRYPTION_KEY, DATABASE_URL, provider API keys, ...) is stripped so a
-# Playwright script cannot read backend secrets straight out of its own environment.
-# The AI-step API URL and execution token are baked into the generated script, not passed
-# via the environment, so this allowlist does not break AI steps.
-_PLAYWRIGHT_ENV_ALLOWLIST = frozenset(
-    {
-        "PATH",
-        "HOME",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "TZ",
-        "DISPLAY",
-        "TMPDIR",
-        "TEMP",
-        "TMP",
-        "USER",
-        "LOGNAME",
-        "SHELL",
-        # Windows essentials
-        "SYSTEMROOT",
-        "WINDIR",
-        "PATHEXT",
-        "COMSPEC",
-    }
-)
-
-
-def _scrubbed_playwright_subprocess_env() -> dict[str, str]:
-    """Build a minimal environment for the Playwright subprocess without backend secrets.
-
-    Keeps only OS essentials plus any ``PLAYWRIGHT_*`` variables (browser cache path, etc.)
-    so browser launch keeps working while secrets stay out of the child process.
-    """
-    env: dict[str, str] = {
-        key: value for key, value in os.environ.items() if key in _PLAYWRIGHT_ENV_ALLOWLIST
-    }
-    for key, value in os.environ.items():
-        if key.startswith("PLAYWRIGHT_"):
-            env[key] = value
-    return env
 
 
 # Step string fields the generator compiles into the script. A whole-field reference

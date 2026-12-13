@@ -3,13 +3,15 @@
 Layout, all under one base directory that is never mounted itself::
 
     <base>/in/      backend-only; Drive copies plus ``_manifest.json``  -> /input (ro)
+    <base>/in/web/  backend-only; pages Chat's ``load_url`` read        -> /input/web (ro)
     <base>/work/    sandbox-writable scratch; ``out/`` holds new files -> /work (rw)
     <base>/meta.json  owner and last use, read only by the backend
 
 ``in`` and ``work`` are siblings, so the sandbox can never write into the input
 tree. The backend reads ``work`` in exactly one place, ``collect_outputs``, and
 does so through a directory descriptor with ``O_NOFOLLOW`` so a planted link or a
-swapped directory cannot point it at a host file.
+swapped directory cannot point it at a host file. It never deletes there: the next
+sandbox call clears ``out/`` itself (see ``runner._clear_outputs``).
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from app.services.file_storage import _normalize_storage_filename
 INPUT_MOUNT = "/input"
 WORK_MOUNT = "/work"
 OUT_DIRNAME = "out"
+WEB_DIRNAME = "web"
 MANIFEST_NAME = "_manifest.json"
 _META_NAME = "meta.json"
 _SANDBOX_SUBDIR = "_file-sandbox"
@@ -221,6 +224,38 @@ class FileWorkspace:
             self._write_manifest(kept)
         return removed
 
+    def save_web_page(self, stem: str, text: str) -> str:
+        """Keep a page's text in the backend-only input tree; return its sandbox path.
+
+        Raises:
+            WorkspaceQuotaError: the text would push the workspace past its quota.
+        """
+        data = text.encode("utf-8")
+        if self.usage_bytes() + len(data) > MAX_WORKSPACE_BYTES:
+            raise WorkspaceQuotaError(
+                "The workspace is full (2 GB). Clear the workspace before reading more pages."
+            )
+        web_dir = self.in_dir / WEB_DIRNAME
+        web_dir.mkdir(exist_ok=True)
+        os.chmod(web_dir, 0o755)
+        name = f"{_safe_name(stem)}.md"
+        target = web_dir / name
+        target.write_bytes(data)
+        os.chmod(target, 0o644)
+        return f"{INPUT_MOUNT}/{WEB_DIRNAME}/{name}"
+
+    def web_pages(self, limit: int = 20) -> list[dict]:
+        """Saved pages, newest first, as the sandbox sees them."""
+        try:
+            items = [item for item in (self.in_dir / WEB_DIRNAME).iterdir() if item.is_file()]
+        except OSError:
+            return []
+        items.sort(key=lambda item: item.stat().st_mtime, reverse=True)
+        return [
+            {"path": f"{INPUT_MOUNT}/{WEB_DIRNAME}/{item.name}", "size": item.stat().st_size}
+            for item in items[:limit]
+        ]
+
     def usage_bytes(self) -> int:
         """Bytes used by inputs and scratch. Links count as themselves, never their target."""
         total = 0
@@ -253,10 +288,14 @@ class FileWorkspace:
         return entries
 
     def collect_outputs(self) -> tuple[list[CollectedFile], list[str]]:
-        """Read and remove regular files directly under ``work/out``.
+        """Read the regular files directly under ``work/out``, once after each call.
 
-        Rejected (and left in place): links, hardlinks, directories, special files,
-        unreadable or oversized files, and names that are not plain file names.
+        The files stay where they are and the next sandbox call removes them from inside the
+        sandbox: a delete from the host can leave the name stuck in a Docker Desktop or
+        OrbStack VM cache, after which the sandbox cannot write that name again.
+
+        Rejected: links, hardlinks, directories, special files, unreadable or oversized
+        files, and names that are not plain file names.
         """
         collected: list[CollectedFile] = []
         rejected: list[str] = []
@@ -280,7 +319,6 @@ class FileWorkspace:
                     rejected.append(f"{name}: outputs of one call are limited to 200 MB")
                     continue
                 total += len(data)
-                os.unlink(name, dir_fd=dir_fd)
                 mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
                 collected.append(CollectedFile(name=name, data=data, mime=mime))
         finally:

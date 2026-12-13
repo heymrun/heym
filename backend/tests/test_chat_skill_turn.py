@@ -213,7 +213,8 @@ class SkillUseInstructionsTests(unittest.TestCase):
             "never run Skill Discover",
             "stop before running the skill",
             "paste its text",
-            "run_python is off",
+            "run_python and create_file are off",
+            "call load_url with that URL",
             "Page loader rule",
             "every later message",
         ):

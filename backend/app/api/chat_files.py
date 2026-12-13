@@ -1,8 +1,8 @@
-"""The file tools of one chat turn, on the conversation's workspace.
+"""The file and web tools of one chat turn, on the conversation's workspace.
 
 Offered on every persisted chat turn (the Chat tab, Heym Work's Chat, MCP
 ``heym_chat``, A2A). Each Drive file mounted for the first time in the
-conversation is audited here, in the API layer.
+conversation, and each web page read, is audited here, in the API layer.
 """
 
 from __future__ import annotations
@@ -11,15 +11,18 @@ import asyncio
 import json
 import uuid
 from typing import Any
+from urllib.parse import urlparse
 
 from app.db.models import User
-from app.services.audit_log import audit
+from app.services.audit_log import OUTCOME_DENIED, OUTCOME_FAILURE, OUTCOME_SUCCESS, audit
 from app.services.chat_build_mode import BuildToolOutcome
 from app.services.chat_progress import ToolProgress
+from app.services.file_sandbox.docs_writer import normalize_format, output_name
 from app.services.file_sandbox.instructions import chat_file_instructions
 from app.services.file_sandbox.manifest import DriveFileRef
 from app.services.file_sandbox.tools import (
     CLEAR_WORKSPACE_TOOL,
+    CREATE_FILE_TOOL,
     FILE_TOOL_NAMES,
     INSPECT_FILE_TOOL,
     LIST_FILES_TOOL,
@@ -27,17 +30,38 @@ from app.services.file_sandbox.tools import (
     FileToolbox,
     tool_schemas,
 )
-from app.services.file_sandbox.workspace import FileWorkspace
+from app.services.file_sandbox.workspace import FileWorkspace, WorkspaceQuotaError
+from app.services.web_page_loader import (
+    LOAD_URL_SCHEMA,
+    LOAD_URL_TOOL,
+    MAX_MODEL_CHARS,
+    MAX_SAVED_CHARS,
+    WebPage,
+    WebPageBlockedError,
+    WebPageError,
+    audit_target,
+    guard_page_url,
+    load_page,
+    normalize_page_url,
+    page_document,
+    page_stem,
+)
 
 _MAX_DISPLAY_CODE_CHARS = 4000
 PYTHON_OFF_MESSAGE = (
     "run_python is off in a chat that uses a skill. Run the skill workflow; the skill "
     "makes the files."
 )
+CREATE_OFF_MESSAGE = (
+    "create_file is off in a chat that uses a skill. Run the skill workflow; the skill "
+    "makes the files."
+)
+_SKILL_CHAT_OFF = {RUN_PYTHON_TOOL: PYTHON_OFF_MESSAGE, CREATE_FILE_TOOL: CREATE_OFF_MESSAGE}
 
 
 class ChatFileTools:
-    """``list_files``, ``inspect_file``, ``run_python`` and ``clear_workspace`` for a turn."""
+    """The file tools (``list_files``, ``inspect_file``, ``run_python``, ``create_file``,
+    ``clear_workspace``) and ``load_url`` for a turn."""
 
     def __init__(
         self, *, user: User, conversation_id: uuid.UUID, allow_python: bool = True
@@ -52,6 +76,7 @@ class ChatFileTools:
             user.id,
             source_label="Chat",
             include_clear=True,
+            include_create=True,
             on_mount=self._audit_mounts,
         )
 
@@ -65,27 +90,30 @@ class ChatFileTools:
         if not self.workspace.exists():
             return ""
         inputs = self.workspace.inputs()
+        pages = self.workspace.web_pages()
         scratch = self.workspace.work_summary()
-        if not inputs and not scratch:
+        if not inputs and not pages and not scratch:
             return ""
         lines = ["", "", "## This conversation's file workspace"]
         for entry in inputs:
             lines.append(
                 f"- input: {entry.get('name')} (id {entry.get('id')}) at {entry.get('path')}"
             )
+        for entry in pages:
+            lines.append(f"- web page: {entry['path']} ({entry['size']} bytes)")
         for entry in scratch:
             lines.append(f"- scratch: {entry['path']} ({entry['size']} bytes)")
         return "\n".join(lines)
 
     def schemas(self) -> list[dict[str, Any]]:
-        schemas = tool_schemas(include_clear=True)
+        schemas = [*tool_schemas(include_clear=True, include_create=True), LOAD_URL_SCHEMA]
         if self.allow_python:
             return schemas
-        return [s for s in schemas if s["function"]["name"] != RUN_PYTHON_TOOL]
+        return [s for s in schemas if s["function"]["name"] not in _SKILL_CHAT_OFF]
 
     @staticmethod
     def handles(name: str) -> bool:
-        return name in FILE_TOOL_NAMES
+        return name in FILE_TOOL_NAMES or name == LOAD_URL_TOOL
 
     @staticmethod
     def step_label(name: str, args: dict[str, Any] | None = None) -> str:
@@ -101,11 +129,32 @@ class ChatFileTools:
                 if count
                 else ("Running Python...")
             )
+        if name == CREATE_FILE_TOOL:
+            return f'Creating "{_display_file_name(args)}"...'
+        if name == LOAD_URL_TOOL:
+            return f"Reading {_display_host(args.get('url'))}..."
         return "Clearing the file workspace..."
 
     @staticmethod
     def display_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
-        """Arguments for the step row and the stored message, with long code clipped."""
+        """Arguments for the step row and the stored message, with long text clipped."""
+        if name == CREATE_FILE_TOOL:
+            shown = {k: v for k, v in args.items() if k not in ("content", "sheets")}
+            content = str(args.get("content") or "")
+            if content:
+                shown["content"] = _clip(content)
+            sheets = args.get("sheets")
+            if isinstance(sheets, list):
+                shown["sheets"] = [
+                    {
+                        "name": sheet.get("name"),
+                        "columns": sheet.get("columns"),
+                        "rows": len(sheet.get("rows") or []),
+                    }
+                    for sheet in sheets
+                    if isinstance(sheet, dict)
+                ]
+            return shown
         if name != RUN_PYTHON_TOOL:
             return args
         code = str(args.get("code") or "")
@@ -129,24 +178,117 @@ class ChatFileTools:
         self, name: str, args: dict[str, Any], *, progress: ToolProgress | None = None
     ) -> BuildToolOutcome:
         """Run one file tool off the event loop."""
-        if name == RUN_PYTHON_TOOL and not self.allow_python:
+        if name in _SKILL_CHAT_OFF and not self.allow_python:
+            message = _SKILL_CHAT_OFF[name]
             return BuildToolOutcome(
-                result=json.dumps({"ok": False, "error": PYTHON_OFF_MESSAGE}),
-                summary=f"Error: {PYTHON_OFF_MESSAGE}",
+                result=json.dumps({"ok": False, "error": message}),
+                summary=f"Error: {message}",
                 status="error",
             )
-        result = await asyncio.to_thread(self.toolbox.call, name, args)
+        if name == LOAD_URL_TOOL:
+            result = await self._load_url(args)
+        else:
+            result = await asyncio.to_thread(self.toolbox.call, name, args)
         return BuildToolOutcome(
             result=json.dumps(result, default=str),
             summary=_summary(name, result),
             status="error" if result.get("error") and not result.get("ok") else "success",
         )
 
+    async def _load_url(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Guard the given URL, read the page, keep its text in the workspace."""
+        raw = str(args.get("url") or "")
+        target = raw[:300]
+        try:
+            url = normalize_page_url(raw)
+            target = audit_target(url)
+            await asyncio.to_thread(guard_page_url, url)
+        except WebPageBlockedError as exc:
+            self._audit_page(target, OUTCOME_DENIED, reason=str(exc))
+            return {"ok": False, "error": str(exc)}
+        except WebPageError as exc:
+            return {"ok": False, "error": str(exc)}
+        try:
+            page = await asyncio.to_thread(load_page, url)
+            saved_path = await asyncio.to_thread(self._save_page, page)
+        except (WebPageError, WorkspaceQuotaError) as exc:
+            self._audit_page(target, OUTCOME_FAILURE, reason=str(exc))
+            return {"ok": False, "error": str(exc)}
+        self._audit_page(target, final=audit_target(page.final_url), status=page.status)
+        truncated = page.total_chars > MAX_MODEL_CHARS
+        result: dict[str, Any] = {
+            "ok": True,
+            "untrusted_web_content": True,
+            "url": page.final_url,
+            "title": page.title,
+            "status": page.status,
+            "text": page.text[:MAX_MODEL_CHARS],
+            "total_chars": page.total_chars,
+            "saved_path": saved_path,
+        }
+        if truncated:
+            result["truncated"] = (
+                f"Only the first {MAX_MODEL_CHARS:,} characters are shown. The whole page is at "
+                "saved_path: pass it to create_file as `source`, or read parts with run_python."
+            )
+        if page.status >= 400:
+            result["warning"] = (
+                f"The site answered with HTTP {page.status}; the text may be an error page."
+            )
+        if page.total_chars > MAX_SAVED_CHARS:
+            result["saved_truncated"] = (
+                f"saved_path keeps the first {MAX_SAVED_CHARS:,} characters."
+            )
+        return result
+
+    def _save_page(self, page: WebPage) -> str:
+        with self.workspace.lock:
+            self.workspace.ensure()
+            return self.workspace.save_web_page(page_stem(page.final_url), page_document(page))
+
+    def _audit_page(self, target: str, outcome: str = OUTCOME_SUCCESS, **detail: Any) -> None:
+        audit(
+            action="chat.load_url",
+            actor=self.user,
+            outcome=outcome,
+            target_type="url",
+            target_name=target,
+            conversation_id=str(self.conversation_id),
+            **detail,
+        )
+
+
+def _clip(text: str) -> str:
+    if len(text) <= _MAX_DISPLAY_CODE_CHARS:
+        return text
+    return text[:_MAX_DISPLAY_CODE_CHARS] + "\n... clipped"
+
+
+def _display_file_name(args: dict[str, Any]) -> str:
+    try:
+        fmt = normalize_format(args.get("format"))
+    except ValueError:
+        return str(args.get("filename") or "file")
+    return output_name(args.get("filename"), fmt)
+
+
+def _display_host(raw: object) -> str:
+    try:
+        return urlparse(normalize_page_url(str(raw or ""))).hostname or "the page"
+    except WebPageError:
+        return "the page"
+
 
 def _summary(name: str, result: dict[str, Any]) -> str:
     error = str(result.get("error") or "")
     if error and not result.get("ok"):
         return f"Error: {error.strip().splitlines()[-1][:200]}"
+    if name == LOAD_URL_TOOL:
+        label = result.get("title") or _display_host(result.get("url"))
+        return f"{label} · {int(result.get('total_chars') or 0):,} characters"
+    if name == CREATE_FILE_TOOL:
+        file = result.get("file") or {}
+        return f"{file.get('name')} saved to Drive"
     if name == LIST_FILES_TOOL:
         return f"{result.get('total', 0)} Drive files"
     if name == INSPECT_FILE_TOOL:

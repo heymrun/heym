@@ -2,8 +2,8 @@
 
 Never imported by the backend at run time: its source travels in the stdin
 payload, like ``code_runner.py``, and must stay standard-library only. The
-modules the call needs (``heym_files``, ``heym_inspector``, ``heym_ocr``) travel the same way
-and are registered in ``sys.modules`` before anything else runs.
+modules the call needs (``heym_files``, ``heym_inspector``, ``heym_ocr``, ``heym_docs``) travel
+the same way and are registered in ``sys.modules`` before anything else runs.
 
 Exactly one JSON envelope is written, to a duplicate of the original stdout.
 File descriptor 1 is pointed at stderr first, so a subprocess or ``os.write(1)``
@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import sys
 import traceback
 import types
@@ -22,6 +23,7 @@ from typing import Any
 
 _MAX_STDOUT_CHARS = 20_000
 _MAX_ERROR_CHARS = 8_000
+_OUT_DIR = "/work/out"
 
 
 class _BoundedBuffer(io.TextIOBase):
@@ -58,13 +60,36 @@ def _install_modules(modules: dict[str, str]) -> None:
         exec(compile(source, f"{name}.py", "exec"), module.__dict__)
 
 
+def _clear_outputs() -> None:
+    """Remove what the last call left in ``/work/out``; the backend collected it after that call.
+
+    Removed here, inside the sandbox, never by the backend: Docker Desktop and OrbStack cache the
+    shared folder in their VM, and when the host deletes a file the cache can keep its name, so
+    the name cannot be written again (ENOENT) until the cache recovers.
+    """
+    try:
+        names = os.listdir(_OUT_DIR)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(_OUT_DIR, name)
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                os.unlink(path)
+        except OSError:
+            continue
+
+
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "\n... truncated"
 
 
 def run(payload: dict[str, Any]) -> None:
-    """Run one ``inspect``, ``python`` or ``code_node`` call and write its envelope."""
+    """Run one ``inspect``, ``create``, ``python`` or ``code_node`` call and write its envelope."""
     _install_modules(payload.get("modules") or {})
+    _clear_outputs()
     if payload.get("mode") == "code_node":
         # A Code node with files: the Code runner writes its own envelope.
         runner: dict[str, Any] = {"__name__": "__heym_runner__"}
@@ -89,6 +114,12 @@ def run(payload: dict[str, Any]) -> None:
                 options=payload.get("options") or {},
             )
             envelope = {"success": True, "result": result}
+        elif payload.get("mode") == "create":
+            try:
+                result = sys.modules["heym_docs"].create(payload.get("spec") or {})
+                envelope = {"success": True, "result": result}
+            except ValueError as exc:
+                envelope = {"success": False, "error": str(exc)}
         else:
             namespace: dict[str, Any] = {"__name__": "__main__"}
             exec(compile(payload.get("code") or "", "<run_python>", "exec"), namespace)

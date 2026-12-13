@@ -98,13 +98,14 @@ class InputTests(WorkspaceTestCase):
 
 
 class CollectTests(WorkspaceTestCase):
-    def test_regular_file_is_collected_and_removed(self) -> None:
+    def test_regular_file_is_collected_and_left_for_the_sandbox_to_clear(self) -> None:
         (self.ws.out_dir / "summary.csv").write_bytes(b"a,b\n")
         collected, rejected = self.ws.collect_outputs()
         self.assertEqual([(c.name, c.data) for c in collected], [("summary.csv", b"a,b\n")])
         self.assertEqual(collected[0].mime, "text/csv")
         self.assertEqual(rejected, [])
-        self.assertFalse((self.ws.out_dir / "summary.csv").exists())
+        # A delete from the host can leave the name stuck in a Docker Desktop/OrbStack VM cache.
+        self.assertTrue((self.ws.out_dir / "summary.csv").exists())
 
     def test_symlink_to_a_host_file_is_rejected(self) -> None:
         secret = self.root / "secret.txt"

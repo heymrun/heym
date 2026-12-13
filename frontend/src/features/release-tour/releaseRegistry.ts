@@ -5,8 +5,9 @@ import type { ReleaseEntry } from "@/features/release-tour/releaseTour.types";
  *
  * Adding a feature: append a section, list its id in `sectionOrder`, give it
  * `tour` metadata with a unique `tourVisual` key, and register a matching
- * visual component in `tourVisuals.ts`. Keep `tourEnabled: false` while the
- * release is still in progress, then flip it on in the release commit.
+ * visual component in `tourVisuals.ts`. Leave `tourEnabled` out: a release is
+ * on by default, so the tour opens as soon as the work merges. Write
+ * `tourEnabled: false` only to hold a release back on purpose.
  *
  * No revision to bump: the stored id is derived from the slide ids, so changing
  * `sectionOrder` re-marks the release unseen and the tour reopens on its own.
@@ -19,13 +20,12 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
     releaseId: "2026.42",
     publishedAt: new Date("2026-12-07T12:00:00Z"),
-    headline: "Knowledge bases in clarification cards, regenerated replies and suggested prompts",
+    headline: "Knowledge bases in clarification cards, regenerated replies, suggested prompts, and files and web pages in Chat",
     releaseTour: {
       label: "New in Heym",
       introTitle: "New in this release",
-      introDescription: "Choose or create a vector store while planning a RAG request, regenerate a reply, and take the suggested next message.",
-      tourEnabled: false,
-      sectionOrder: ["clarify-knowledge-bases", "chat-regenerate-next-prompt"],
+      introDescription: "Choose or create a vector store while planning a RAG request, regenerate a reply, take the suggested next message, and have Chat make files and read web pages.",
+      sectionOrder: ["clarify-knowledge-bases", "chat-regenerate-next-prompt", "chat-files-and-pages"],
     },
     sections: [{
       id: "clarify-knowledge-bases",
@@ -53,6 +53,19 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         tourVisual: "chat-regenerate-next-prompt",
         docTarget: { categoryId: "tabs", slug: "chat-tab", title: "Chat" },
       },
+    }, {
+      id: "chat-files-and-pages",
+      title: "Make files and read web pages in Chat",
+      blocks: [{
+        type: "prose",
+        markdown: "Ask Chat for a file and it makes one: PDF, Word, Excel, CSV, Markdown, HTML or text, saved to Drive with a link. \"Turn these two photos into one PDF\" puts each photo on its own page, and a table becomes an Excel sheet with a bold header row. Give Chat a web address and it opens the page in a browser and reads all of its text, so you can summarize an article or turn it into a document without copying anything. Heym Work's Chat and MCP `heym_chat` have both.",
+      }],
+      tour: {
+        description: "Get PDF, Word and Excel files from a chat message, and let Chat read the web pages you share.",
+        useCases: ["Combine photos of receipts into one PDF", "Put a table from the conversation into Excel", "Turn a web article into a Word document"],
+        tourVisual: "chat-files-and-pages",
+        docTarget: { categoryId: "reference", slug: "file-analysis", title: "File Analysis" },
+      },
     }],
   },
 
@@ -64,7 +77,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
       label: "New in Heym",
       introTitle: "New in this release",
       introDescription: "Sign in to a remote MCP server from the Agent and MCP Call connections.",
-      tourEnabled: true,
       sectionOrder: ["mcp-oauth-login"],
     },
     sections: [{
@@ -90,7 +102,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
       label: "New in Heym",
       introTitle: "New in this release",
       introDescription: "Bulk pin all nodes with one keypress and re-run past executions with or without their recorded outputs.",
-      tourEnabled: true,
       sectionOrder: ["history-rerun-bar"],
     },
     sections: [{
@@ -105,33 +116,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Fix one failed node from Execution History and re-run only from the failure point", "Pin or clear all node outputs on the canvas with a single P keypress", "Replay a production run's inputs directly from the canvas without leaving stale pins behind"],
         tourVisual: "history-rerun-bar",
         docTarget: { categoryId: "reference", slug: "execution-history", title: "Execution History" },
-      },
-    }],
-  },
-
-  {
-    releaseId: "2026.39",
-    publishedAt: new Date("2026-11-23T12:00:00Z"),
-    headline: "Board reads and card links",
-    releaseTour: {
-      label: "New in Heym",
-      introTitle: "New in this release",
-      introDescription: "Read boards from workflows, link to an open card, and ask Heym over MCP.",
-      tourEnabled: true,
-      sectionOrder: ["heym-board-reads"],
-    },
-    sections: [{
-      id: "heym-board-reads",
-      title: "Board reads and card links",
-      blocks: [
-        { type: "prose", markdown: "The **Heym** node can read a board, list a column's cards, and fetch a card by UUID. Choose a board, column, or card by name in the editor, or enter its ID as an expression. Open a card from the Board tab and copy its URL to return to it or share it with someone who can access the board." },
-        { type: "prose", markdown: "Chat, MCP and A2A answer questions about boards, columns and cards directly with the existing board tools." },
-      ],
-      tour: {
-        description: "Use board data in workflows and open a card from its own URL.",
-        useCases: ["Report which cards are in a column", "Link to a specific card from a workflow", "Ask Heym over MCP for a card's status"],
-        tourVisual: "heym-board-reads",
-        docTarget: { categoryId: "nodes", slug: "heym-node", title: "Heym" },
       },
     }],
   },

@@ -974,9 +974,11 @@ onUnmounted(() => {
         >
           <ChevronRight class="w-4 h-4" />
         </button>
-        <div class="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
-          <Bot class="w-5 h-5 text-primary" />
-        </div>
+        <img
+          src="/fav.svg"
+          alt="Heym"
+          class="block w-8 h-8 shrink-0 rounded-full"
+        >
         <div class="min-w-0">
           <div
             v-if="isTitleLoading"
@@ -1100,12 +1102,12 @@ onUnmounted(() => {
           :key="msg.id"
           :class="['flex gap-3', msg.role === 'user' ? 'justify-end' : 'justify-start']"
         >
-          <div
+          <img
             v-if="msg.role === 'assistant'"
-            class="w-7 h-7 rounded-full bg-primary/10 flex items-center justify-center shrink-0 mt-0.5"
+            src="/fav.svg"
+            alt="Heym"
+            class="block w-7 h-7 shrink-0 mt-0.5"
           >
-            <Bot class="w-4 h-4 text-primary" />
-          </div>
 
           <ChatMessageEditor
             v-if="msg.role === 'user' && editingMessageId === msg.id"
@@ -1364,9 +1366,11 @@ onUnmounted(() => {
           v-if="isThisConvStreaming"
           class="flex gap-3 justify-start"
         >
-          <div class="w-7 h-7 rounded-full bg-primary/10 flex items-center justify-center shrink-0 mt-0.5">
-            <Bot class="w-4 h-4 text-primary" />
-          </div>
+          <img
+            src="/fav.svg"
+            alt="Heym"
+            class="block w-7 h-7 shrink-0 mt-0.5"
+          >
           <div
             :class="[
               'min-w-0 rounded-2xl rounded-tl-sm px-4 py-2.5 text-sm leading-relaxed bg-muted text-foreground break-words',

@@ -48,6 +48,50 @@ _DEFAULT_SANDBOX_PYTHONS = (
 )
 
 
+# Environment variables a Playwright subprocess may inherit. Everything else (SECRET_KEY,
+# ENCRYPTION_KEY, DATABASE_URL, provider API keys, ...) is stripped so a script cannot read
+# backend secrets straight out of its own environment. The Playwright node's AI-step API URL
+# and execution token are baked into its generated script, so this allowlist does not break
+# AI steps.
+_SUBPROCESS_ENV_ALLOWLIST = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+        "DISPLAY",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        # Windows essentials
+        "SYSTEMROOT",
+        "WINDIR",
+        "PATHEXT",
+        "COMSPEC",
+    }
+)
+
+
+def scrubbed_subprocess_env() -> dict[str, str]:
+    """A minimal environment for a Playwright subprocess, without backend secrets.
+
+    Keeps only OS essentials plus any ``PLAYWRIGHT_*`` variables (browser cache path, etc.)
+    so browser launch keeps working while secrets stay out of the child process.
+    """
+    env: dict[str, str] = {
+        key: value for key, value in os.environ.items() if key in _SUBPROCESS_ENV_ALLOWLIST
+    }
+    for key, value in os.environ.items():
+        if key.startswith("PLAYWRIGHT_"):
+            env[key] = value
+    return env
+
+
 class PlaywrightSandboxUnavailableError(RuntimeError):
     """Raised when the Docker sandbox is required but cannot be used (fail closed)."""
 
