@@ -107,6 +107,25 @@ def describe_condition(alert_type: str, config: dict[str, Any]) -> str:
     return f"{cfg.threshold_count}+ executions in {window}"
 
 
+def _validate_alert_condition_fields(
+    *,
+    scope: AlertScope,
+    workflow_id: uuid.UUID | None,
+    renotify_mode: RenotifyMode,
+    cooldown_minutes: int | None,
+    alert_type: AlertType,
+    config: dict[str, Any],
+) -> None:
+    """Enforce cross-field scope, renotify, and config invariants."""
+    if scope == "workflow" and workflow_id is None:
+        raise ValueError("workflow_id is required when scope is 'workflow'")
+    if scope == "system" and workflow_id is not None:
+        raise ValueError("workflow_id must be omitted when scope is 'system'")
+    if renotify_mode == "cooldown" and cooldown_minutes is None:
+        raise ValueError("cooldown_minutes is required when renotify_mode is 'cooldown'")
+    parse_alert_config(alert_type, config)
+
+
 class _AlertWritableFields(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     description: str | None = None
@@ -122,13 +141,14 @@ class _AlertWritableFields(BaseModel):
 
     @model_validator(mode="after")
     def _validate(self) -> _AlertWritableFields:
-        if self.scope == "workflow" and self.workflow_id is None:
-            raise ValueError("workflow_id is required when scope is 'workflow'")
-        if self.scope == "system" and self.workflow_id is not None:
-            raise ValueError("workflow_id must be omitted when scope is 'system'")
-        if self.renotify_mode == "cooldown" and self.cooldown_minutes is None:
-            raise ValueError("cooldown_minutes is required when renotify_mode is 'cooldown'")
-        parse_alert_config(self.alert_type, self.config)
+        _validate_alert_condition_fields(
+            scope=self.scope,
+            workflow_id=self.workflow_id,
+            renotify_mode=self.renotify_mode,
+            cooldown_minutes=self.cooldown_minutes,
+            alert_type=self.alert_type,
+            config=self.config,
+        )
         return self
 
 
@@ -225,9 +245,14 @@ class AlertPreviewRequest(BaseModel):
 
     @model_validator(mode="after")
     def _validate(self) -> AlertPreviewRequest:
-        if self.scope == "workflow" and self.workflow_id is None:
-            raise ValueError("workflow_id is required when scope is 'workflow'")
-        parse_alert_config(self.alert_type, self.config)
+        _validate_alert_condition_fields(
+            scope=self.scope,
+            workflow_id=self.workflow_id,
+            renotify_mode=self.renotify_mode,
+            cooldown_minutes=self.cooldown_minutes,
+            alert_type=self.alert_type,
+            config=self.config,
+        )
         return self
 
 

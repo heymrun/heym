@@ -3,9 +3,12 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from fastapi import HTTPException
+import httpx
+from fastapi import FastAPI, HTTPException
 
 from app.api import alerts as alerts_api
+from app.api.deps import get_current_user
+from app.db.session import get_db
 from app.models import alert_schemas
 from app.models.alert_schemas import AlertCreate, AlertPreviewRequest, AlertUpdate
 from tests.route_requests import json_request
@@ -428,6 +431,79 @@ class TestPreview(unittest.IsolatedAsyncioTestCase):
             await alerts_api.preview_alert(payload, db=_empty_db(), current_user=_user())
 
         self.assertLessEqual(calls["n"], alerts_api.MAX_BACKTEST_STEPS + 1)
+
+
+class TestPreviewRouteValidation(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.user = _user()
+        self.db = _empty_db()
+        app = FastAPI()
+        app.include_router(alerts_api.router, prefix="/api/alerts")
+        app.dependency_overrides[get_current_user] = lambda: self.user
+        app.dependency_overrides[get_db] = lambda: self.db
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://heym"
+        )
+        self.addAsyncCleanup(self.client.aclose)
+
+    async def test_rejects_system_scope_with_workflow_id_with_422(self):
+        with patch(f"{MODULE}.get_accessible_workflow_ids", new=AsyncMock()) as access_mock:
+            response = await self.client.post(
+                "/api/alerts/preview",
+                json={
+                    "alert_type": "error_threshold",
+                    "scope": "system",
+                    "workflow_id": str(uuid.uuid4()),
+                    "config": {"window_minutes": 10, "threshold_count": 5},
+                },
+            )
+        self.assertEqual(response.status_code, 422)
+        access_mock.assert_not_awaited()
+
+    async def test_rejects_cooldown_without_cooldown_minutes_with_422(self):
+        with patch(f"{MODULE}.observe_config", new=AsyncMock()) as observe_mock:
+            response = await self.client.post(
+                "/api/alerts/preview",
+                json={
+                    "alert_type": "error_threshold",
+                    "scope": "system",
+                    "workflow_id": None,
+                    "config": {"window_minutes": 10, "threshold_count": 5},
+                    "renotify_mode": "cooldown",
+                    "cooldown_minutes": None,
+                },
+            )
+        self.assertEqual(response.status_code, 422)
+        observe_mock.assert_not_awaited()
+
+    async def test_accepts_wizard_shapes(self):
+        observation = SimpleNamespace(
+            observed_value=2.0, threshold_value=5.0, breached=False, context={}
+        )
+        for payload in (
+            {
+                "alert_type": "error_threshold",
+                "scope": "system",
+                "workflow_id": None,
+                "config": {"window_minutes": 60, "threshold_count": 5},
+                "lookback_hours": 1,
+                "renotify_mode": "on_recovery",
+                "cooldown_minutes": None,
+            },
+            {
+                "alert_type": "error_threshold",
+                "scope": "system",
+                "workflow_id": None,
+                "config": {"window_minutes": 60, "threshold_count": 5},
+                "lookback_hours": 1,
+                "renotify_mode": "cooldown",
+                "cooldown_minutes": 60,
+            },
+        ):
+            with self.subTest(renotify_mode=payload["renotify_mode"]):
+                with patch(f"{MODULE}.observe_config", new=AsyncMock(return_value=observation)):
+                    response = await self.client.post("/api/alerts/preview", json=payload)
+                self.assertEqual(response.status_code, 200)
 
 
 class TestTestEndpoint(unittest.IsolatedAsyncioTestCase):
