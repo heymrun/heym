@@ -100,8 +100,8 @@ function selectBoardTarget(key: HeymBoardFieldKey, id: string): void {
         v-else
         class="text-xs text-muted-foreground"
       >
-        Reads are scoped to this workflow's owner: their own workflows plus anything shared
-        with them.
+        Reads follow the user running the workflow and cover the workflows they can open.
+        Cron, portal and other triggered runs read as the workflow owner.
       </p>
     </div>
 
