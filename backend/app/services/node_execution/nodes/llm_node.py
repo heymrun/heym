@@ -33,11 +33,11 @@ def execute(ctx: NodeExecutionContext) -> object:
     temperature = node_data.get("temperature", 0.7)
     reasoning_effort = node_data.get("reasoningEffort")
     max_tokens = node_data.get("maxTokens")
-    json_output_enabled = bool(node_data.get("jsonOutputEnabled", False))
+    output_type = node_data.get("outputType", "text")
+    json_output_enabled = bool(node_data.get("jsonOutputEnabled", False)) and output_type != "image"
     json_output_schema = node_data.get("jsonOutputSchema", "")
     batch_mode_enabled = bool(node_data.get("batchModeEnabled", False))
     responses_api_enabled = bool(node_data.get("responsesApiEnabled", False))
-    output_type = node_data.get("outputType", "text")
     image_size = node_data.get("imageSize", "1024x1024")
     image_quality = node_data.get("imageQuality", "auto")
     image_input_enabled = bool(node_data.get("imageInputEnabled", False))
