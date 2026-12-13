@@ -95,9 +95,14 @@ also accepts `default`, `dynamic`, and `expression` metadata for fields; these a
 stored with the manifest, but plugin nodes currently read the saved node config
 at runtime rather than auto-populating missing config from defaults.
 
-Non-secret string fields are rendered with the expression input UI. At runtime,
-any saved string config value that starts with `$` is resolved before the handler
-is called.
+Non-secret `string` fields declared in the manifest are rendered with the
+expression input UI. At runtime, before the handler is called, those fields
+evaluate values starting with `$` as expressions (preserving typed results) with
+fallback to text template rendering for leading-reference text, and interpolate
+embedded `$` references (such as `Bearer $input.token`) as text templates.
+Secret fields, `select` fields, and undeclared keys keep single-expression
+evaluation only when the value starts with `$`, so values such as `Secret$now`
+are never template-rendered.
 
 ## Handler Functions
 
