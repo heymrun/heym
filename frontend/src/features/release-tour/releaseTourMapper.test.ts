@@ -381,6 +381,9 @@ describe("shipped release registry", () => {
     const catalog = buildReleaseTourCatalog(RELEASE_REGISTRY);
 
     expect(catalog?.slides.map((slide) => slide.id)).toEqual([
+      "clarify-knowledge-bases",
+      "chat-regenerate-next-prompt",
+      "chat-files-and-pages",
       "mcp-oauth-login",
       "history-rerun-bar",
     ]);

@@ -10,19 +10,16 @@ const step = useCycleStep(3, 2200);
 
 <template>
   <div class="flex h-full w-full flex-col gap-2 rounded-lg bg-card p-3 text-xs">
-    <div class="flex min-h-0 flex-1 flex-col justify-end gap-2 overflow-hidden [mask-image:linear-gradient(to_bottom,transparent,#000_1.5rem)]">
-      <p class="ml-auto w-fit rounded-xl bg-primary px-2.5 py-1.5 text-primary-foreground">
-        Draft the weekly sales report
-      </p>
+    <div class="flex min-h-0 flex-1 flex-col justify-end gap-2">
       <p class="w-fit max-w-[90%] rounded-xl bg-muted px-2.5 py-1.5 text-foreground">
-        Drafted it: revenue is up 8% on last week.
+        This week's draft is ready: revenue is up 8%.
       </p>
       <p class="ml-auto w-fit rounded-xl bg-primary px-2.5 py-1.5 text-primary-foreground">
         Send the weekly sales report
       </p>
       <div class="space-y-1">
         <p class="w-fit max-w-[90%] rounded-xl bg-muted px-2.5 py-1.5 text-foreground">
-          {{ step === 2 ? "The report went out on Monday to 12 people. Open rates follow tomorrow." : "Sent the weekly sales report to 12 people." }}
+          {{ step === 2 ? "The report reached 12 people on Monday." : "Sent the weekly sales report to 12 people." }}
         </p>
         <div
           class="flex items-center gap-1 text-muted-foreground"

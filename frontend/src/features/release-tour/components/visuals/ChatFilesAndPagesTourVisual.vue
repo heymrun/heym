@@ -5,20 +5,21 @@ import { Check, FileText, Globe, Image, LoaderCircle } from "lucide-vue-next";
 import { useCycleStep } from "@/features/release-tour/useCycleStep";
 
 // Mock UI only. 0: two photos become a PDF (tool running) · 1: the PDF link is ready ·
-// 2: a web page is read and turned into a Word file.
+// 2: a web page is read and turned into a Word file. Every step fits the frame: the
+// release tour E2E fails on anything drawn outside it, clipped or not.
 const step = useCycleStep(3, 2400);
 
 const readsPage = computed<boolean>(() => step.value === 2);
 </script>
 
 <template>
-  <div class="flex h-full w-full flex-col gap-2 overflow-hidden rounded-lg bg-card p-3 text-xs">
-    <div class="flex min-h-0 flex-1 flex-col justify-end gap-2 overflow-hidden [mask-image:linear-gradient(to_bottom,transparent,#000_1.5rem)]">
-      <p class="ml-auto w-fit rounded-xl bg-primary px-2.5 py-1.5 text-primary-foreground">
-        Can you help with some paperwork?
-      </p>
-      <p class="w-fit max-w-[90%] rounded-xl bg-muted px-2.5 py-1.5 text-foreground">
-        Sure. Send me photos, files or links.
+  <div class="flex h-full w-full flex-col gap-2 rounded-lg bg-card p-3 text-xs">
+    <div class="flex min-h-0 flex-1 flex-col justify-end gap-2">
+      <p
+        v-if="step === 0"
+        class="w-fit max-w-[90%] rounded-xl bg-muted px-2.5 py-1.5 text-foreground"
+      >
+        Send me photos, files or links.
       </p>
       <div class="ml-auto flex w-fit max-w-[85%] flex-col items-end gap-1">
         <p class="rounded-xl bg-primary px-2.5 py-1.5 text-primary-foreground">
@@ -46,13 +47,13 @@ const readsPage = computed<boolean>(() => step.value === 2);
       >
         <p
           v-if="readsPage"
-          class="flex items-center gap-1.5 text-muted-foreground"
+          class="flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-muted-foreground"
         >
           <Globe class="size-3" />
           Reading heym.run...
           <Check class="ml-auto size-3 text-green-600 dark:text-green-400" />
         </p>
-        <p class="flex items-center gap-1.5 text-muted-foreground">
+        <p class="flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-muted-foreground">
           <FileText class="size-3" />
           {{ readsPage ? 'Creating "Heym blog.docx"...' : 'Creating "Receipts.pdf"...' }}
           <LoaderCircle
