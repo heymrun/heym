@@ -1,5 +1,6 @@
 """File tools: toolbox dispatch, Agent node wiring and the Code node's Files field."""
 
+import os
 import tempfile
 import unittest
 import uuid
@@ -184,11 +185,38 @@ def _agent_executor(actor: uuid.UUID | None) -> WorkflowExecutor:
     return executor
 
 
+class RunnerClearsOutputsTests(unittest.TestCase):
+    def test_the_last_calls_outputs_are_removed_inside_the_sandbox(self) -> None:
+        from app.services.file_sandbox import runner
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            out.mkdir()
+            host_file = Path(tmp) / "host.txt"
+            host_file.write_text("keep")
+            (out / "report.xlsx").write_bytes(b"x")
+            (out / "nested").mkdir()
+            (out / "nested" / "a.txt").write_text("a")
+            os.symlink(host_file, out / "link.txt")
+            with patch.object(runner, "_OUT_DIR", str(out)):
+                runner._clear_outputs()
+            self.assertEqual(os.listdir(out), [])
+            self.assertEqual(host_file.read_text(), "keep")
+
+    def test_a_missing_out_folder_is_fine(self) -> None:
+        from app.services.file_sandbox import runner
+
+        with patch.object(runner, "_OUT_DIR", "/nonexistent/heym/out"):
+            runner._clear_outputs()
+
+
 class SandboxModuleTests(unittest.TestCase):
     def test_the_converter_ocr_ships_into_the_sandbox(self) -> None:
         from app.services.file_sandbox.executor import module_sources
 
-        self.assertEqual(set(module_sources()), {"heym_files", "heym_inspector", "heym_ocr"})
+        self.assertEqual(
+            set(module_sources()), {"heym_files", "heym_inspector", "heym_ocr", "heym_docs"}
+        )
         self.assertIn("def pdf_to_text(", module_sources()["heym_ocr"])
 
     def test_a_module_with_dataclasses_installs(self) -> None:

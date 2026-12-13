@@ -383,7 +383,6 @@ describe("shipped release registry", () => {
     expect(catalog?.slides.map((slide) => slide.id)).toEqual([
       "mcp-oauth-login",
       "history-rerun-bar",
-      "heym-board-reads",
     ]);
   });
 
@@ -398,7 +397,7 @@ describe("shipped release registry", () => {
 
     expect(tours.map((tour) => tour.tourVisual)).toContain("history-rerun-bar");
     expect(tours.map((tour) => tour.tourVisual)).toContain("clarify-knowledge-bases");
-    expect(tours.map((tour) => tour.tourVisual)).toContain("heym-board-reads");
+    expect(tours.map((tour) => tour.tourVisual)).toContain("chat-files-and-pages");
     expect(tours.map((tour) => tour.tourVisual)).toContain("mcp-oauth-login");
     expect(tours.map((tour) => tour.tourVisual)).toContain("chat-regenerate-next-prompt");
     for (const tour of tours) {

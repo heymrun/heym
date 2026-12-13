@@ -14,11 +14,13 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.services.file_sandbox import docs_writer
 from app.services.file_sandbox.executor import build_payload, run_in_sandbox
 from app.services.file_sandbox.limits import (
     LIST_FILES_DEFAULT_LIMIT,
     LIST_FILES_MAX_LIMIT,
     MAX_CODE_CHARS,
+    MAX_CREATE_CONTENT_CHARS,
     MAX_FILES_PER_CALL,
     MAX_WORKSPACE_BYTES,
 )
@@ -38,8 +40,9 @@ LIST_FILES_TOOL = "list_files"
 INSPECT_FILE_TOOL = "inspect_file"
 RUN_PYTHON_TOOL = "run_python"
 CLEAR_WORKSPACE_TOOL = "clear_workspace"
+CREATE_FILE_TOOL = "create_file"
 FILE_TOOL_NAMES = frozenset(
-    {LIST_FILES_TOOL, INSPECT_FILE_TOOL, RUN_PYTHON_TOOL, CLEAR_WORKSPACE_TOOL}
+    {LIST_FILES_TOOL, INSPECT_FILE_TOOL, RUN_PYTHON_TOOL, CLEAR_WORKSPACE_TOOL, CREATE_FILE_TOOL}
 )
 
 _PARAMETERS: dict[str, dict[str, Any]] = {
@@ -78,6 +81,61 @@ _PARAMETERS: dict[str, dict[str, Any]] = {
         "required": ["code"],
     },
     CLEAR_WORKSPACE_TOOL: {"type": "object", "properties": {}, "required": []},
+    CREATE_FILE_TOOL: {
+        "type": "object",
+        "properties": {
+            "format": {
+                "type": "string",
+                "enum": list(docs_writer.FORMATS),
+                "description": "The file type to make.",
+            },
+            "filename": {
+                "type": "string",
+                "description": "File name; the extension follows `format`.",
+            },
+            "title": {"type": "string", "description": "Optional title at the top."},
+            "content": {
+                "type": "string",
+                "description": (
+                    "The document as Markdown: headings, paragraphs, lists, tables, bold, "
+                    "italic, links, and ![caption](Drive file name or id) for a picture."
+                ),
+            },
+            "sheets": {
+                "type": "array",
+                "description": "xlsx and csv: the tables. csv takes one.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "columns": {"type": "array", "items": {"type": "string"}},
+                        "rows": {
+                            "type": "array",
+                            "items": {},
+                            "description": "Each row a list of cells, or an object by column.",
+                        },
+                    },
+                    "required": ["rows"],
+                },
+            },
+            "images": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "pdf, docx, html: Drive image ids or exact names, placed after the content "
+                    "in order. With no content, a PDF gets one image per page."
+                ),
+            },
+            "source": {
+                "type": "string",
+                "description": (
+                    "A workspace text file to use as the content, such as the saved_path "
+                    "load_url returned (/input/web/...) or a /work file."
+                ),
+            },
+        },
+        "required": ["format"],
+    },
 }
 
 _DESCRIPTIONS = {
@@ -106,15 +164,23 @@ _DESCRIPTIONS = {
         "Delete this conversation's file workspace: mounted copies and everything under /work. "
         "Drive files are not touched. Only when the user asks to clean up."
     ),
+    CREATE_FILE_TOOL: (
+        "Make a file and save it to Heym Drive: pdf, docx (Word), xlsx (Excel), csv, md, html "
+        "or txt. Write the content as Markdown; pass `sheets` for spreadsheets and `images` "
+        "for pictures (two photos to one PDF: `images` alone). Returns the file and its "
+        "download link. No code needed."
+    ),
 }
 
 
-def tool_names(*, include_clear: bool) -> list[str]:
+def tool_names(*, include_clear: bool, include_create: bool = False) -> list[str]:
     names = [LIST_FILES_TOOL, INSPECT_FILE_TOOL, RUN_PYTHON_TOOL]
+    if include_create:
+        names.append(CREATE_FILE_TOOL)
     return names + [CLEAR_WORKSPACE_TOOL] if include_clear else names
 
 
-def tool_schemas(*, include_clear: bool) -> list[dict[str, Any]]:
+def tool_schemas(*, include_clear: bool, include_create: bool = False) -> list[dict[str, Any]]:
     """OpenAI function-tool schemas for a Chat turn."""
     return [
         {
@@ -125,7 +191,7 @@ def tool_schemas(*, include_clear: bool) -> list[dict[str, Any]]:
                 "parameters": _PARAMETERS[name],
             },
         }
-        for name in tool_names(include_clear=include_clear)
+        for name in tool_names(include_clear=include_clear, include_create=include_create)
     ]
 
 
@@ -151,6 +217,28 @@ def _string_list(raw: object) -> list[str]:
     return []
 
 
+def create_spec(args: dict[str, Any]) -> dict[str, Any]:
+    """Validate ``create_file`` arguments before a sandbox starts; images are added later."""
+    fmt = docs_writer.normalize_format(args.get("format"))
+    content = args.get("content")
+    content = "" if content is None else str(content)
+    if len(content) > MAX_CREATE_CONTENT_CHARS:
+        raise ValueError(
+            f"`content` is limited to {MAX_CREATE_CONTENT_CHARS:,} characters. Save long text "
+            "under /work with run_python and pass it as `source`."
+        )
+    sheets = args.get("sheets")
+    docs_writer.normalize_sheets(sheets)
+    return {
+        "format": fmt,
+        "filename": docs_writer.output_name(args.get("filename"), fmt),
+        "title": str(args.get("title") or "").strip()[:300],
+        "content": content,
+        "sheets": sheets,
+        "source": str(args.get("source") or "").strip(),
+    }
+
+
 class FileToolbox:
     """The file tools of one workspace, acting as one actor."""
 
@@ -162,6 +250,7 @@ class FileToolbox:
         source_label: str,
         workflow_id: uuid.UUID | None = None,
         include_clear: bool = False,
+        include_create: bool = False,
         on_mount: Callable[[list[DriveFileRef]], None] | None = None,
         input_files: list[DriveFileRef] | None = None,
         scope: RunFileScope | None = None,
@@ -171,6 +260,7 @@ class FileToolbox:
         self.source_label = source_label
         self.workflow_id = workflow_id
         self.include_clear = include_clear
+        self.include_create = include_create
         self.on_mount = on_mount
         # Files the agent's input carried; named in its instructions so it opens them first.
         self.input_files = list(input_files or [])
@@ -186,6 +276,8 @@ class FileToolbox:
                 return self._inspect(args)
             if name == RUN_PYTHON_TOOL:
                 return self._run(args)
+            if name == CREATE_FILE_TOOL and self.include_create:
+                return self._create(args)
             if name == CLEAR_WORKSPACE_TOOL and self.include_clear:
                 self.workspace.delete()
                 return {"cleared": True}
@@ -313,6 +405,38 @@ class FileToolbox:
                 "The workspace is over 2 GB. Delete scratch files under /work before the next "
                 "call, or clear the workspace."
             )
+        return result
+
+    def _create(self, args: dict[str, Any]) -> dict[str, Any]:
+        spec = create_spec(args)
+        with self.workspace.lock:
+            entries, pruned = self._prepare(_string_list(args.get("images")))
+            spec["images"] = [entry["path"] for entry in entries]
+            outcome = run_in_sandbox(self.workspace, build_payload("create", spec=spec))
+            collected, rejected = self.workspace.collect_outputs()
+            self.workspace.touch()
+        generated, store_rejected = store_outputs(
+            collected,
+            owner_id=self.actor_id,
+            workflow_id=self.workflow_id,
+            source_label=self.source_label,
+        )
+        if not outcome.success:
+            return {"ok": False, "error": outcome.error or "The file could not be made."}
+        made = next(
+            (item for item in generated if item["name"] == spec["filename"]),
+            generated[0] if generated else None,
+        )
+        if made is None:
+            reasons = "; ".join(rejected + store_rejected) or "nothing was written"
+            return {"ok": False, "error": f"The file could not be saved to Drive: {reasons}"}
+        result: dict[str, Any] = {"ok": True, "file": made}
+        details = outcome.result if isinstance(outcome.result, dict) else {}
+        for key in ("pages", "sheets", "notes"):
+            if details.get(key):
+                result[key] = details[key]
+        if pruned:
+            result["removed_inputs"] = pruned
         return result
 
 

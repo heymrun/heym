@@ -75,6 +75,7 @@ def module_sources() -> dict[str, str]:
         "heym_files": _source("heym_files.py"),
         "heym_inspector": _source("inspector.py"),
         "heym_ocr": (_HERE.parent / "ocr_service.py").read_text(encoding="utf-8"),
+        "heym_docs": _source("docs_writer.py"),
     }
 
 

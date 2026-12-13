@@ -152,11 +152,14 @@ class RealSandboxTests(unittest.TestCase):
         )
         self.assertTrue(first.success, first.error)
         self.assertEqual(first.stdout.strip(), "45")
-        second = self._python("import pandas as pd\nprint(len(pd.read_pickle('/work/sales.pkl')))")
-        self.assertEqual(second.stdout.strip(), "10")
         collected, rejected = self.ws.collect_outputs()
         self.assertEqual([c.name for c in collected], ["summary.csv"])
         self.assertEqual(rejected, [])
+        second = self._python(
+            "import os, pandas as pd\n"
+            "print(len(pd.read_pickle('/work/sales.pkl')), os.listdir('/work/out'))"
+        )
+        self.assertEqual(second.stdout.strip(), "10 []")
 
     def test_a_symlink_planted_in_out_is_not_collected(self) -> None:
         self._python("import os\nos.symlink('/etc/passwd', '/work/out/passwd.txt')")
@@ -203,6 +206,85 @@ class RealSandboxTests(unittest.TestCase):
         self.assertEqual(result.result, {"total": 45, "name": "q3.xlsx"})
         self.assertEqual(result.files, stored)
         self.assertEqual([c.name for c in store.call_args.args[0]], ["out.csv"])
+
+    def test_create_writes_a_turkish_pdf_inside_the_sandbox(self) -> None:
+        from io import BytesIO
+
+        from pypdf import PdfReader
+
+        outcome = run_in_sandbox(
+            self.ws,
+            build_payload(
+                "create",
+                spec={
+                    "format": "pdf",
+                    "filename": "Rapor Ağustos",
+                    "content": "# Aylık Rapor\n\n| Bölge | Tutar |\n| --- | --- |\n| İzmir | 980 |",
+                },
+            ),
+        )
+        self.assertTrue(outcome.success, outcome.error)
+        self.assertEqual(outcome.result["pages"], 1)
+        collected, rejected = self.ws.collect_outputs()
+        self.assertEqual(rejected, [])
+        self.assertEqual([item.name for item in collected], ["Rapor Ağustos.pdf"])
+        text = PdfReader(BytesIO(collected[0].data)).pages[0].extract_text()
+        self.assertIn("Aylık Rapor", text)
+        self.assertIn("İzmir", text)
+
+    def test_an_output_name_can_be_written_again_after_it_was_collected(self) -> None:
+        spec = {
+            "format": "csv",
+            "filename": "team",
+            "sheets": [{"columns": ["name"], "rows": [["Ayşe"]]}],
+        }
+        for _ in range(3):
+            outcome = run_in_sandbox(self.ws, build_payload("create", spec=spec))
+            self.assertTrue(outcome.success, outcome.error)
+            collected, rejected = self.ws.collect_outputs()
+            self.assertEqual(([item.name for item in collected], rejected), (["team.csv"], []))
+
+    def test_create_puts_each_input_image_on_its_own_pdf_page(self) -> None:
+        from io import BytesIO
+
+        from PIL import Image
+        from pypdf import PdfReader
+
+        paths = []
+        for name, size in (("a.jpg", (1200, 900)), ("b.png", (500, 1500))):
+            image = self.dir / name
+            Image.new("RGB", size, "teal").save(image)
+            paths.append(self.ws.add_inputs([_ref(image)])[-1]["path"])
+        outcome = run_in_sandbox(
+            self.ws,
+            build_payload("create", spec={"format": "pdf", "filename": "photos", "images": paths}),
+        )
+        self.assertTrue(outcome.success, outcome.error)
+        collected, _rejected = self.ws.collect_outputs()
+        self.assertEqual(len(PdfReader(BytesIO(collected[0].data)).pages), 2)
+
+    def test_the_pdf_renderer_loads_no_network_url_and_no_host_file(self) -> None:
+        outcome = self._python(
+            "import heym_docs\n"
+            "fetcher = heym_docs._local_fetcher()\n"
+            "for url in ('http://169.254.169.254/latest/meta-data/', 'file:///etc/passwd'):\n"
+            "    try:\n"
+            "        fetcher.fetch(url)\n"
+            "        print('loaded', url)\n"
+            "    except ValueError:\n"
+            "        print('refused', url)\n"
+        )
+        self.assertTrue(outcome.success, outcome.error)
+        self.assertNotIn("loaded", outcome.stdout)
+        self.assertEqual(outcome.stdout.count("refused"), 2)
+
+    def test_create_reports_a_bad_request_without_a_traceback(self) -> None:
+        outcome = run_in_sandbox(
+            self.ws, build_payload("create", spec={"format": "csv", "filename": "t"})
+        )
+        self.assertFalse(outcome.success)
+        self.assertIn("sheets", outcome.error)
+        self.assertNotIn("Traceback", outcome.error)
 
 
 if __name__ == "__main__":
