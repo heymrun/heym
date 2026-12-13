@@ -71,7 +71,7 @@ export type TemplateKind = "workflow" | "node";
 
 export interface UpdateTemplatePayload {
   name?: string;
-  description?: string;
+  description?: string | null;
   tags?: string[];
   visibility?: TemplateVisibility;
   shared_with?: string[];

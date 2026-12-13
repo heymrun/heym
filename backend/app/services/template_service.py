@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any, TypeVar
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.db.models import NodeTemplate, TeamMember, TemplateVisibility, User, WorkflowTemplate
+
+_UNSET: Any = object()
+_TemplateT = TypeVar("_TemplateT", WorkflowTemplate, NodeTemplate)
 
 
 async def _get_user_team_ids(db: AsyncSession, user_id: uuid.UUID) -> set[str]:
@@ -239,21 +243,21 @@ async def increment_node_template_use(db: AsyncSession, template: NodeTemplate) 
     return template
 
 
-async def update_workflow_template(
+async def _update_template(
     db: AsyncSession,
-    template: WorkflowTemplate,
+    template: _TemplateT,
     *,
     name: str | None = None,
-    description: str | None = None,
+    description: Any = _UNSET,
     tags: list[str] | None = None,
     visibility: str | None = None,
     shared_with: list[str] | None = None,
     shared_with_teams: list[str] | None = None,
-) -> WorkflowTemplate:
-    """Update editable metadata of a workflow template (author only)."""
+) -> _TemplateT:
     if name is not None:
         template.name = name
-    if description is not None:
+    # Only description accepts explicit None (to clear it); NOT NULL fields keep ignoring None.
+    if description is not _UNSET:
         template.description = description
     if tags is not None:
         template.tags = tags
@@ -266,6 +270,30 @@ async def update_workflow_template(
     await db.commit()
     await db.refresh(template)
     return template
+
+
+async def update_workflow_template(
+    db: AsyncSession,
+    template: WorkflowTemplate,
+    *,
+    name: str | None = None,
+    description: Any = _UNSET,
+    tags: list[str] | None = None,
+    visibility: str | None = None,
+    shared_with: list[str] | None = None,
+    shared_with_teams: list[str] | None = None,
+) -> WorkflowTemplate:
+    """Update editable metadata of a workflow template (author only)."""
+    return await _update_template(
+        db,
+        template,
+        name=name,
+        description=description,
+        tags=tags,
+        visibility=visibility,
+        shared_with=shared_with,
+        shared_with_teams=shared_with_teams,
+    )
 
 
 async def update_node_template(
@@ -273,28 +301,23 @@ async def update_node_template(
     template: NodeTemplate,
     *,
     name: str | None = None,
-    description: str | None = None,
+    description: Any = _UNSET,
     tags: list[str] | None = None,
     visibility: str | None = None,
     shared_with: list[str] | None = None,
     shared_with_teams: list[str] | None = None,
 ) -> NodeTemplate:
     """Update editable metadata of a node template (author only)."""
-    if name is not None:
-        template.name = name
-    if description is not None:
-        template.description = description
-    if tags is not None:
-        template.tags = tags
-    if visibility is not None:
-        template.visibility = visibility
-    if shared_with is not None:
-        template.shared_with = shared_with
-    if shared_with_teams is not None:
-        template.shared_with_teams = shared_with_teams
-    await db.commit()
-    await db.refresh(template)
-    return template
+    return await _update_template(
+        db,
+        template,
+        name=name,
+        description=description,
+        tags=tags,
+        visibility=visibility,
+        shared_with=shared_with,
+        shared_with_teams=shared_with_teams,
+    )
 
 
 async def delete_workflow_template(db: AsyncSession, template: WorkflowTemplate) -> None:

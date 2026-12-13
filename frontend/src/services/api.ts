@@ -3892,7 +3892,7 @@ export const templatesApi = {
     id: string,
     payload: {
       name?: string;
-      description?: string;
+      description?: string | null;
       tags?: string[];
       visibility?: string;
       shared_with?: string[];
@@ -3906,7 +3906,7 @@ export const templatesApi = {
     id: string,
     payload: {
       name?: string;
-      description?: string;
+      description?: string | null;
       tags?: string[];
       visibility?: string;
       shared_with?: string[];
