@@ -954,7 +954,12 @@ def execute(ctx: NodeExecutionContext) -> object:
                 **_page_info(),
             }
         elif operation == "getUserIssues":
-            state = str(node_data.get("githubState", "open") or "open").strip() or "open"
+            state = (
+                self.evaluate_nonempty_message_template(
+                    str(node_data.get("githubState", "open") or "open"), inputs, node_id
+                ).strip()
+                or "open"
+            )
             per_page_value = self.evaluate_nonempty_message_template(
                 str(node_data.get("githubPerPage", "30") or "30"), inputs, node_id
             ).strip()
