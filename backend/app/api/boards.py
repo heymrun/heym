@@ -689,7 +689,8 @@ async def update_column(
     fields_set = request.model_fields_set
     if request.name is not None:
         column.name = request.name
-    if request.color is not None:
+    # A null color clears it: the settings dialog sends null when "No color" is selected.
+    if "color" in fields_set:
         column.color = request.color
     if request.position is not None:
         await _reorder_columns(db, board, column, request.position)

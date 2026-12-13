@@ -241,3 +241,51 @@ class CreateBoardModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(create.await_args_list[1].kwargs["request"].mapper_credential_id)
         self.assertIsNone(result["board"]["agentic_kanban_model"])
         self.assertIn("Agentic Kanban Model", result["note"])
+
+
+class UpdateColumnColorToolTests(unittest.IsolatedAsyncioTestCase):
+    def test_update_board_column_documents_that_null_clears_color(self) -> None:
+        self.assertIn("null clears the color", chat_boards._TOOLS["update_board_column"][1])
+
+    async def test_update_board_column_passes_null_color_in_fields_set(self) -> None:
+        board_id = uuid.uuid4()
+        column_id = uuid.uuid4()
+        column = SimpleNamespace(id=column_id, name="Review", position=1, color=None)
+        db = MagicMock()
+        savepoint = AsyncMock()
+        savepoint.is_active = True
+        db.begin_nested = AsyncMock(return_value=savepoint)
+
+        with patch.object(
+            chat_boards.boards_api, "update_column", AsyncMock(return_value=column)
+        ) as update:
+            result = await chat_boards.call_board_tool(
+                db,
+                SimpleNamespace(id=uuid.uuid4()),
+                "update_board_column",
+                {"board_id": str(board_id), "column_id": str(column_id), "color": None},
+                "http://h",
+            )
+
+        self.assertTrue(result["updated"])
+        self.assertIsNone(result["column"]["color"])
+        request = update.await_args.kwargs["request"]
+        self.assertIn("color", request.model_fields_set)
+        self.assertIsNone(request.color)
+
+    async def test_update_board_column_refuses_color_over_32_characters(self) -> None:
+        db = AsyncMock()
+        result = await chat_boards.call_board_tool(
+            db,
+            SimpleNamespace(id=uuid.uuid4()),
+            "update_board_column",
+            {
+                "board_id": str(uuid.uuid4()),
+                "column_id": str(uuid.uuid4()),
+                "color": "x" * 33,
+            },
+            "http://h",
+        )
+        self.assertIn("error", result)
+        self.assertIn("color", result["error"])
+        db.begin_nested.assert_not_called()
