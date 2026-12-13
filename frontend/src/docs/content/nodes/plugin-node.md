@@ -30,11 +30,18 @@ For trigger‑style plugins that start a workflow, see the
 
 The node's configuration form is generated from the plugin's manifest. Each field
 declared by the plugin (`string`, `number`, `boolean`, or `select`) is rendered
-automatically. Non-secret string fields use the expression input, and saved
-string config values that start with `$` are resolved before the plugin handler
-runs.
+automatically. Non-secret `string` fields use the expression input: values
+starting with `$` resolve as expressions (preserving typed values such as
+numbers, lists, and objects) or fall back to template rendering for
+leading-reference text (such as `$input.name signed up`), and strings with
+embedded `$` references (such as `Bearer $input.token`) are interpolated as text
+templates before the plugin handler runs.
 
-Secret fields (such as API keys) are masked in the UI and never written to logs.
+Secret fields (such as API keys), `select` fields, and undeclared config keys
+are not template-rendered. Only values starting with `$` are evaluated as
+single expressions, so a secret containing `$` (such as `Secret$now`) is passed
+through verbatim. Secret fields are also masked in the UI and never written to
+logs.
 
 ## How Plugins Run
 
