@@ -89,7 +89,7 @@ async function runBacktest(): Promise<void> {
     preview.value = await alertsStore.previewCondition({
       alert_type: props.alertType,
       scope: props.scope,
-      workflow_id: props.workflowId,
+      workflow_id: props.scope === "workflow" ? props.workflowId : null,
       config: props.config,
       lookback_hours: Number(lookbackHours.value),
       renotify_mode: props.renotifyMode,
