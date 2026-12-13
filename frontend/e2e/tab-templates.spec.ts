@@ -71,3 +71,44 @@ test("switches between Workflows and Nodes template kinds", async ({ page }) => 
     await deleteWorkflowTemplate(page, template.id);
   }
 });
+
+test("clears an existing template description from Edit Template", async ({ page }) => {
+  const templateName = `E2E Clear Description ${Date.now()}`;
+  const template = await createWorkflowTemplate(page, templateName);
+
+  try {
+    await page.goto("/?tab=templates");
+    const templateCard = page.getByTestId(`template-card-${template.id}`);
+    await expect(templateCard).toBeVisible();
+    await expect(templateCard.getByText("Playwright template")).toBeVisible();
+
+    await templateCard.hover();
+    await templateCard.getByTitle("Edit template").click();
+    await expect(page.getByRole("heading", { name: "Edit Template" })).toBeVisible();
+
+    const descriptionInput = page.getByPlaceholder("What does this template do?");
+    await expect(descriptionInput).toHaveValue("Playwright template");
+    await descriptionInput.fill("");
+
+    const patchPromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        new URL(response.url()).pathname === `/api/templates/workflow/${template.id}`,
+    );
+    await page.getByRole("button", { name: "Save Changes" }).click();
+
+    const patchResponse = await patchPromise;
+    expect(patchResponse.ok()).toBeTruthy();
+    const patchBody = patchResponse.request().postDataJSON() as Record<string, unknown>;
+    expect(patchBody).toHaveProperty("description", null);
+
+    await expect(page.getByRole("heading", { name: "Edit Template" })).toHaveCount(0);
+    await expect(templateCard.getByText("Playwright template")).toHaveCount(0);
+
+    await page.reload();
+    await expect(templateCard).toBeVisible();
+    await expect(templateCard.getByText("Playwright template")).toHaveCount(0);
+  } finally {
+    await deleteWorkflowTemplate(page, template.id);
+  }
+});

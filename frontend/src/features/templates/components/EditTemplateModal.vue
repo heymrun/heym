@@ -87,7 +87,7 @@ async function submit(): Promise<void> {
   try {
     const payload = {
       name: name.value.trim(),
-      description: description.value.trim() || undefined,
+      description: description.value.trim() || null,
       tags: parsedTags(),
       visibility: visibility.value,
       shared_with: sharedWith.value,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -217,6 +218,22 @@ async def use_node_template(
     return _nd_response(template)
 
 
+def _template_patch_kwargs(
+    payload: UpdateWorkflowTemplateRequest | UpdateNodeTemplateRequest,
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        "name": payload.name,
+        "tags": payload.tags,
+        "visibility": payload.visibility.value if payload.visibility else None,
+        "shared_with": payload.shared_with,
+        "shared_with_teams": payload.shared_with_teams,
+    }
+    # Forward description only when explicitly provided so null clears it and omission keeps it.
+    if "description" in payload.model_fields_set:
+        kwargs["description"] = payload.description
+    return kwargs
+
+
 @router.patch("/workflow/{template_id}", response_model=WorkflowTemplateResponse)
 async def update_workflow_template(
     template_id: uuid.UUID,
@@ -233,12 +250,7 @@ async def update_workflow_template(
     template = await template_service.update_workflow_template(
         db,
         template,
-        name=payload.name,
-        description=payload.description,
-        tags=payload.tags,
-        visibility=payload.visibility.value if payload.visibility else None,
-        shared_with=payload.shared_with,
-        shared_with_teams=payload.shared_with_teams,
+        **_template_patch_kwargs(payload),
     )
     template = await template_service.get_workflow_template_unchecked(db, template.id)
     return _wf_response(template)
@@ -260,12 +272,7 @@ async def update_node_template(
     template = await template_service.update_node_template(
         db,
         template,
-        name=payload.name,
-        description=payload.description,
-        tags=payload.tags,
-        visibility=payload.visibility.value if payload.visibility else None,
-        shared_with=payload.shared_with,
-        shared_with_teams=payload.shared_with_teams,
+        **_template_patch_kwargs(payload),
     )
     template = await template_service.get_node_template_unchecked(db, template.id)
     return _nd_response(template)
