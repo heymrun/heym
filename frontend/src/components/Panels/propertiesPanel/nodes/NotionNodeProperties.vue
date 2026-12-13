@@ -221,33 +221,30 @@ const {
           </Button>
         </div>
       </div>
-      <Select
-        v-if="(selectedNode.data.notionDataSourceInputMode || 'select') === 'select'"
-        :model-value="selectedNode.data.notionDataSourceId || ''"
-        :options="notionDataSourceOptions"
-        :disabled="!selectedNode.data.credentialId || loadingNotionDataSources"
-        @update:model-value="updateNodeData('notionDataSourceId', $event)"
-      />
-      <Input
-        v-if="(selectedNode.data.notionDataSourceInputMode || 'select') === 'select'"
-        v-model="notionDataSourceSearch"
-        placeholder="Search data sources..."
-        :disabled="!selectedNode.data.credentialId"
-      />
-      <Button
-        v-if="
-          (selectedNode.data.notionDataSourceInputMode || 'select') === 'select' &&
-            notionDataSourcesHasMore
-        "
-        type="button"
-        variant="outline"
-        size="sm"
-        :loading="loadingNotionDataSources"
-        :disabled="loadingNotionDataSources"
-        @click="loadNotionDataSourcesForSelectedNode(true)"
-      >
-        Load more
-      </Button>
+      <template v-if="(selectedNode.data.notionDataSourceInputMode || 'select') === 'select'">
+        <Select
+          :model-value="selectedNode.data.notionDataSourceId || ''"
+          :options="notionDataSourceOptions"
+          :disabled="!selectedNode.data.credentialId || loadingNotionDataSources"
+          @update:model-value="updateNodeData('notionDataSourceId', $event)"
+        />
+        <Input
+          v-model="notionDataSourceSearch"
+          placeholder="Search data sources..."
+          :disabled="!selectedNode.data.credentialId"
+        />
+        <Button
+          v-if="notionDataSourcesHasMore"
+          type="button"
+          variant="outline"
+          size="sm"
+          :loading="loadingNotionDataSources"
+          :disabled="loadingNotionDataSources"
+          @click="loadNotionDataSourcesForSelectedNode(true)"
+        >
+          Load more
+        </Button>
+      </template>
       <ExpressionInput
         v-else
         ref="notionDataSourceIdExpressionInputRef"
@@ -356,33 +353,30 @@ const {
             </Button>
           </div>
         </div>
-        <Select
-          v-if="(selectedNode.data.notionParentPageInputMode || 'select') === 'select'"
-          :model-value="selectedNode.data.notionParentPageId || ''"
-          :options="notionPageOptions"
-          :disabled="!selectedNode.data.credentialId || loadingNotionPages"
-          @update:model-value="updateNodeData('notionParentPageId', $event)"
-        />
-        <Input
-          v-if="(selectedNode.data.notionParentPageInputMode || 'select') === 'select'"
-          v-model="notionPageSearch"
-          placeholder="Search pages..."
-          :disabled="!selectedNode.data.credentialId"
-        />
-        <Button
-          v-if="
-            (selectedNode.data.notionParentPageInputMode || 'select') === 'select' &&
-              notionPagesHasMore
-          "
-          type="button"
-          variant="outline"
-          size="sm"
-          :loading="loadingNotionPages"
-          :disabled="loadingNotionPages"
-          @click="loadNotionPagesForSelectedNode(true)"
-        >
-          Load more
-        </Button>
+        <template v-if="(selectedNode.data.notionParentPageInputMode || 'select') === 'select'">
+          <Select
+            :model-value="selectedNode.data.notionParentPageId || ''"
+            :options="notionPageOptions"
+            :disabled="!selectedNode.data.credentialId || loadingNotionPages"
+            @update:model-value="updateNodeData('notionParentPageId', $event)"
+          />
+          <Input
+            v-model="notionPageSearch"
+            placeholder="Search pages..."
+            :disabled="!selectedNode.data.credentialId"
+          />
+          <Button
+            v-if="notionPagesHasMore"
+            type="button"
+            variant="outline"
+            size="sm"
+            :loading="loadingNotionPages"
+            :disabled="loadingNotionPages"
+            @click="loadNotionPagesForSelectedNode(true)"
+          >
+            Load more
+          </Button>
+        </template>
         <ExpressionInput
           v-else
           ref="notionParentPageIdExpressionInputRef"
