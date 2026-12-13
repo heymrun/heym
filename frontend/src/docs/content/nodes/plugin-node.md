@@ -38,7 +38,7 @@ embedded `$` references (such as `Bearer $input.token`) are interpolated as text
 templates before the plugin handler runs.
 
 Secret fields (such as API keys), `select` fields, and undeclared config keys
-are not template-rendered — only values starting with `$` are evaluated as
+are not template-rendered. Only values starting with `$` are evaluated as
 single expressions, so a secret containing `$` (such as `Secret$now`) is passed
 through verbatim. Secret fields are also masked in the UI and never written to
 logs.

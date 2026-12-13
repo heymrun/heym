@@ -67,11 +67,6 @@ def resolve_node_definition(ctx: NodeExecutionContext, expected_kind: str) -> Pl
     return node_def
 
 
-def resolve_node_function(ctx: NodeExecutionContext, expected_kind: str) -> str:
-    """Find the handler function for the plugin node referenced by this node."""
-    return resolve_node_definition(ctx, expected_kind).function
-
-
 def execute(ctx: NodeExecutionContext) -> object:
     """Execute a `plugin` (action) node by calling its handler function."""
     plugin_id = ctx.node_data.get("pluginId")
