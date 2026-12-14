@@ -1,16 +1,48 @@
 """Unit tests for GitHubService and the workflow executor GitHub branch."""
 
 import base64
+import socket
 import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import httpx
 
 from app.db.models import CredentialType
 from app.services.github_service import GitHubService
+
+# A public api.github.com address. The tests below never connect to it; the SSRF guard only
+# needs a globally routable answer so it lets the credential base URL through.
+_GITHUB_PUBLIC_ADDRESS = "140.82.112.6"
+_GITHUB_HOSTS = frozenset({"api.github.com", "uploads.github.com"})
+_REAL_GETADDRINFO = socket.getaddrinfo
+
+
+def _github_getaddrinfo(host: Any, *args: Any, **kwargs: Any) -> list[Any]:
+    """Answer GitHub hosts with a fixed public address; resolve anything else normally."""
+    name = host.decode() if isinstance(host, bytes) else str(host or "")
+    if name.lower().rstrip(".") in _GITHUB_HOSTS:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (_GITHUB_PUBLIC_ADDRESS, 0))]
+    return _REAL_GETADDRINFO(host, *args, **kwargs)
+
+
+class _PinnedGitHubDnsTestCase(unittest.TestCase):
+    """Keep tests that build a real ``GitHubService`` off live DNS.
+
+    ``GitHubService()`` runs the SSRF guard on its base and uploads URLs, and the guard
+    resolves both hosts. Some CI runners answer ``api.github.com`` with an address the
+    guard refuses, which failed every test here at random. The guard still runs; only
+    the lookup is pinned.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        dns = patch("app.services.ssrf_guard.socket.getaddrinfo", side_effect=_github_getaddrinfo)
+        dns.start()
+        self.addCleanup(dns.stop)
 
 
 def _make_config() -> dict[str, str]:
@@ -658,7 +690,7 @@ def _make_github_workflow(github_data: dict) -> tuple[list[dict], list[dict], di
     return nodes, edges, {"text": "hello"}
 
 
-class GitHubExecutorBranchTests(unittest.TestCase):
+class GitHubExecutorBranchTests(_PinnedGitHubDnsTestCase):
     def test_missing_credential_results_in_error(self) -> None:
         from app.services.workflow_executor import WorkflowExecutor
 
@@ -2391,7 +2423,7 @@ class GitHubReturnAllTests(_GitHubExecutorHarness, unittest.TestCase):
         self.assertEqual(client.request.call_count, 1)
 
 
-class GitHubNodeBlankFieldTests(unittest.TestCase):
+class GitHubNodeBlankFieldTests(_PinnedGitHubDnsTestCase):
     """A blank optional field stays blank instead of becoming the whole input context."""
 
     def _run(self, operation: str, fields: dict) -> dict:
