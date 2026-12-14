@@ -21,4 +21,4 @@ Project: https://heym.run
 
 License: MIT
 
-Licensor: Mehmet Burak Akgün (https://heym.run)
+Licensor: HEYM Technologies GmbH (https://heym.run)

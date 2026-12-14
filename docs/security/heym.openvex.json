@@ -1,10 +1,11 @@
 {
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/heymrun/heym/blob/main/docs/security/heym.openvex.json",
-  "author": "Heym <support@heym.run>",
+  "author": "HEYM Technologies GmbH <support@heym.run>",
   "role": "Manufacturer",
   "timestamp": "2026-11-29T00:00:00Z",
-  "version": 1,
+  "last_updated": "2026-12-14T00:00:00Z",
+  "version": 2,
   "tooling": "Hand-written; reviewed with every release scan",
   "statements": [
     {
