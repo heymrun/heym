@@ -258,7 +258,10 @@ async function emptyColumn(): Promise<void> {
         />
       </div>
     </div>
-    <div class="flex items-center gap-1 border-t border-border/40 p-2">
+    <div
+      v-if="boardStore.canWrite"
+      class="flex items-center gap-1 border-t border-border/40 p-2"
+    >
       <Plus class="h-4 w-4 text-muted-foreground" />
       <input
         v-model="newCardTitle"

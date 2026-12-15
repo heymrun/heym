@@ -1453,6 +1453,124 @@ test("shares a board with a user from the settings dialog", async ({ page, playw
   await expect(page.getByTestId(`board-share-${email}`)).toHaveCount(0);
 });
 
+test("hides card write actions from read-only users while keeping them for owner and writer", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const mapperCredentialId = await setUpMapperCredential(page);
+  const { boardId, cardId } = await createBoardWithCard(page, "Shared card", {
+    mapperCredentialId,
+  });
+
+  const stamp = Date.now();
+  const readerEmail = `board-reader-${stamp}@example.com`;
+  const writerEmail = `board-writer-${stamp}@example.com`;
+  const readerContext = await browser.newContext({
+    baseURL,
+    storageState: { cookies: [], origins: [] },
+  });
+  const writerContext = await browser.newContext({
+    baseURL,
+    storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const readerPage = await readerContext.newPage();
+    const writerPage = await writerContext.newPage();
+    await prepareAuthenticatedPage(readerPage);
+    await prepareAuthenticatedPage(writerPage);
+
+    expect(
+      (
+        await readerPage.request.post("/api/auth/register", {
+          data: { email: readerEmail, password: "Password123!", name: "Board Reader" },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    expect(
+      (
+        await writerPage.request.post("/api/auth/register", {
+          data: { email: writerEmail, password: "Password123!", name: "Board Writer" },
+        })
+      ).ok(),
+    ).toBeTruthy();
+
+    expect(
+      (
+        await page.request.post(`/api/boards/${boardId}/shares`, {
+          data: { email: readerEmail, permission: "read" },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    expect(
+      (
+        await page.request.post(`/api/boards/${boardId}/shares`, {
+          data: { email: writerEmail, permission: "write" },
+        })
+      ).ok(),
+    ).toBeTruthy();
+
+    // Owner and write user still see Clone, Delete, and the Add a card row.
+    for (const [label, viewer] of [
+      ["owner", page],
+      ["writer", writerPage],
+    ] as const) {
+      await viewer.goto(`/?tab=board&board=${boardId}`);
+      const backlog = viewer.getByTestId("board-column-Backlog");
+      const card = backlog.getByTestId(`board-card-${cardId}`);
+      await expect(card, `${label} card`).toBeVisible();
+      await card.hover();
+      await expect(
+        card.getByTestId(`board-card-clone-${cardId}`),
+        `${label} clone button`,
+      ).toBeVisible();
+      await expect(
+        card.getByTestId(`board-card-delete-${cardId}`),
+        `${label} delete button`,
+      ).toBeVisible();
+      await expect(
+        backlog.getByPlaceholder("Add a card"),
+        `${label} add card input`,
+      ).toBeVisible();
+    }
+
+    // Read-only user sees none of the write actions or the model message.
+    await readerPage.goto(`/?tab=board&board=${boardId}`);
+    const readerBacklog = readerPage.getByTestId("board-column-Backlog");
+    const readerCard = readerBacklog.getByTestId(`board-card-${cardId}`);
+    await expect(readerCard).toBeVisible();
+    await readerCard.hover();
+    await expect(readerCard.getByTestId(`board-card-clone-${cardId}`)).toHaveCount(0);
+    await expect(readerCard.getByTestId(`board-card-delete-${cardId}`)).toHaveCount(0);
+    await expect(readerBacklog.getByPlaceholder("Add a card")).toHaveCount(0);
+    await expect(
+      readerBacklog.getByPlaceholder("Set the Agentic Kanban Model in board settings first"),
+    ).toHaveCount(0);
+
+    // Failed cards still expose the read-only error history button on hover.
+    await readerPage.route(`**/api/boards/${boardId}`, async (route) => {
+      const response = await route.fetch();
+      const json = (await response.json()) as { cards: ApiCard[] };
+      for (const entry of json.cards) {
+        if (entry.id === cardId) entry.run_status = "failed";
+      }
+      await route.fulfill({ response, json });
+    });
+    await readerPage.reload();
+    const failedCard = readerPage
+      .getByTestId("board-column-Backlog")
+      .getByTestId(`board-card-${cardId}`);
+    await expect(failedCard).toBeVisible();
+    await failedCard.hover();
+    await expect(failedCard.getByTestId(`board-card-error-history-${cardId}`)).toBeVisible();
+    await expect(failedCard.getByTestId(`board-card-clone-${cardId}`)).toHaveCount(0);
+    await expect(failedCard.getByTestId(`board-card-delete-${cardId}`)).toHaveCount(0);
+  } finally {
+    await readerContext.close();
+    await writerContext.close();
+  }
+});
+
 test("deletes an activity from the card timeline", async ({ page }) => {
   const { boardId } = await createBoardWithCard(page, "Timeline card");
   await page.goto(`/?tab=board&board=${boardId}`);

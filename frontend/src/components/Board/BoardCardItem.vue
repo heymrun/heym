@@ -22,6 +22,9 @@ const boardStore = useBoardStore();
 const { showToast } = useToast();
 // No board actions until the Agentic Kanban Model is selected.
 const canAct = computed<boolean>(() => boardStore.mapperConfigured && boardStore.canWrite);
+const hasHoverActions = computed<boolean>(
+  () => boardStore.canWrite || props.card.run_status === "failed",
+);
 
 const props = defineProps<{ card: BoardCard }>();
 const today = localDate(new Date());
@@ -212,7 +215,7 @@ function onCardClick(): void {
         {{ attachmentCount }}
       </span>
       <div class="ml-auto shrink-0">
-        <div class="group-hover:hidden">
+        <div :class="hasHoverActions ? 'group-hover:hidden' : ''">
           <Loader2
             v-if="card.run_status === 'running'"
             class="h-4 w-4 animate-spin text-amber-500"
@@ -234,7 +237,10 @@ function onCardClick(): void {
             class="block h-4 w-4"
           />
         </div>
-        <div class="hidden items-center gap-0.5 group-hover:flex">
+        <div
+          v-if="hasHoverActions"
+          class="hidden items-center gap-0.5 group-hover:flex"
+        >
           <button
             v-if="card.run_status === 'failed'"
             class="flex items-center justify-center gap-0.5 rounded p-0.5 text-red-500 underline decoration-dotted transition-colors hover:bg-red-500/10 hover:text-red-400"
@@ -247,6 +253,7 @@ function onCardClick(): void {
             <ExternalLink class="h-3 w-3" />
           </button>
           <button
+            v-if="boardStore.canWrite"
             class="flex items-center justify-center rounded p-0.5 text-muted-foreground hover:text-primary"
             aria-label="Clone card"
             :data-testid="`board-card-clone-${card.id}`"
@@ -255,6 +262,7 @@ function onCardClick(): void {
             <Copy class="h-3.5 w-3.5" />
           </button>
           <button
+            v-if="boardStore.canWrite"
             class="flex items-center justify-center rounded p-0.5 text-muted-foreground hover:text-red-500"
             aria-label="Delete card"
             :data-testid="`board-card-delete-${card.id}`"

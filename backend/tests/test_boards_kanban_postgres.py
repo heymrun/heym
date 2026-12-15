@@ -1095,6 +1095,43 @@ class CardFieldApiTests(KanbanPgCase):
             await self.update(self.reader, priority="low")
         self.assertEqual(ctx.exception.status_code, 403)
 
+    async def test_reader_cannot_create_or_delete_cards(self) -> None:
+        async def board_cards() -> list[tuple[uuid.UUID, uuid.UUID, str]]:
+            async with self.session() as db:
+                rows = await db.execute(
+                    select(BoardCard.id, BoardCard.column_id, BoardCard.title)
+                    .where(BoardCard.board_id == self.board.id)
+                    .order_by(BoardCard.position)
+                )
+                return [tuple(row) for row in rows.all()]
+
+        before = await board_cards()
+        self.assertEqual(before, [(self.card_id, self.columns[0].id, "NDA for Acme")])
+
+        with self.assertRaises(HTTPException) as create_ctx:
+            async with self.session() as db:
+                await boards_api.create_card(
+                    board_id=self.board.id,
+                    request=CardCreateRequest(
+                        title="Unauthorized card", column_id=self.columns[0].id
+                    ),
+                    db=db,
+                    current_user=self.reader,
+                )
+        self.assertEqual(create_ctx.exception.status_code, 403)
+
+        with self.assertRaises(HTTPException) as delete_ctx:
+            async with self.session() as db:
+                await boards_api.delete_card(
+                    board_id=self.board.id,
+                    card_id=self.card_id,
+                    db=db,
+                    current_user=self.reader,
+                )
+        self.assertEqual(delete_ctx.exception.status_code, 403)
+
+        self.assertEqual(await board_cards(), before)
+
     async def test_stale_edit_version_conflicts_with_the_current_card(self) -> None:
         first = await self.update(self.owner, title="NDA for Acme v2")
         await self.update(self.writer, title="NDA for Acme v3")
