@@ -11,7 +11,7 @@ import StepType from "./StepType.vue";
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import { clearSelfNotifyWorkflow, isNotifyWorkflowMissing } from "@/lib/alertNotifyWorkflow";
-import { useAlertsStore } from "@/stores/alerts";
+import { errorMessage, useAlertsStore } from "@/stores/alerts";
 import {
   defaultConfigForType,
   type Alert,
@@ -236,7 +236,7 @@ async function save(): Promise<void> {
     emit("saved", saved);
     emit("close");
   } catch (err: unknown) {
-    saveError.value = err instanceof Error ? err.message : "Could not save the alert";
+    saveError.value = errorMessage(err, "Could not save the alert");
   } finally {
     saving.value = false;
   }

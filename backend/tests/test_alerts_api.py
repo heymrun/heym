@@ -295,6 +295,105 @@ class TestUpdateRevalidatesTheMergedResult(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(row.next_check_at)
 
 
+class TestUpdateWithRevokedWorkflowAccess(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def _full_wizard_payload(row, **overrides) -> AlertUpdate:
+        data = {
+            "name": "Renamed alert",
+            "description": row.description,
+            "scope": row.scope,
+            "workflow_id": row.workflow_id,
+            "config": row.config,
+            "notify_workflow_id": row.notify_workflow_id,
+            "create_notify_workflow": False,
+            "renotify_mode": row.renotify_mode,
+            "cooldown_minutes": row.cooldown_minutes,
+        }
+        data.update(overrides)
+        return AlertUpdate(**data)
+
+    async def test_renaming_with_full_payload_keeps_inaccessible_notify_workflow(self):
+        owner = _user()
+        revoked_notify_id = uuid.uuid4()
+        row = _alert_row(owner.id, notify_workflow_id=revoked_notify_id)
+        accessible = AsyncMock(return_value=[row.workflow_id])
+        with (
+            patch(f"{MODULE}.get_owned_alert", new=AsyncMock(return_value=row)),
+            patch(f"{MODULE}.get_accessible_workflow_ids", new=accessible),
+        ):
+            response = await alerts_api.update_alert(
+                row.id,
+                self._full_wizard_payload(row),
+                db=_empty_db(),
+                current_user=owner,
+            )
+        self.assertEqual(response.name, "Renamed alert")
+        self.assertEqual(response.notify_workflow_id, revoked_notify_id)
+        self.assertEqual(row.notify_workflow_id, revoked_notify_id)
+        accessible.assert_not_awaited()
+
+    async def test_renaming_with_full_payload_keeps_inaccessible_watched_workflow_paused(self):
+        owner = _user()
+        revoked_workflow_id = uuid.uuid4()
+        row = _alert_row(owner.id, workflow_id=revoked_workflow_id, enabled=False)
+        accessible = AsyncMock(return_value=[])
+        with (
+            patch(f"{MODULE}.get_owned_alert", new=AsyncMock(return_value=row)),
+            patch(f"{MODULE}.get_accessible_workflow_ids", new=accessible),
+        ):
+            response = await alerts_api.update_alert(
+                row.id,
+                self._full_wizard_payload(row),
+                db=_empty_db(),
+                current_user=owner,
+            )
+        self.assertEqual(response.name, "Renamed alert")
+        self.assertEqual(response.workflow_id, revoked_workflow_id)
+        self.assertEqual(row.workflow_id, revoked_workflow_id)
+        self.assertFalse(row.enabled)
+        self.assertFalse(response.enabled)
+        accessible.assert_not_awaited()
+
+    async def test_switching_either_workflow_to_an_inaccessible_one_is_404(self):
+        owner = _user()
+        other_workflow_id = uuid.uuid4()
+        for field in ("workflow_id", "notify_workflow_id"):
+            with self.subTest(field=field):
+                row = _alert_row(owner.id, notify_workflow_id=uuid.uuid4())
+                original_value = getattr(row, field)
+                with (
+                    patch(f"{MODULE}.get_owned_alert", new=AsyncMock(return_value=row)),
+                    patch(f"{MODULE}.get_accessible_workflow_ids", new=AsyncMock(return_value=[])),
+                ):
+                    with self.assertRaises(HTTPException) as ctx:
+                        await alerts_api.update_alert(
+                            row.id,
+                            self._full_wizard_payload(row, **{field: other_workflow_id}),
+                            db=_empty_db(),
+                            current_user=owner,
+                        )
+                self.assertEqual(ctx.exception.status_code, 404)
+                self.assertEqual(getattr(row, field), original_value)
+
+    async def test_resuming_with_inaccessible_watched_workflow_is_403_with_full_payload(self):
+        owner = _user()
+        row = _alert_row(owner.id, enabled=False)
+        with (
+            patch(f"{MODULE}.get_owned_alert", new=AsyncMock(return_value=row)),
+            patch(f"{MODULE}.get_accessible_workflow_ids", new=AsyncMock(return_value=[])),
+        ):
+            with self.assertRaises(HTTPException) as ctx:
+                await alerts_api.update_alert(
+                    row.id,
+                    self._full_wizard_payload(row, enabled=True),
+                    db=_empty_db(),
+                    current_user=owner,
+                )
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(ctx.exception.detail, alerts_api.RESUME_WITHOUT_ACCESS_DETAIL)
+        self.assertFalse(row.enabled)
+
+
 class TestGetAlert(unittest.IsolatedAsyncioTestCase):
     async def test_shared_viewer_gets_is_owner_false(self):
         owner_id = uuid.uuid4()

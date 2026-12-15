@@ -11,7 +11,7 @@ vi.mock("@/services/api", () => ({
 
 import { useToast } from "@/composables/useToast";
 import { alertsApi } from "@/services/api";
-import { useAlertsStore } from "@/stores/alerts";
+import { errorMessage, useAlertsStore } from "@/stores/alerts";
 
 const RESUME_DETAIL =
   "You no longer have access to the workflow this alert watches. " +
@@ -57,5 +57,28 @@ describe("alerts store toggleEnabled", () => {
     expect(result).toEqual(resumed);
     expect(useToast().toastVisible.value).toBe(false);
     expect(store.alerts[0].enabled).toBe(true);
+  });
+});
+
+describe("errorMessage", () => {
+  it("prefers the API detail string over an axios Error message", () => {
+    const err = Object.assign(new Error("Request failed with status code 404"), {
+      response: { status: 404, data: { detail: "Workflow not found" } },
+    });
+    expect(errorMessage(err, "Could not save the alert")).toBe("Workflow not found");
+  });
+
+  it("extracts the first validation error message from a detail list", () => {
+    const err = {
+      response: { status: 422, data: { detail: [{ msg: "Field required" }] } },
+    };
+    expect(errorMessage(err, "Could not save the alert")).toBe("Field required");
+  });
+
+  it("falls back to Error.message and then the provided fallback", () => {
+    expect(errorMessage(new Error("Network down"), "Could not save the alert")).toBe(
+      "Network down",
+    );
+    expect(errorMessage(null, "Could not save the alert")).toBe("Could not save the alert");
   });
 });

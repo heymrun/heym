@@ -636,13 +636,13 @@ async def update_alert(
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.errors()) from exc
 
-    if "workflow_id" in changes:
+    if validated.workflow_id != alert.workflow_id:
         await _assert_workflow_access(db, validated.workflow_id, current_user.id)
     elif validated.enabled and not alert.enabled and validated.workflow_id is not None:
         # Revoking a share pauses the alerts that watch it; resuming must not walk around that.
         if validated.workflow_id not in await get_accessible_workflow_ids(db, current_user.id):
             raise HTTPException(status_code=403, detail=RESUME_WITHOUT_ACCESS_DETAIL)
-    if "notify_workflow_id" in changes:
+    if validated.notify_workflow_id != alert.notify_workflow_id:
         await _assert_workflow_access(db, validated.notify_workflow_id, current_user.id)
 
     notify_workflow_id = validated.notify_workflow_id

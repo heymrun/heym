@@ -16,7 +16,7 @@ import type {
   AlertUpdatePayload,
 } from "@/types/alerts";
 
-function errorMessage(error: unknown, fallback: string): string {
+export function errorMessage(error: unknown, fallback: string): string {
   if (error && typeof error === "object" && "response" in error) {
     const response = (error as { response?: { data?: { detail?: unknown } } }).response;
     const detail = response?.data?.detail;
