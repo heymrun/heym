@@ -548,6 +548,8 @@ watch(
         baseUrl.value =
           props.credential.type === "jira" ||
           props.credential.type === "opencode" ||
+          props.credential.type === "github" ||
+          props.credential.type === "sentry" ||
           props.credential.type === "custom"
             ? props.credential.public_fields?.base_url ?? ""
             : "";
@@ -1133,24 +1135,21 @@ function buildConfig(): CredentialConfig {
   } else if (type.value === "google") {
     return { api_key: apiKey.value };
   } else if (type.value === "opencode") {
-    const trimmedBaseUrl = baseUrl.value.trim();
     return {
       api_key: apiKey.value.trim(),
-      ...(trimmedBaseUrl ? { base_url: trimmedBaseUrl } : {}),
+      base_url: baseUrl.value.trim(),
     };
   } else if (type.value === "github") {
-    const trimmedBaseUrl = baseUrl.value.trim();
     return {
       api_key: apiKey.value,
-      ...(trimmedBaseUrl ? { base_url: trimmedBaseUrl } : {}),
+      base_url: baseUrl.value.trim(),
     };
   } else if (type.value === "jira") {
     return buildJiraCredentialConfig(jiraForm.value);
   } else if (type.value === "sentry") {
-    const trimmedBaseUrl = baseUrl.value.trim();
     return {
       api_token: apiKey.value.trim(),
-      ...(trimmedBaseUrl ? { base_url: trimmedBaseUrl } : {}),
+      base_url: baseUrl.value.trim(),
     };
   } else if (type.value === "linear") {
     return linearAuthMode.value === "oauth"
@@ -1674,12 +1673,11 @@ async function testSentryConnection(): Promise<void> {
   sentryTestMessage.value = "";
   error.value = "";
   try {
-    const trimmedBaseUrl = baseUrl.value.trim();
     const result = await credentialsApi.testConnection({
       type: "sentry",
       config: {
         api_token: apiKey.value.trim(),
-        ...(trimmedBaseUrl ? { base_url: trimmedBaseUrl } : {}),
+        base_url: baseUrl.value.trim(),
       },
       credential_id: isEditing.value ? props.credential?.id : undefined,
     });
@@ -1784,6 +1782,11 @@ async function handleSave(): Promise<void> {
       const smtpFromChanged =
         type.value === "smtp" &&
         smtpFrom.value.trim() !== (props.credential.public_fields?.smtp_from ?? "");
+      const optionalBaseUrlChanged =
+        (type.value === "opencode" ||
+          type.value === "github" ||
+          type.value === "sentry") &&
+        baseUrl.value.trim() !== (props.credential.public_fields?.base_url ?? "");
       // OAuth configs are managed by their callbacks after connection.
       const hasConfigChange =
         type.value !== "google_sheets" &&
@@ -1818,6 +1821,7 @@ async function handleSave(): Promise<void> {
           smtpPort.value.trim() ||
           smtpEmail.value.trim() ||
           smtpFromChanged ||
+          optionalBaseUrlChanged ||
           smtpPassword.value.trim() ||
           redisHost.value.trim() ||
           redisPort.value.trim() ||

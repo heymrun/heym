@@ -294,9 +294,7 @@ class TestOpenCodeCredentialMerge(unittest.TestCase):
         self.assertEqual(merged["base_url"], "https://gateway.example.com")
 
     def test_editing_api_key_only_keeps_the_stored_base_url(self) -> None:
-        """The other half of the maintainer's report: editing only the API key used
-        to drop the stored base_url entirely, since it was omitted from the request
-        body (the frontend only sends base_url when the field is non-blank)."""
+        """An API update that omits base_url (key-only rotation) preserves the stored URL."""
         merged = merge_credential_config_for_update(
             CredentialType.opencode,
             {"api_key": "original-key", "base_url": "https://gateway.example.com"},
@@ -305,13 +303,16 @@ class TestOpenCodeCredentialMerge(unittest.TestCase):
         self.assertEqual(merged["api_key"], "new-key")
         self.assertEqual(merged["base_url"], "https://gateway.example.com")
 
-    def test_blank_base_url_sent_explicitly_keeps_the_stored_one(self) -> None:
-        merged = merge_credential_config_for_update(
-            CredentialType.opencode,
-            {"api_key": "original-key", "base_url": "https://gateway.example.com"},
-            {"api_key": "original-key", "base_url": ""},
-        )
-        self.assertEqual(merged["base_url"], "https://gateway.example.com")
+    def test_blank_base_url_sent_explicitly_clears_the_stored_one(self) -> None:
+        for blank in ("", "   "):
+            with self.subTest(base_url=blank):
+                merged = merge_credential_config_for_update(
+                    CredentialType.opencode,
+                    {"api_key": "original-key", "base_url": "https://gateway.example.com"},
+                    {"api_key": "", "base_url": blank},
+                )
+                self.assertEqual(merged["api_key"], "original-key")
+                self.assertNotIn("base_url", merged)
 
 
 class TestOpenCodeCredentialValidation(unittest.TestCase):
@@ -330,6 +331,11 @@ class TestOpenCodeCredentialPublicFields(unittest.TestCase):
             {"api_key": "secret", "base_url": "https://gateway.example.com"},
         )
         self.assertEqual(fields, {"base_url": "https://gateway.example.com"})
+        self.assertNotIn("api_key", fields)
+
+    def test_missing_base_url_is_returned_as_none(self) -> None:
+        fields = get_public_credential_fields(CredentialType.opencode, {"api_key": "secret"})
+        self.assertEqual(fields, {"base_url": None})
         self.assertNotIn("api_key", fields)
 
 

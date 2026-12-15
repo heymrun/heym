@@ -207,9 +207,11 @@ def merge_credential_config_for_update(
             merged_config["api_token"] = incoming_api_token
 
         if "base_url" in incoming_config:
-            incoming_base_url = str(incoming_config.get("base_url", "") or "").strip()
+            incoming_base_url = str(incoming_config.get("base_url") or "").strip()
             if incoming_base_url:
                 merged_config["base_url"] = incoming_base_url
+            else:
+                merged_config.pop("base_url", None)
 
         return merged_config
 
@@ -320,9 +322,11 @@ def merge_credential_config_for_update(
         if incoming_api_key:
             merged_config["api_key"] = incoming_api_key
         if "base_url" in incoming_config:
-            incoming_base_url = str(incoming_config.get("base_url", "") or "").strip()
+            incoming_base_url = str(incoming_config.get("base_url") or "").strip()
             if incoming_base_url:
                 merged_config["base_url"] = incoming_base_url
+            else:
+                merged_config.pop("base_url", None)
         return merged_config
 
     if credential_type == CredentialType.custom:
@@ -454,9 +458,11 @@ def merge_credential_config_for_update(
         merged_config["api_key"] = incoming_api_key
 
     if "base_url" in incoming_config:
-        incoming_base_url = str(incoming_config.get("base_url", "") or "").strip()
+        incoming_base_url = str(incoming_config.get("base_url") or "").strip()
         if incoming_base_url:
             merged_config["base_url"] = incoming_base_url
+        else:
+            merged_config.pop("base_url", None)
 
     return merged_config
 
@@ -835,7 +841,11 @@ def get_public_credential_fields(
             "redis_db": str(config.get("redis_db", "")).strip() or None,
         }
     if credential_type == CredentialType.opencode:
-        return {"base_url": str(config.get("base_url", "")).strip() or None}
+        return {"base_url": str(config.get("base_url") or "").strip() or None}
+    if credential_type == CredentialType.github:
+        return {"base_url": str(config.get("base_url") or "").strip() or None}
+    if credential_type == CredentialType.sentry:
+        return {"base_url": str(config.get("base_url") or "").strip() or None}
     if credential_type == CredentialType.custom:
         return {"base_url": str(config.get("base_url", "")).strip() or None}
     if credential_type == CredentialType.header:
@@ -1632,7 +1642,11 @@ async def run_credential_connection_test(
         elif test_data.type == CredentialType.clickhouse:
             config = _merge_clickhouse_test_config(config, stored_config)
         elif test_data.type == CredentialType.sentry:
-            config = {**stored_config, **{k: v for k, v in config.items() if v}}
+            config = merge_credential_config_for_update(
+                CredentialType.sentry,
+                stored_config,
+                config,
+            )
         elif test_data.type == CredentialType.rag:
             config = {**stored_config, **{k: v for k, v in config.items() if v not in (None, "")}}
         elif test_data.type == CredentialType.decision:
