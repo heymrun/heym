@@ -1,18 +1,29 @@
 """Board API behavior for team kanban use, on a real PostgreSQL."""
 
 import asyncio
+import io
 import unittest
 import uuid
 from datetime import date
 from unittest.mock import MagicMock, patch
 
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 
 from app.api import boards as boards_api
 from app.api import chat_boards
-from app.db.models import Board, BoardCard, BoardColumn, BoardColumnWorkflow, User, Workflow
+from app.db.models import (
+    Board,
+    BoardCard,
+    BoardCardActivity,
+    BoardCardRun,
+    BoardColumn,
+    BoardColumnWorkflow,
+    User,
+    Workflow,
+)
 from app.models.board_schemas import (
     BoardCreateRequest,
     BoardUpdateRequest,
@@ -21,6 +32,7 @@ from app.models.board_schemas import (
     CardUpdateRequest,
     ColumnCreateRequest,
     ColumnUpdateRequest,
+    CommentCreateRequest,
 )
 from app.services import board_run_service
 from tests.board_pg_support import cleanup, connect_or_skip, make_board, make_user, share_board
@@ -1131,6 +1143,124 @@ class CardFieldApiTests(KanbanPgCase):
         self.assertEqual(delete_ctx.exception.status_code, 403)
 
         self.assertEqual(await board_cards(), before)
+
+    async def test_reader_cannot_edit_card_detail(self) -> None:
+        attachment_id = uuid.uuid4()
+        attachment = {
+            "file_id": str(attachment_id),
+            "name": "brief.txt",
+            "url": "/api/files/dl/test-token",
+            "mime_type": "text/plain",
+            "size": 5,
+        }
+        async with self.session() as db:
+            comment = await boards_api.create_card_comment(
+                board_id=self.board.id,
+                card_id=self.card_id,
+                request=CommentCreateRequest(content="Owner note"),
+                db=db,
+                current_user=self.owner,
+            )
+            row = await db.get(BoardCard, self.card_id)
+            row.content = "Original description"
+            row.card_metadata = {"attachments": [attachment]}
+            await db.commit()
+            expected_metadata = dict(row.card_metadata)
+            expected_status = row.run_status
+            expected_activity_ids = set(
+                (
+                    await db.execute(
+                        select(BoardCardActivity.id).where(
+                            BoardCardActivity.card_id == self.card_id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            expected_run_ids = set(
+                (
+                    await db.execute(
+                        select(BoardCardRun.id).where(BoardCardRun.card_id == self.card_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+        request = Request(scope={"type": "http", "method": "POST", "path": "/", "headers": []})
+        upload = UploadFile(filename="extra.txt", file=io.BytesIO(b"hello"))
+        actions = [
+            lambda db: boards_api.create_card_comment(
+                board_id=self.board.id,
+                card_id=self.card_id,
+                request=CommentCreateRequest(content="Reader note"),
+                db=db,
+                current_user=self.reader,
+            ),
+            lambda db: boards_api.delete_card_activity(
+                board_id=self.board.id,
+                card_id=self.card_id,
+                activity_id=comment.id,
+                db=db,
+                current_user=self.reader,
+            ),
+            lambda db: boards_api.add_card_attachment(
+                board_id=self.board.id,
+                card_id=self.card_id,
+                request=request,
+                file=upload,
+                db=db,
+                current_user=self.reader,
+            ),
+            lambda db: boards_api.delete_card_attachment(
+                board_id=self.board.id,
+                card_id=self.card_id,
+                file_id=attachment_id,
+                db=db,
+                current_user=self.reader,
+            ),
+            lambda db: boards_api.run_card_chain(
+                board_id=self.board.id,
+                card_id=self.card_id,
+                db=db,
+                current_user=self.reader,
+            ),
+        ]
+        for action in actions:
+            async with self.session() as db:
+                with self.assertRaises(HTTPException) as ctx:
+                    await action(db)
+            self.assertEqual(ctx.exception.status_code, 403)
+            self.assertEqual(ctx.exception.detail, "Read-only access to this board")
+
+        async with self.session() as db:
+            card = await db.get(BoardCard, self.card_id)
+            self.assertEqual(card.content, "Original description")
+            self.assertEqual(card.card_metadata, expected_metadata)
+            self.assertEqual(card.run_status, expected_status)
+            activity_ids = set(
+                (
+                    await db.execute(
+                        select(BoardCardActivity.id).where(
+                            BoardCardActivity.card_id == self.card_id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            run_ids = set(
+                (
+                    await db.execute(
+                        select(BoardCardRun.id).where(BoardCardRun.card_id == self.card_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        self.assertEqual(activity_ids, expected_activity_ids)
+        self.assertEqual(run_ids, expected_run_ids)
 
     async def test_stale_edit_version_conflicts_with_the_current_card(self) -> None:
         first = await self.update(self.owner, title="NDA for Acme v2")

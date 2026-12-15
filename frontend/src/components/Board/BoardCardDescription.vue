@@ -4,10 +4,12 @@ import { computed, ref, useId } from "vue";
 import Textarea from "@/components/ui/Textarea.vue";
 import { renderMarkdown } from "@/lib/markdown";
 
+const props = withDefaults(defineProps<{ readOnly?: boolean }>(), { readOnly: false });
 const content = defineModel<string>({ required: true });
 const preview = ref(false);
 const descriptionId = useId();
 const contentId = useId();
+const showPreview = computed<boolean>(() => props.readOnly || preview.value);
 const renderedContent = computed<string>(() => renderMarkdown(content.value));
 </script>
 
@@ -21,6 +23,7 @@ const renderedContent = computed<string>(() => renderMarkdown(content.value));
         Description
       </h3>
       <button
+        v-if="!readOnly"
         type="button"
         class="rounded px-1.5 py-0.5 text-xs font-medium text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         :aria-pressed="preview"
@@ -32,7 +35,7 @@ const renderedContent = computed<string>(() => renderMarkdown(content.value));
     </div>
     <div :id="contentId">
       <div
-        v-if="preview"
+        v-if="showPreview"
         class="board-description-md min-h-[96px] overflow-x-auto rounded-xl border border-border bg-background px-4 py-3 text-sm text-foreground [overflow-wrap:anywhere]"
         role="region"
         :aria-labelledby="descriptionId"
@@ -55,7 +58,7 @@ const renderedContent = computed<string>(() => renderMarkdown(content.value));
         placeholder="Describe the job for this card"
       />
     </div>
-    <slot />
+    <slot v-if="!readOnly" />
   </section>
 </template>
 
