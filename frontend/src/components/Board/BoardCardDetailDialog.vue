@@ -62,7 +62,7 @@ const attachments = computed<CardAttachment[]>(() => {
 });
 
 async function uploadFiles(files: File[]): Promise<void> {
-  if (!files.length || !detail.value || !boardStore.activeBoard) return;
+  if (!boardStore.canWrite || !files.length || !detail.value || !boardStore.activeBoard) return;
   uploading.value = true;
   try {
     for (const file of files) {
@@ -95,7 +95,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 }
 
 async function removeAttachment(fileId: string): Promise<void> {
-  if (!detail.value || !boardStore.activeBoard) return;
+  if (!boardStore.canWrite || !detail.value || !boardStore.activeBoard) return;
   await boardApi.removeAttachment(boardStore.activeBoard.id, detail.value.card.id, fileId);
   await reload();
   await boardStore.refreshActiveBoard();
@@ -225,7 +225,9 @@ function conflictCard(error: unknown): BoardCard | null | undefined {
 }
 
 async function saveContent(): Promise<void> {
-  if (!detail.value || !boardStore.activeBoard || savingContent.value) return;
+  if (!boardStore.canWrite || !detail.value || !boardStore.activeBoard || savingContent.value) {
+    return;
+  }
   savingContent.value = true;
   const boardId = boardStore.activeBoard.id;
   const cardId = detail.value.card.id;
@@ -270,7 +272,7 @@ async function saveContent(): Promise<void> {
 
 async function submitComment(): Promise<void> {
   const content = comment.value.trim();
-  if (!content || !detail.value || !boardStore.activeBoard) return;
+  if (!boardStore.canWrite || !content || !detail.value || !boardStore.activeBoard) return;
   comment.value = "";
   await boardApi.addComment(boardStore.activeBoard.id, detail.value.card.id, content);
   await reload();
@@ -286,7 +288,7 @@ async function submitComment(): Promise<void> {
 const runInFlight = ref(false);
 
 async function runFollowUp(): Promise<void> {
-  if (!detail.value || !boardStore.activeBoard || runInFlight.value) return;
+  if (!boardStore.canWrite || !detail.value || !boardStore.activeBoard || runInFlight.value) return;
   runInFlight.value = true;
   try {
     // Positional planning gate: use sorted index, not the raw position field.
@@ -337,7 +339,7 @@ async function copyActivity(activity: CardActivity): Promise<void> {
 }
 
 async function removeActivity(activityId: string): Promise<void> {
-  if (!detail.value || !boardStore.activeBoard) return;
+  if (!boardStore.canWrite || !detail.value || !boardStore.activeBoard) return;
   await boardApi.removeActivity(boardStore.activeBoard.id, detail.value.card.id, activityId);
   await reload();
 }
@@ -435,7 +437,7 @@ async function openLiveRun(run: CardRun): Promise<void> {
     </template>
     <template #header-trailing>
       <button
-        v-if="detail"
+        v-if="detail && boardStore.canWrite"
         type="button"
         class="flex h-8 w-8 items-center justify-center rounded-lg bg-muted/50 text-muted-foreground transition-all duration-200 hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
         data-testid="card-run-followup"
@@ -492,6 +494,7 @@ async function openLiveRun(run: CardRun): Promise<void> {
       <BoardCardDescription
         :key="detail.card.id"
         v-model="draft.text"
+        :read-only="!boardStore.canWrite"
       >
         <div class="mt-2 flex items-center justify-end gap-2">
           <span
@@ -513,7 +516,7 @@ async function openLiveRun(run: CardRun): Promise<void> {
         </div>
       </BoardCardDescription>
 
-      <section>
+      <section v-if="boardStore.canWrite || attachments.length > 0">
         <h3 class="mb-1 text-xs font-semibold uppercase text-muted-foreground">
           Attachments
         </h3>
@@ -534,6 +537,7 @@ async function openLiveRun(run: CardRun): Promise<void> {
               {{ attachment.name }}
             </a>
             <button
+              v-if="boardStore.canWrite"
               class="rounded p-1 hover:bg-destructive/10"
               :aria-label="`Remove ${attachment.name}`"
               @click="removeAttachment(attachment.file_id)"
@@ -543,6 +547,7 @@ async function openLiveRun(run: CardRun): Promise<void> {
           </div>
           <!-- Files can be dropped anywhere on this box, or picked with the button. -->
           <div
+            v-if="boardStore.canWrite"
             class="flex items-center gap-3 rounded-lg border border-dashed px-3 py-2.5 text-xs transition-colors"
             :class="
               dragActive
@@ -633,6 +638,7 @@ async function openLiveRun(run: CardRun): Promise<void> {
                     />
                   </button>
                   <button
+                    v-if="boardStore.canWrite"
                     class="rounded p-1 hover:bg-destructive/10"
                     :data-testid="`activity-delete-${activity.id}`"
                     aria-label="Delete activity"
@@ -660,7 +666,10 @@ async function openLiveRun(run: CardRun): Promise<void> {
             class="pointer-events-none absolute inset-x-0 bottom-0 h-10 rounded-b-lg bg-gradient-to-t from-card to-transparent"
           />
         </div>
-        <div class="mt-2 flex flex-col gap-2">
+        <div
+          v-if="boardStore.canWrite"
+          class="mt-2 flex flex-col gap-2"
+        >
           <Textarea
             v-model="comment"
             :rows="2"

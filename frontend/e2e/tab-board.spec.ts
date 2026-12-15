@@ -1571,6 +1571,154 @@ test("hides card write actions from read-only users while keeping them for owner
   }
 });
 
+test("hides card detail edit actions from read-only users while keeping them for owner and writers", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const { boardId, cardId, columns } = await createBoardWithCard(page, "Permission card");
+  const backlog = columns.find((column) => column.name === "Backlog")!;
+  const emptyCardResponse = await page.request.post(`/api/boards/${boardId}/cards`, {
+    data: { title: "No attachments card", column_id: backlog.id },
+  });
+  expect(emptyCardResponse.ok()).toBeTruthy();
+  const emptyCard = (await emptyCardResponse.json()) as { id: string };
+
+  const description = "## Launch notes\n\nReady for **review**.";
+  const descriptionResponse = await page.request.patch(`/api/boards/${boardId}/cards/${cardId}`, {
+    data: { content: description },
+  });
+  expect(descriptionResponse.ok()).toBeTruthy();
+
+  const attachmentResponse = await page.request.post(
+    `/api/boards/${boardId}/cards/${cardId}/attachments`,
+    {
+      multipart: {
+        file: {
+          name: "brief.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("launch brief"),
+        },
+      },
+    },
+  );
+  expect(attachmentResponse.ok()).toBeTruthy();
+
+  const commentResponse = await page.request.post(
+    `/api/boards/${boardId}/cards/${cardId}/comments`,
+    { data: { content: "Existing update" } },
+  );
+  expect(commentResponse.ok()).toBeTruthy();
+  const comment = (await commentResponse.json()) as { id: string };
+
+  const suffix = Date.now();
+  const readerEmail = `board-reader-${suffix}@example.com`;
+  const writerEmail = `board-writer-${suffix}@example.com`;
+  const readerContext = await browser.newContext({
+    baseURL,
+    storageState: { cookies: [], origins: [] },
+  });
+  const writerContext = await browser.newContext({
+    baseURL,
+    storageState: { cookies: [], origins: [] },
+  });
+
+  try {
+    const readerPage = await readerContext.newPage();
+    await prepareAuthenticatedPage(readerPage);
+    const readerRegister = await readerPage.request.post("/api/auth/register", {
+      data: { email: readerEmail, password: "Password123!", name: "Board Reader" },
+    });
+    expect(readerRegister.ok()).toBeTruthy();
+
+    const writerPage = await writerContext.newPage();
+    await prepareAuthenticatedPage(writerPage);
+    const writerRegister = await writerPage.request.post("/api/auth/register", {
+      data: { email: writerEmail, password: "Password123!", name: "Board Writer" },
+    });
+    expect(writerRegister.ok()).toBeTruthy();
+
+    for (const share of [
+      { email: readerEmail, permission: "read" },
+      { email: writerEmail, permission: "write" },
+    ]) {
+      const shareResponse = await page.request.post(`/api/boards/${boardId}/shares`, {
+        data: share,
+      });
+      expect(shareResponse.ok()).toBeTruthy();
+    }
+
+    // Read-only user can read description, attachment and activity, with no edit actions.
+    await readerPage.goto(`/?tab=board&board=${boardId}`);
+    await readerPage.getByTestId(`board-card-${cardId}`).click();
+    const readerDialog = readerPage.getByRole("dialog", { name: "Permission card", exact: true });
+    const preview = readerDialog.getByTestId("card-description-preview");
+    await expect(preview.getByRole("heading", { name: "Launch notes" })).toBeVisible();
+    await expect(preview.locator("strong")).toHaveText("review");
+    await expect(readerDialog.getByRole("button", { name: "Preview", exact: true })).toHaveCount(0);
+    await expect(readerDialog.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+    await expect(
+      readerDialog.getByPlaceholder("Describe the job for this card"),
+    ).toHaveCount(0);
+    await expect(readerDialog.getByTestId("card-description-save")).toHaveCount(0);
+    await expect(readerDialog.getByTestId("card-run-followup")).toHaveCount(0);
+
+    const readerAttachment = readerDialog.getByTestId("card-attachment-brief.txt");
+    await expect(readerAttachment.getByRole("link", { name: "brief.txt" })).toBeVisible();
+    await expect(readerAttachment.getByRole("button", { name: "Remove brief.txt" })).toHaveCount(0);
+    await expect(readerDialog.getByTestId("card-attachment-dropzone")).toHaveCount(0);
+
+    await readerDialog.getByText("Existing update").hover();
+    await expect(readerDialog.getByTestId(`activity-copy-${comment.id}`)).toBeVisible();
+    await expect(readerDialog.getByTestId(`activity-delete-${comment.id}`)).toHaveCount(0);
+    await expect(readerDialog.getByTestId("card-comment-input")).toHaveCount(0);
+    await expect(readerDialog.getByTestId("card-comment-submit")).toHaveCount(0);
+    await expect(readerDialog.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
+
+    await readerPage.keyboard.press("Escape");
+    await readerPage.getByTestId(`board-card-${emptyCard.id}`).click();
+    const emptyDialog = readerPage.getByRole("dialog", {
+      name: "No attachments card",
+      exact: true,
+    });
+    await expect(emptyDialog.getByTestId("card-description-preview")).toContainText(
+      "No description yet.",
+    );
+    await expect(emptyDialog.getByRole("heading", { name: "Attachments", exact: true })).toHaveCount(
+      0,
+    );
+
+    // Owner and write collaborator still see every edit action.
+    for (const activePage of [page, writerPage]) {
+      await activePage.goto(`/?tab=board&board=${boardId}`);
+      await activePage.getByTestId(`board-card-${cardId}`).click();
+      const dialog = activePage.getByRole("dialog", { name: "Permission card", exact: true });
+      await expect(dialog.getByTestId("card-run-followup")).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Preview", exact: true })).toBeVisible();
+      const editor = dialog.getByPlaceholder("Describe the job for this card");
+      await expect(editor).toHaveValue(description);
+      await editor.fill(`${description}\nDraft`);
+      await expect(dialog.getByTestId("card-description-save")).toBeVisible();
+      await editor.fill(description);
+
+      const attachment = dialog.getByTestId("card-attachment-brief.txt");
+      await expect(attachment.getByRole("link", { name: "brief.txt" })).toBeVisible();
+      await expect(attachment.getByRole("button", { name: "Remove brief.txt" })).toBeVisible();
+      await expect(dialog.getByTestId("card-attachment-dropzone")).toBeVisible();
+
+      await dialog.getByText("Existing update").hover();
+      await expect(dialog.getByTestId(`activity-copy-${comment.id}`)).toBeVisible();
+      await expect(dialog.getByTestId(`activity-delete-${comment.id}`)).toBeVisible();
+      await expect(dialog.getByTestId("card-comment-input")).toBeVisible();
+      await expect(dialog.getByTestId("card-comment-submit")).toBeVisible();
+      await activePage.keyboard.press("Escape");
+    }
+  } finally {
+    await readerContext.close();
+    await writerContext.close();
+  }
+});
+
 test("deletes an activity from the card timeline", async ({ page }) => {
   const { boardId } = await createBoardWithCard(page, "Timeline card");
   await page.goto(`/?tab=board&board=${boardId}`);
