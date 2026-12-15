@@ -498,3 +498,224 @@ test("signs in to ChatGPT with a device code and saves the Codex credential", as
     await deleteCredential(page, credential.id);
   }
 });
+
+test("clears an OpenCode optional base URL without re-entering the API key", async ({ page }) => {
+  const credentialName = `e2e-opencode-base-url-${Date.now()}`;
+  const customBaseUrl = "https://gateway.example.com/v1";
+  const createResponse = await page.request.post("/api/credentials", {
+    data: {
+      name: credentialName,
+      type: "opencode",
+      config: { api_key: "oc_e2e_initial", base_url: customBaseUrl },
+    },
+  });
+  await expectOk(createResponse);
+  const credential = (await createResponse.json()) as {
+    id: string;
+    public_fields?: { base_url?: string | null };
+  };
+  expect(credential.public_fields?.base_url).toBe(customBaseUrl);
+
+  try {
+    await page.goto("/?tab=credentials");
+    await page.getByTestId(`credential-card-${credential.id}`).click();
+    await expect(page.getByRole("heading", { name: "Edit Credential" })).toBeVisible();
+
+    const urlInput = page.getByLabel("Gateway Base URL (Optional)");
+    await expect(urlInput).toHaveValue(customBaseUrl);
+
+    await urlInput.fill("");
+    const updateResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname === `/api/credentials/${credential.id}`,
+    );
+    await page.getByRole("button", { name: "Save Changes", exact: true }).click();
+    const updateResponse = await updateResponsePromise;
+    expect(updateResponse.status()).toBe(200);
+    expect(
+      (updateResponse.request().postDataJSON() as { config?: Record<string, unknown> }).config,
+    ).toEqual({ api_key: "", base_url: "" });
+    const updated = (await updateResponse.json()) as {
+      public_fields?: { base_url?: string | null };
+    };
+    expect(updated.public_fields?.base_url ?? null).toBeNull();
+
+    await page.reload();
+    await page.getByTestId(`credential-card-${credential.id}`).click();
+    await expect(page.getByRole("heading", { name: "Edit Credential" })).toBeVisible();
+    await expect(page.getByLabel("Gateway Base URL (Optional)")).toHaveValue("");
+  } finally {
+    await deleteCredential(page, credential.id);
+  }
+});
+
+test("prefills, preserves on token rotation, and clears GitHub optional base URL", async ({
+  page,
+}) => {
+  const credentialName = `e2e-github-base-url-${Date.now()}`;
+  const customBaseUrl = "https://github.example.com/api/v3";
+  const createResponse = await page.request.post("/api/credentials", {
+    data: {
+      name: credentialName,
+      type: "github",
+      config: { api_key: "ghp_e2e_initial", base_url: customBaseUrl },
+    },
+  });
+  await expectOk(createResponse);
+  const credential = (await createResponse.json()) as {
+    id: string;
+    public_fields?: { base_url?: string | null };
+  };
+  expect(credential.public_fields?.base_url).toBe(customBaseUrl);
+
+  try {
+    await page.goto("/?tab=credentials");
+    await page.getByTestId(`credential-card-${credential.id}`).click();
+    await expect(page.getByRole("heading", { name: "Edit Credential" })).toBeVisible();
+
+    const urlInput = page.getByLabel("GitHub API Base URL (Optional)");
+    await expect(urlInput).toHaveValue(customBaseUrl);
+
+    // Rotate only the token; the prefilled base URL must stay intact.
+    await page.getByLabel("API Key").fill("ghp_e2e_rotated");
+    const rotateResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname === `/api/credentials/${credential.id}`,
+    );
+    await page.getByRole("button", { name: "Save Changes", exact: true }).click();
+    const rotateResponse = await rotateResponsePromise;
+    expect(rotateResponse.status()).toBe(200);
+    const rotated = (await rotateResponse.json()) as {
+      public_fields?: { base_url?: string | null };
+    };
+    expect(rotated.public_fields?.base_url).toBe(customBaseUrl);
+
+    // Reopen, clear only the base URL without entering a token, and save.
+    await page.reload();
+    await page.getByTestId(`credential-card-${credential.id}`).click();
+    await expect(page.getByRole("heading", { name: "Edit Credential" })).toBeVisible();
+    await expect(page.getByLabel("GitHub API Base URL (Optional)")).toHaveValue(customBaseUrl);
+    await page.getByLabel("GitHub API Base URL (Optional)").fill("");
+
+    const clearResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname === `/api/credentials/${credential.id}`,
+    );
+    await page.getByRole("button", { name: "Save Changes", exact: true }).click();
+    const clearResponse = await clearResponsePromise;
+    expect(clearResponse.status()).toBe(200);
+    expect(
+      (clearResponse.request().postDataJSON() as { config?: Record<string, unknown> }).config,
+    ).toEqual({ api_key: "", base_url: "" });
+    const cleared = (await clearResponse.json()) as {
+      public_fields?: { base_url?: string | null };
+    };
+    expect(cleared.public_fields?.base_url ?? null).toBeNull();
+
+    await page.reload();
+    await page.getByTestId(`credential-card-${credential.id}`).click();
+    await expect(page.getByRole("heading", { name: "Edit Credential" })).toBeVisible();
+    await expect(page.getByLabel("GitHub API Base URL (Optional)")).toHaveValue("");
+  } finally {
+    await deleteCredential(page, credential.id);
+  }
+});
+
+test("prefills, preserves on token rotation, tests cleared, and clears Sentry optional base URL", async ({
+  page,
+}) => {
+  const credentialName = `e2e-sentry-base-url-${Date.now()}`;
+  const customBaseUrl = "https://sentry.example.com";
+  const createResponse = await page.request.post("/api/credentials", {
+    data: {
+      name: credentialName,
+      type: "sentry",
+      config: { api_token: "sntrys_e2e_initial", base_url: customBaseUrl },
+    },
+  });
+  await expectOk(createResponse);
+  const credential = (await createResponse.json()) as {
+    id: string;
+    public_fields?: { base_url?: string | null };
+  };
+  expect(credential.public_fields?.base_url).toBe(customBaseUrl);
+
+  try {
+    await page.goto("/?tab=credentials");
+    await page.getByTestId(`credential-card-${credential.id}`).click();
+    await expect(page.getByRole("heading", { name: "Edit Credential" })).toBeVisible();
+
+    const urlInput = page.getByLabel("Sentry Base URL (Optional)");
+    await expect(urlInput).toHaveValue(customBaseUrl);
+
+    // Rotate only the token; the prefilled base URL must stay intact.
+    await page.getByLabel("API Key").fill("sntrys_e2e_rotated");
+    const rotateResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname === `/api/credentials/${credential.id}`,
+    );
+    await page.getByRole("button", { name: "Save Changes", exact: true }).click();
+    const rotateResponse = await rotateResponsePromise;
+    expect(rotateResponse.status()).toBe(200);
+    const rotated = (await rotateResponse.json()) as {
+      public_fields?: { base_url?: string | null };
+    };
+    expect(rotated.public_fields?.base_url).toBe(customBaseUrl);
+
+    // Reopen, clear only the base URL, verify Test Connection sends base_url: "", then save.
+    await page.reload();
+    await page.getByTestId(`credential-card-${credential.id}`).click();
+    await expect(page.getByRole("heading", { name: "Edit Credential" })).toBeVisible();
+    await expect(page.getByLabel("Sentry Base URL (Optional)")).toHaveValue(customBaseUrl);
+    await page.getByLabel("Sentry Base URL (Optional)").fill("");
+
+    await page.route("**/api/credentials/test", async (route) => {
+      const payload = route.request().postDataJSON() as {
+        type?: string;
+        credential_id?: string;
+        config?: Record<string, unknown>;
+      };
+      expect(payload.type).toBe("sentry");
+      expect(payload.credential_id).toBe(credential.id);
+      expect(payload.config).toEqual({ api_token: "", base_url: "" });
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          success: true,
+          message: "Connected. At least one organization is visible.",
+        }),
+      });
+    });
+
+    await page.getByTestId("sentry-test-connection-button").click();
+    await expect(page.getByText("Connected. At least one organization is visible.")).toBeVisible();
+
+    const clearResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname === `/api/credentials/${credential.id}`,
+    );
+    await page.getByRole("button", { name: "Save Changes", exact: true }).click();
+    const clearResponse = await clearResponsePromise;
+    expect(clearResponse.status()).toBe(200);
+    expect(
+      (clearResponse.request().postDataJSON() as { config?: Record<string, unknown> }).config,
+    ).toEqual({ api_token: "", base_url: "" });
+    const cleared = (await clearResponse.json()) as {
+      public_fields?: { base_url?: string | null };
+    };
+    expect(cleared.public_fields?.base_url ?? null).toBeNull();
+
+    await page.reload();
+    await page.getByTestId(`credential-card-${credential.id}`).click();
+    await expect(page.getByRole("heading", { name: "Edit Credential" })).toBeVisible();
+    await expect(page.getByLabel("Sentry Base URL (Optional)")).toHaveValue("");
+  } finally {
+    await deleteCredential(page, credential.id);
+  }
+});

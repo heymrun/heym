@@ -4,6 +4,7 @@ from fastapi import HTTPException
 
 from app.api.credentials import (
     get_masked_value,
+    get_public_credential_fields,
     merge_credential_config_for_update,
     validate_credential_config,
 )
@@ -76,3 +77,39 @@ class GitHubCredentialTests(unittest.TestCase):
 
         self.assertEqual(merged["api_key"], "github_pat_old")
         self.assertEqual(merged["base_url"], "https://github2.example.com/api/v3")
+
+    def test_update_merge_clears_ghe_base_url_when_blank(self) -> None:
+        for blank in ("", "   "):
+            with self.subTest(base_url=blank):
+                merged = merge_credential_config_for_update(
+                    CredentialType.github,
+                    {
+                        "api_key": "github_pat_old",
+                        "base_url": "https://github.example.com/api/v3",
+                    },
+                    {
+                        "api_key": "",
+                        "base_url": blank,
+                    },
+                )
+                self.assertEqual(merged["api_key"], "github_pat_old")
+                self.assertNotIn("base_url", merged)
+
+    def test_public_fields_returns_base_url_only(self) -> None:
+        fields = get_public_credential_fields(
+            CredentialType.github,
+            {
+                "api_key": "github_pat_secret",
+                "base_url": "https://github.example.com/api/v3",
+            },
+        )
+        self.assertEqual(fields, {"base_url": "https://github.example.com/api/v3"})
+        self.assertNotIn("api_key", fields)
+
+    def test_public_fields_returns_none_when_base_url_missing(self) -> None:
+        fields = get_public_credential_fields(
+            CredentialType.github,
+            {"api_key": "github_pat_secret"},
+        )
+        self.assertEqual(fields, {"base_url": None})
+        self.assertNotIn("api_key", fields)

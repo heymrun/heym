@@ -1,15 +1,20 @@
 import unittest
-from unittest.mock import Mock, patch
+import uuid
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import httpx
 from fastapi import HTTPException
 
 from app.api.credentials import (
     get_masked_value,
+    get_public_credential_fields,
     merge_credential_config_for_update,
+    run_credential_connection_test,
     validate_credential_config,
 )
 from app.db.models import CredentialType
+from app.models.schemas import CredentialTestRequest
+from app.services.encryption import encrypt_config
 from app.services.node_execution.base import NodeExecutionContext
 from app.services.node_execution.nodes import sentry_node
 from app.services.sentry_service import SentryService
@@ -73,6 +78,110 @@ class SentryCredentialTests(unittest.TestCase):
 
         self.assertEqual(merged["api_token"], "sntrys_new")
         self.assertEqual(merged["base_url"], "https://sentry.example.com")
+
+    def test_update_merge_clears_base_url_when_blank(self) -> None:
+        for blank in ("", "   "):
+            with self.subTest(base_url=blank):
+                merged = merge_credential_config_for_update(
+                    CredentialType.sentry,
+                    {
+                        "api_token": "sntrys_old",
+                        "base_url": "https://sentry.example.com",
+                    },
+                    {
+                        "api_token": "",
+                        "base_url": blank,
+                    },
+                )
+                self.assertEqual(merged["api_token"], "sntrys_old")
+                self.assertNotIn("base_url", merged)
+
+    def test_public_fields_returns_base_url_only(self) -> None:
+        fields = get_public_credential_fields(
+            CredentialType.sentry,
+            {
+                "api_token": "sntrys_secret",
+                "base_url": "https://sentry.example.com",
+            },
+        )
+        self.assertEqual(fields, {"base_url": "https://sentry.example.com"})
+        self.assertNotIn("api_token", fields)
+
+    def test_public_fields_returns_none_when_base_url_missing(self) -> None:
+        fields = get_public_credential_fields(
+            CredentialType.sentry,
+            {"api_token": "sntrys_secret"},
+        )
+        self.assertEqual(fields, {"base_url": None})
+        self.assertNotIn("api_token", fields)
+
+
+class SentryConnectionTestEndpointTests(unittest.IsolatedAsyncioTestCase):
+    def _owner_and_credential(self, stored_config: dict) -> tuple[MagicMock, MagicMock]:
+        owner = MagicMock()
+        owner.id = uuid.uuid4()
+        owner.email = "owner@example.test"
+        credential = MagicMock()
+        credential.id = uuid.uuid4()
+        credential.name = "Self-hosted Sentry"
+        credential.type = CredentialType.sentry
+        credential.owner_id = owner.id
+        credential.encrypted_config = encrypt_config(stored_config)
+        return owner, credential
+
+    async def test_blank_base_url_clears_stored_base_url(self) -> None:
+        owner, credential = self._owner_and_credential(
+            {"api_token": "sntrys_stored", "base_url": "https://sentry.example.com"}
+        )
+        with (
+            patch(
+                "app.api.credentials._get_accessible_credential",
+                AsyncMock(return_value=credential),
+            ),
+            patch("app.services.sentry_service.SentryService") as service_cls,
+        ):
+            service_cls.return_value.test_connection.return_value = {"count": 1}
+            response = await run_credential_connection_test(
+                CredentialTestRequest(
+                    type=CredentialType.sentry,
+                    credential_id=credential.id,
+                    config={"api_token": "", "base_url": ""},
+                ),
+                current_user=owner,
+                db=MagicMock(),
+            )
+
+        self.assertTrue(response.success)
+        passed_config = service_cls.call_args.args[0]
+        self.assertEqual(passed_config["api_token"], "sntrys_stored")
+        self.assertNotIn("base_url", passed_config)
+
+    async def test_omitted_base_url_preserves_stored_base_url(self) -> None:
+        owner, credential = self._owner_and_credential(
+            {"api_token": "sntrys_stored", "base_url": "https://sentry.example.com"}
+        )
+        with (
+            patch(
+                "app.api.credentials._get_accessible_credential",
+                AsyncMock(return_value=credential),
+            ),
+            patch("app.services.sentry_service.SentryService") as service_cls,
+        ):
+            service_cls.return_value.test_connection.return_value = {"count": 1}
+            response = await run_credential_connection_test(
+                CredentialTestRequest(
+                    type=CredentialType.sentry,
+                    credential_id=credential.id,
+                    config={"api_token": "sntrys_new"},
+                ),
+                current_user=owner,
+                db=MagicMock(),
+            )
+
+        self.assertTrue(response.success)
+        passed_config = service_cls.call_args.args[0]
+        self.assertEqual(passed_config["api_token"], "sntrys_new")
+        self.assertEqual(passed_config["base_url"], "https://sentry.example.com")
 
 
 class SentryServiceTests(unittest.TestCase):
