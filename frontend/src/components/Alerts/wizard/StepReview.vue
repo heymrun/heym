@@ -29,10 +29,13 @@ interface Props {
   cooldownMinutes: number | null;
   notifyWorkflowName: string | null;
   notifyMode: NotifyWorkflowMode;
+  notifyWorkflowMissing?: boolean;
   aiFilledFields: string[];
 }
 
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), {
+  notifyWorkflowMissing: false,
+});
 const emit = defineEmits<{
   "update:name": [value: string];
   "update:description": [value: string | null];
@@ -161,7 +164,7 @@ watch(lookbackHours, runBacktest);
           <dd>{{ renotifyLabel }}</dd>
         </div>
         <div
-          v-if="notifyWorkflowName || notifyMode === 'create'"
+          v-if="notifyWorkflowName || notifyMode === 'create' || notifyWorkflowMissing"
           class="sm:col-span-2"
         >
           <dt class="text-xs text-muted-foreground">
@@ -169,6 +172,12 @@ watch(lookbackHours, runBacktest);
           </dt>
           <dd v-if="notifyMode === 'create'">
             A new workflow, "{{ name || "this alert" }} notification", created when you save
+          </dd>
+          <dd
+            v-else-if="notifyWorkflowMissing"
+            class="text-xs text-amber-700 dark:text-amber-400"
+          >
+            Choose a notification workflow on Response, or pick another option.
           </dd>
           <dd v-else>
             {{ notifyWorkflowName }}

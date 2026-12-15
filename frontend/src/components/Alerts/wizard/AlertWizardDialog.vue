@@ -10,6 +10,7 @@ import StepType from "./StepType.vue";
 
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
+import { clearSelfNotifyWorkflow, isNotifyWorkflowMissing } from "@/lib/alertNotifyWorkflow";
 import { useAlertsStore } from "@/stores/alerts";
 import {
   defaultConfigForType,
@@ -74,14 +75,23 @@ const notifyWorkflowName = computed(
     props.workflows.find((option) => option.value === notifyWorkflowId.value)?.label ?? null,
 );
 
+const notifyWorkflowMissing = computed((): boolean =>
+  isNotifyWorkflowMissing(notifyMode.value, notifyWorkflowId.value),
+);
+
 const canAdvance = computed((): boolean => {
   if (step.value === 0) return alertType.value !== null;
   if (step.value === 1) return scope.value === "system" || workflowId.value !== null;
+  if (step.value === 3) return !notifyWorkflowMissing.value;
   return true;
 });
 
 const canSave = computed(
-  (): boolean => alertType.value !== null && name.value.trim().length > 0 && !saving.value,
+  (): boolean =>
+    alertType.value !== null &&
+    name.value.trim().length > 0 &&
+    !notifyWorkflowMissing.value &&
+    !saving.value,
 );
 
 function reset(): void {
@@ -93,7 +103,11 @@ function reset(): void {
   scope.value = editing?.scope ?? "workflow";
   workflowId.value = editing?.workflow_id ?? null;
   config.value = editing?.config ?? defaultConfigForType("error_threshold");
-  notifyWorkflowId.value = editing?.notify_workflow_id ?? null;
+  notifyWorkflowId.value = clearSelfNotifyWorkflow(
+    scope.value,
+    workflowId.value,
+    editing?.notify_workflow_id ?? null,
+  );
   // "create" is the default for a new alert so it leaves the wizard with somewhere
   // to add notification nodes. Editing keeps whatever the alert already points at.
   notifyMode.value = editing ? (editing.notify_workflow_id ? "existing" : "none") : "create";
@@ -109,6 +123,24 @@ watch(() => props.open, (isOpen) => { if (isOpen) reset(); });
 function onTypeSelected(type: AlertType): void {
   alertType.value = type;
   config.value = defaultConfigForType(type);
+}
+
+function onScopeChange(nextScope: AlertScope): void {
+  scope.value = nextScope;
+  notifyWorkflowId.value = clearSelfNotifyWorkflow(
+    scope.value,
+    workflowId.value,
+    notifyWorkflowId.value,
+  );
+}
+
+function onWorkflowIdChange(nextWorkflowId: string | null): void {
+  workflowId.value = nextWorkflowId;
+  notifyWorkflowId.value = clearSelfNotifyWorkflow(
+    scope.value,
+    workflowId.value,
+    notifyWorkflowId.value,
+  );
 }
 
 /**
@@ -140,6 +172,11 @@ function applyDraft(draft: AlertDraft): void {
   }
   if (draft.name) name.value = draft.name;
   if (draft.description) description.value = draft.description;
+  notifyWorkflowId.value = clearSelfNotifyWorkflow(
+    scope.value,
+    workflowId.value,
+    notifyWorkflowId.value,
+  );
   aiFilledFields.value = draft.filled_fields;
   wasAiDrafted.value = true;
   step.value = firstIncompleteStep();
@@ -155,7 +192,7 @@ const missingSteps = computed((): { step: number; label: string }[] => {
   if (renotifyMode.value === "cooldown" && cooldownMinutes.value === null) {
     missing.push({ step: 3, label: "how often to keep notifying" });
   }
-  if (notifyMode.value === "existing" && notifyWorkflowId.value === null) {
+  if (notifyWorkflowMissing.value) {
     missing.push({ step: 3, label: "which workflow to run on fire" });
   }
   if (name.value.trim().length === 0) missing.push({ step: 4, label: "a name" });
@@ -177,7 +214,7 @@ function firstIncompleteStep(): number {
 }
 
 async function save(): Promise<void> {
-  if (!alertType.value) return;
+  if (!alertType.value || notifyWorkflowMissing.value) return;
   saving.value = true;
   saveError.value = null;
   try {
@@ -247,8 +284,8 @@ async function save(): Promise<void> {
         :scope="scope"
         :workflow-id="workflowId"
         :workflows="workflows"
-        @update:scope="scope = $event"
-        @update:workflow-id="workflowId = $event"
+        @update:scope="onScopeChange"
+        @update:workflow-id="onWorkflowIdChange"
       />
 
       <StepCondition
@@ -265,7 +302,7 @@ async function save(): Promise<void> {
         :renotify-mode="renotifyMode"
         :cooldown-minutes="cooldownMinutes"
         :workflows="workflows"
-        :own-workflow-id="workflowId"
+        :own-workflow-id="scope === 'workflow' ? workflowId : null"
         @update:notify-workflow-id="notifyWorkflowId = $event"
         @update:notify-mode="notifyMode = $event"
         @update:renotify-mode="renotifyMode = $event"
@@ -285,6 +322,7 @@ async function save(): Promise<void> {
         :cooldown-minutes="cooldownMinutes"
         :notify-workflow-name="notifyWorkflowName"
         :notify-mode="notifyMode"
+        :notify-workflow-missing="notifyWorkflowMissing"
         :ai-filled-fields="aiFilledFields"
         @update:name="name = $event"
         @update:description="description = $event"
