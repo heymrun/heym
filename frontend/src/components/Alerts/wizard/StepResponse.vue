@@ -115,6 +115,12 @@ function selectMode(mode: RenotifyMode): void {
           placeholder="Choose a workflow..."
           clearable
         />
+        <p
+          v-if="!notifyWorkflowId"
+          class="text-xs text-amber-700 dark:text-amber-400"
+        >
+          Choose a workflow to notify, or pick another option above.
+        </p>
       </div>
 
       <p class="text-xs text-muted-foreground">

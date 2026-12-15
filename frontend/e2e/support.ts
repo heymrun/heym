@@ -71,6 +71,7 @@ export async function prepareAuthenticatedPage(
         "dashboard_vectorstores",
         "dashboard_mcp",
         "dashboard_traces",
+        "dashboard_alerts",
         "dashboard_analytics",
         "dashboard_dashboard",
         "dashboard_teams",
