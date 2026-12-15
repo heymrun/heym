@@ -14,7 +14,7 @@ The **Telegram Trigger** node is a zero-input entry point that starts a workflow
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `credentialId` | UUID | `telegram` credential containing the bot token and optional webhook secret token |
+| `credentialId` | UUID | `telegram` credential containing the bot token and a non-empty webhook `secret_token` (required for incoming webhooks) |
 
 ## Setup Guide
 
@@ -23,7 +23,7 @@ The **Telegram Trigger** node is a zero-input entry point that starts a workflow
 1. Go to **Settings → Credentials → New Credential**
 2. Select type **Telegram Bot**
 3. Paste the **Bot Token** from BotFather
-4. Optionally set a **Webhook Secret Token** if you want Telegram to send a matching verification header
+4. Set a **Webhook Secret Token** — required for **Telegram Trigger** webhooks so Telegram sends a matching verification header
 5. Save the credential
 
 ### 2. Add the Node to Your Workflow
@@ -35,14 +35,7 @@ The **Telegram Trigger** node is a zero-input entry point that starts a workflow
 
 ### 3. Register the Webhook in Telegram
 
-Use the Bot API `setWebhook` method with the URL from the node:
-
-```bash
-curl -X POST "https://api.telegram.org/bot<YOUR_BOT_TOKEN>/setWebhook" \
-  -d "url=https://your-heym-domain/api/telegram/webhook/<node_id>"
-```
-
-If you configured a secret token in Heym, send the same value when setting the webhook:
+Use the Bot API `setWebhook` method with the URL from the node and the same `secret_token` configured on your credential:
 
 ```bash
 curl -X POST "https://api.telegram.org/bot<YOUR_BOT_TOKEN>/setWebhook" \
@@ -79,9 +72,9 @@ telegramTrigger → llm → telegram
 
 ## Security
 
-- If your credential has a `secret_token`, Heym verifies `x-telegram-bot-api-secret-token` before running the workflow.
+- Heym requires a `telegram` credential with a non-empty `secret_token` on the trigger node (returning `400` if missing) and verifies `x-telegram-bot-api-secret-token` (returning `403` if missing or mismatched) before running the workflow.
 - Sensitive request headers are removed before the payload reaches downstream nodes.
-- The webhook URL is static for the node ID, so you only need to re-register it when the node itself changes.
+- The webhook URL is static for the node ID, so you only need to re-register it when the node itself or the credential's `secret_token` changes.
 
 ## Related
 

@@ -135,6 +135,8 @@ class TestBuildAssistantPromptNodeTemplates(unittest.TestCase):
         self.assertIn("telegramTrigger", prompt)
         self.assertIn('"type": "telegram"', prompt)
         self.assertIn("telegram-credential-uuid", prompt)
+        self.assertIn("non-empty webhook `secret_token` (required for incoming webhooks)", prompt)
+        self.assertNotIn("optional webhook secret token", prompt)
 
     def test_includes_websocket_guidance(self) -> None:
         prompt = build_assistant_prompt()

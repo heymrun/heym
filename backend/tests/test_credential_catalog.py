@@ -233,6 +233,12 @@ class CredentialTypePurposeTests(unittest.TestCase):
             f"{missing}. Add a one-line purpose in app/services/credential_catalog.py.",
         )
 
+    def test_telegram_purpose_notes_secret_token_requirement(self) -> None:
+        purpose = CREDENTIAL_TYPE_PURPOSE[CredentialType.telegram]
+        self.assertIn("webhook secret token", purpose)
+        self.assertIn("required for Telegram Trigger", purpose)
+        self.assertIn("optional for outbound-only Telegram sends", purpose)
+
 
 class LoadCredentialCatalogTests(unittest.IsolatedAsyncioTestCase):
     async def test_loads_owned_credentials_by_id_name_and_type_only(self) -> None:

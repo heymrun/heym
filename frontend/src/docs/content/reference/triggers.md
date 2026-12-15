@@ -41,7 +41,7 @@ Start nodes (no incoming edges) that initiate execution:
 | **RabbitMQ** | RabbitMQ consumer (leader worker) | N/A |
 | **Slack** | `POST /api/slack/webhook/{node_id}` | HMAC-SHA256 signing secret |
 | **Discord** | `POST /api/discord/webhook/{node_id}` | Ed25519 application public key |
-| **Telegram** | `POST /api/telegram/webhook/{node_id}` | Optional `x-telegram-bot-api-secret-token` |
+| **Telegram** | `POST /api/telegram/webhook/{node_id}` | Required `x-telegram-bot-api-secret-token` |
 | **Editor** | Same as Webhook, via `workflowStore.executeWorkflow` | JWT |
 
 ### Webhook / API
@@ -101,7 +101,7 @@ without leaving a long-running request silent.
 
 ### Telegram
 
-Telegram sends bot webhook updates to `POST /api/telegram/webhook/{node_id}`. The payload is passed into the workflow as `update`, `message`, optional `callback_query`, sanitized `headers`, `triggered_by`, `trigger_node_id`, and `triggered_at`. If the selected credential has a secret token, Heym verifies `x-telegram-bot-api-secret-token` before execution.
+Telegram sends bot webhook updates to `POST /api/telegram/webhook/{node_id}`. The payload is passed into the workflow as `update`, `message`, optional `callback_query`, sanitized `headers`, `triggered_by`, `trigger_node_id`, and `triggered_at`. The trigger node requires a `telegram` credential with a non-empty `secret_token`, and Heym verifies `x-telegram-bot-api-secret-token` before execution (returning `400` if the credential or secret token is missing, or `403` if the header does not match).
 
 ### Discord
 

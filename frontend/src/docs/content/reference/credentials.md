@@ -22,7 +22,7 @@ Credentials store API keys and secrets used by workflow nodes. You add them in t
 | [Jira](../nodes/jira-node.md) | Jira | Cloud email/API token, Data Center username/password or personal access token, Jira site base URL, deployment mode, and optional REST API version |
 | [Linear](../nodes/linear-node.md) | Linear | Personal API key or OAuth2 for teams, projects, issues, and comments |
 | [HTTP](../nodes/http-node.md) | Bearer, Header | Auth for requests |
-| [Telegram](../nodes/telegram-node.md), [Telegram Trigger](../nodes/telegram-trigger-node.md) | Telegram | Bot token and optional webhook secret |
+| [Telegram](../nodes/telegram-node.md), [Telegram Trigger](../nodes/telegram-trigger-node.md) | Telegram | Bot token and webhook secret (secret required for Telegram Trigger; optional for outbound-only sends) |
 | [Discord](../nodes/discord-node.md) | Discord | Incoming webhook URL |
 | [Discord Trigger](../nodes/discord-trigger-node.md) | Discord Trigger (Public Key) | Application public key for signature verification |
 | [RAG](../nodes/rag-node.md) | RAG: Qdrant + OpenAI, RAG: Psql + OpenAI, RAG: Custom Embeddings | Vector store connection (external Qdrant, or Heym's own Postgres via pgvector), with OpenAI or any OpenAI-compatible embedding endpoint |

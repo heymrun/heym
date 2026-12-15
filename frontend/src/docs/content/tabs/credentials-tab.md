@@ -17,7 +17,7 @@ The **Credentials** tab manages API keys and secrets used by nodes. Add credenti
 | **Custom** | Custom LLM endpoints |
 | **Bearer** | Bearer token for HTTP auth |
 | **Header** | Custom header key-value for HTTP requests |
-| **Telegram** | Telegram bot token and optional webhook secret |
+| **Telegram** | Telegram bot token and webhook secret (secret required for Telegram Trigger; optional for outbound-only sends) |
 | **Slack** | Slack incoming webhook URL |
 | **Discord** | Discord incoming webhook URL |
 | **Discord Trigger** | Discord application public key |
