@@ -6,8 +6,10 @@ import Input from "@/components/ui/Input.vue";
 import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
+import type { NodeData } from "@/types/workflow";
 import { isFlagOn } from "@/lib/booleanFlag";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import { githubOperationChangePatch } from "./githubOperationChange";
 
 const {
   workflowStore,
@@ -61,6 +63,20 @@ const {
   usesGitHubCursor,
   updateNodeData,
 } = usePropertiesPanelContext();
+
+function onOperationChange(value: string | undefined): void {
+  const node = selectedNode.value;
+  if (!node) return;
+  const patch = githubOperationChangePatch(
+    value as NodeData["githubOperation"],
+    node.data.githubSort,
+  );
+  const unchangedOperation = Object.is(node.data.githubOperation, patch.githubOperation);
+  const unchangedSort =
+    !("githubSort" in patch) || Object.is(node.data.githubSort, patch.githubSort);
+  if (unchangedOperation && unchangedSort) return;
+  workflowStore.updateNode(node.id, patch);
+}
 </script>
 
 <template>
@@ -90,10 +106,11 @@ const {
     <div class="space-y-2">
       <Label>Operation</Label>
       <SearchableSelect
+        data-testid="github-operation"
         :model-value="selectedNode.data.githubOperation || 'getRepository'"
         :groups="githubOperationGroups"
         search-placeholder="Search GitHub operations..."
-        @update:model-value="updateNodeData('githubOperation', $event)"
+        @update:model-value="onOperationChange"
       />
     </div>
 
@@ -370,6 +387,7 @@ const {
             />
           </div>
           <Select
+            data-testid="github-sort"
             :model-value="selectedNode.data.githubSort || ''"
             :options="selectedNode.data.githubOperation === 'listPullRequests' || selectedNode.data.githubOperation === 'getRepositoryPullRequests' ? githubPullRequestSortOptions : githubIssueSortOptions"
             @update:model-value="updateNodeData('githubSort', $event)"
