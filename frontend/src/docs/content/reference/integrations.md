@@ -39,7 +39,7 @@ Some integration nodes do **not** require credentials. [WebSocket Trigger](../no
 | **Amazon S3** | [Amazon S3 node](../nodes/amazon-s3-node.md) | `aws_access_key_id`, `aws_secret_access_key`, `aws_region` |
 | **SMTP** | [Send Email](../nodes/send-email-node.md) | `host`, `port`, `email`, `password` |
 | **IMAP** | [IMAP Trigger node](../nodes/imap-trigger-node.md) | `imap_host`, `imap_port`, `imap_username`, `imap_password` |
-| **Telegram** | [Telegram Trigger node](../nodes/telegram-trigger-node.md), [Telegram node](../nodes/telegram-node.md) | `bot_token`, optional `secret_token` |
+| **Telegram** | [Telegram Trigger node](../nodes/telegram-trigger-node.md), [Telegram node](../nodes/telegram-node.md) | `bot_token`, `secret_token` (required for triggers) |
 | **Discord** | [Discord node](../nodes/discord-node.md) | `webhook_url` |
 | **Discord Trigger** | [Discord Trigger node](../nodes/discord-trigger-node.md) | `public_key` |
 | **RabbitMQ** | [RabbitMQ node](../nodes/rabbitmq-node.md) | `rabbitmq_host`, `rabbitmq_username`, `rabbitmq_password` |
@@ -837,7 +837,7 @@ The Slack Bot credential stores a Slack app's **Bot User OAuth Token** (`xoxb-â€
 
 ## Telegram
 
-The Telegram credential stores a **Bot Token** and an optional **Webhook Secret Token** for bot-based workflows.
+The Telegram credential stores a **Bot Token** and a **Webhook Secret Token** (required for **Telegram Trigger** webhooks; optional for outbound-only bots).
 
 ### Required Fields
 
@@ -845,16 +845,16 @@ The Telegram credential stores a **Bot Token** and an optional **Webhook Secret 
 |-------|-------------|
 | `bot_token` | Telegram Bot API token from BotFather |
 
-### Optional Fields
+### Optional Fields (Required for Triggers)
 
 | Field | Description |
 |-------|-------------|
-| `secret_token` | Shared secret verified against `x-telegram-bot-api-secret-token` on incoming webhooks |
+| `secret_token` | Shared secret verified against `x-telegram-bot-api-secret-token` on incoming webhooks. Required for **Telegram Trigger** nodes; optional only for outbound-only **Telegram** sends |
 
 ### Notes
 
 - Use the same credential for both [Telegram Trigger](../nodes/telegram-trigger-node.md) and [Telegram](../nodes/telegram-node.md).
-- Register the webhook manually with Telegram's `setWebhook` API using the URL shown in the Telegram Trigger node panel.
+- Register the webhook manually with Telegram's `setWebhook` API using the URL shown in the Telegram Trigger node panel and the same `secret_token`.
 - `chatId` in the Telegram node can be a literal ID or an expression like `$telegramEvent.message.chat.id`.
 
 ### Used By

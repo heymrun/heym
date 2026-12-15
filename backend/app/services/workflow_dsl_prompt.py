@@ -313,7 +313,7 @@ Then an Agent user message such as `"Extract vendor, total and due date from the
 - **DO NOT use** `textInput` as a workaround when the workflow is meant to start from Telegram messages
 - **Data fields**:
   - `label`: Node identifier (e.g., "telegramEvent")
-  - `credentialId`: UUID of a `telegram` credential containing the bot token and optional webhook secret token
+  - `credentialId`: UUID of a `telegram` credential containing the bot token and a non-empty webhook `secret_token` (required for incoming webhooks)
 - **Output fields available downstream**:
   - `$<label>.update` — full Telegram update payload
   - `$<label>.message` — primary message-like object (message, edited message, channel post, or callback query message)

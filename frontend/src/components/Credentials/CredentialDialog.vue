@@ -2468,11 +2468,11 @@ async function handleSave(): Promise<void> {
           <Input
             id="cred-telegram-secret-token"
             v-model="telegramSecretToken"
-            :placeholder="isEditing ? '(optional: re-enter to update)' : 'Optional extra verification secret'"
+            :placeholder="isEditing ? '(re-enter to update; leave blank to keep)' : 'Required for Telegram Trigger webhooks'"
             :disabled="saving"
           />
           <p class="text-xs text-muted-foreground">
-            Optional. If set, Telegram must send the same secret in the webhook header before Heym accepts the trigger.
+            Required for Telegram Trigger webhooks — Heym rejects incoming webhooks unless this token is set and matches the <code>x-telegram-bot-api-secret-token</code> header. Optional only for outbound-only bots. Leave blank while editing to keep the existing token.
           </p>
         </div>
       </template>

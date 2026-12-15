@@ -131,7 +131,10 @@ CREDENTIAL_TYPE_PURPOSE: dict[CredentialType, str] = {
     ),
     CredentialType.discord: "Discord channel webhook URL; Discord node",
     CredentialType.discord_trigger: "Discord application public key; Discord Trigger node",
-    CredentialType.telegram: "Telegram bot token; Telegram and Telegram Trigger nodes",
+    CredentialType.telegram: (
+        "Telegram bot token and webhook secret token (secret token required for Telegram Trigger, "
+        "optional for outbound-only Telegram sends); Telegram and Telegram Trigger nodes"
+    ),
     CredentialType.slack: "Slack incoming webhook URL; Slack node",
     CredentialType.slack_trigger: "Slack signing secret; Slack Trigger node",
     CredentialType.slack_bot: (

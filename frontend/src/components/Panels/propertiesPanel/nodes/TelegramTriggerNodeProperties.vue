@@ -31,13 +31,13 @@ const {
           class="text-xs text-amber-500 flex items-center gap-1"
         >
           <AlertTriangle class="h-3 w-3" />
-          No Telegram credential set — bot-specific verification is disabled
+          No Telegram credential set — incoming webhook requests will be rejected
         </p>
         <p
           v-else
           class="text-xs text-muted-foreground"
         >
-          Uses the selected bot token for downstream sends and optionally verifies the Telegram secret token header on incoming webhooks.
+          Requires a Webhook Secret Token on this credential to accept incoming webhooks. Uses the same bot token for downstream sends.
         </p>
       </div>
 
@@ -58,7 +58,7 @@ const {
           </Button>
         </div>
         <p class="text-xs text-muted-foreground">
-          Register this URL with Telegram's <code>setWebhook</code> API for your bot. Reuse the same credential if you also send messages downstream.
+          Register this URL with Telegram's <code>setWebhook</code> API for your bot and pass the same <code>secret_token</code> configured on the credential. Reuse the same credential if you also send messages downstream.
         </p>
       </div>
 
