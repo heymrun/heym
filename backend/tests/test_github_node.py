@@ -2510,3 +2510,238 @@ class GitHubNodeBlankFieldTests(_PinnedGitHubDnsTestCase):
         calls = self._run("getFile", {"githubFilePath": "README.md"})
 
         self.assertIsNone(calls["get_file"]["kwargs"]["ref"])
+
+
+class GitHubSortAndDirectionTests(_PinnedGitHubDnsTestCase):
+    """Expression evaluation and passthrough for githubSort and githubDirection."""
+
+    _LIST_OPERATIONS = (
+        ("listIssues", "/repos/octo/repo/issues"),
+        ("getRepositoryIssues", "/repos/octo/repo/issues"),
+        ("listPullRequests", "/repos/octo/repo/pulls"),
+        ("getRepositoryPullRequests", "/repos/octo/repo/pulls"),
+        ("getUserIssues", "/issues"),
+    )
+
+    def _run_list_request(
+        self,
+        operation: str,
+        fields: dict[str, Any],
+        initial_inputs: dict[str, Any] | None = None,
+    ) -> tuple[object, dict[str, Any]]:
+        from app.services.workflow_executor import WorkflowExecutor
+
+        client = MagicMock()
+        client.request.return_value = _make_paged_response([])
+        nodes, edges, default_inputs = _make_github_workflow(
+            {
+                "credentialId": "cred-1",
+                "githubOperation": operation,
+                "githubOwner": "" if operation == "getUserIssues" else "octo",
+                "githubRepo": "" if operation == "getUserIssues" else "repo",
+                **fields,
+            }
+        )
+        with patch("app.db.session.SessionLocal") as mock_session:
+            mock_db = MagicMock()
+            mock_db.__enter__ = MagicMock(return_value=mock_db)
+            mock_db.__exit__ = MagicMock(return_value=False)
+            mock_db.query.return_value.filter.return_value.first.return_value = MagicMock(
+                encrypted_config="{}",
+                type=CredentialType.github,
+            )
+            mock_session.return_value = mock_db
+            with (
+                patch("app.services.encryption.decrypt_config", return_value=_make_config()),
+                patch(
+                    "app.services.github_service.build_guarded_http_client",
+                    return_value=client,
+                ),
+            ):
+                executor = WorkflowExecutor(nodes=nodes, edges=edges, actor_user_id=uuid.uuid4())
+                result = executor.execute(
+                    workflow_id=uuid.uuid4(),
+                    initial_inputs=initial_inputs if initial_inputs is not None else default_inputs,
+                )
+
+        self.assertEqual(result.status, "success")  # type: ignore[attr-defined]
+        self.assertEqual(client.request.call_count, 1)
+        call = client.request.call_args
+        return call.args[1], call.kwargs["params"]
+
+    def test_all_five_list_operations_evaluate_sort_and_direction_expressions(self) -> None:
+        for operation, expected_path in self._LIST_OPERATIONS:
+            with self.subTest(operation=operation):
+                url, params = self._run_list_request(
+                    operation,
+                    {"githubSort": "$input.sort", "githubDirection": "$input.direction"},
+                    {"sort": "updated", "direction": "asc"},
+                )
+                self.assertTrue(str(url).endswith(expected_path))
+                self.assertEqual(params["sort"], "updated")
+                self.assertEqual(params["direction"], "asc")
+
+    def test_literal_sort_and_direction_values_pass_through_unchanged(self) -> None:
+        sort_values = ("created", "updated", "comments", "popularity", "long-running")
+        direction_values = ("asc", "desc")
+        for operation, _ in (
+            ("listIssues", "/repos/octo/repo/issues"),
+            ("listPullRequests", "/repos/octo/repo/pulls"),
+            ("getUserIssues", "/issues"),
+        ):
+            for sort_value in sort_values:
+                for direction_value in direction_values:
+                    with self.subTest(
+                        operation=operation,
+                        sort=sort_value,
+                        direction=direction_value,
+                    ):
+                        _, params = self._run_list_request(
+                            operation,
+                            {"githubSort": sort_value, "githubDirection": direction_value},
+                        )
+                        self.assertEqual(params["sort"], sort_value)
+                        self.assertEqual(params["direction"], direction_value)
+
+    def test_blank_or_missing_sort_and_direction_send_no_query_params(self) -> None:
+        for operation, _ in self._LIST_OPERATIONS:
+            for fields in (
+                {},
+                {"githubSort": "", "githubDirection": ""},
+                {"githubSort": "   ", "githubDirection": "   "},
+            ):
+                with self.subTest(operation=operation, fields=fields):
+                    _, params = self._run_list_request(
+                        operation,
+                        fields,
+                        {"sort": "updated", "direction": "desc"},
+                    )
+                    self.assertNotIn("sort", params)
+                    self.assertNotIn("direction", params)
+
+    def test_agent_tool_node_passes_agent_provided_sort_unchanged(self) -> None:
+        from app.services.workflow_executor import WorkflowExecutor
+
+        nodes = [
+            {
+                "id": "start",
+                "type": "textInput",
+                "position": {"x": 0, "y": 0},
+                "data": {"label": "start", "inputFields": [{"key": "text"}]},
+            },
+            {
+                "id": "agent",
+                "type": "agent",
+                "position": {"x": 200, "y": 0},
+                "data": {
+                    "label": "agentNode",
+                    "credentialId": "cred-llm",
+                    "model": "gpt-4o-mini",
+                    "systemInstruction": "You are helpful.",
+                    "userMessage": "$input.text",
+                    "tools": [],
+                    "mcpConnections": [],
+                    "skills": [],
+                    "toolTimeoutSeconds": 30,
+                    "maxToolIterations": 5,
+                    "active": True,
+                },
+            },
+            {
+                "id": "github",
+                "type": "github",
+                "position": {"x": 200, "y": 200},
+                "data": {
+                    "label": "List Repo Pulls",
+                    "credentialId": "cred-gh",
+                    "githubOperation": "listPullRequests",
+                    "githubOwner": "octo",
+                    "githubRepo": "repo",
+                    "githubSort": "created",
+                    "agentProvidedFields": ["githubSort"],
+                    "active": True,
+                },
+            },
+            {
+                "id": "out",
+                "type": "output",
+                "position": {"x": 450, "y": 0},
+                "data": {"label": "out", "message": "$agentNode", "allowDownstream": False},
+            },
+        ]
+        edges = [
+            {"id": "e1", "source": "start", "target": "agent"},
+            {"id": "e-tool", "source": "github", "target": "agent", "targetHandle": "tool-input"},
+            {"id": "e2", "source": "agent", "target": "out"},
+        ]
+
+        llm_cred = MagicMock(encrypted_config="{}", type=CredentialType.openai)
+        llm_cred.name = "OpenAI"
+        github_cred = MagicMock(encrypted_config="{}", type=CredentialType.github)
+        github_cred.name = "GitHub"
+
+        captured_tool_schemas: list[list[dict]] = []
+
+        async def fake_execute_llm_with_tools(**kwargs: object) -> dict:
+            tools = kwargs["tools"]
+            assert isinstance(tools, list)
+            captured_tool_schemas.append(tools)
+            github_tool = next(tool for tool in tools if tool["name"] == "list_repo_pulls")
+            tool_executor = kwargs["tool_executor"]
+            assert callable(tool_executor)
+            tool_executor(github_tool, github_tool["name"], {"githubSort": "comments"}, 30.0)
+            return {
+                "text": "done",
+                "model": "gpt-4o-mini",
+                "tool_calls": [],
+                "usage": {},
+                "elapsed_ms": 10.0,
+            }
+
+        with patch("app.db.session.SessionLocal") as mock_session:
+            mock_db = MagicMock()
+            mock_db.__enter__ = MagicMock(return_value=mock_db)
+            mock_db.__exit__ = MagicMock(return_value=False)
+            mock_db.query.return_value.filter.return_value.first.side_effect = [
+                llm_cred,
+                github_cred,
+            ]
+            mock_session.return_value = mock_db
+
+            with (
+                patch(
+                    "app.services.encryption.decrypt_config",
+                    side_effect=[{"api_key": "test-llm-key"}, _make_config()],
+                ),
+                patch(
+                    "app.services.agent_memory_service.augment_system_instruction_with_memory",
+                    side_effect=lambda si, *a, **kw: si,
+                ),
+                patch(
+                    "app.services.llm_service.execute_llm_with_tools",
+                    fake_execute_llm_with_tools,
+                ),
+                patch(
+                    "app.services.github_service.GitHubService.list_pull_requests",
+                    return_value=[],
+                ) as mock_pulls,
+            ):
+                executor = WorkflowExecutor(nodes=nodes, edges=edges, actor_user_id=uuid.uuid4())
+                result = executor.execute(
+                    workflow_id=uuid.uuid4(),
+                    initial_inputs={"text": "list pulls"},
+                )
+
+        github_tool = next(
+            tool for tool in captured_tool_schemas[0] if tool["name"] == "list_repo_pulls"
+        )
+        self.assertIn("githubSort", github_tool["parameters"]["properties"])
+        mock_pulls.assert_called_once_with(
+            "octo",
+            "repo",
+            state="open",
+            per_page=30,
+            sort="comments",
+            direction=None,
+        )
+        self.assertEqual(result.status, "success")

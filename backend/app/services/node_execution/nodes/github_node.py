@@ -272,8 +272,12 @@ def execute(ctx: NodeExecutionContext) -> object:
             since = self.evaluate_nonempty_message_template(
                 str(node_data.get("githubSince", "") or ""), inputs, node_id
             ).strip()
-            sort = str(node_data.get("githubSort", "") or "").strip()
-            direction = str(node_data.get("githubDirection", "") or "").strip()
+            sort = self.evaluate_nonempty_message_template(
+                str(node_data.get("githubSort", "") or ""), inputs, node_id
+            ).strip()
+            direction = self.evaluate_nonempty_message_template(
+                str(node_data.get("githubDirection", "") or ""), inputs, node_id
+            ).strip()
             list_issues_method = (
                 service.get_repository_issues
                 if operation == "getRepositoryIssues"
@@ -431,8 +435,14 @@ def execute(ctx: NodeExecutionContext) -> object:
                 repo,
                 state=state,
                 per_page=per_page,
-                sort=str(node_data.get("githubSort", "") or "").strip() or None,
-                direction=(str(node_data.get("githubDirection", "") or "").strip() or None),
+                sort=self.evaluate_nonempty_message_template(
+                    str(node_data.get("githubSort", "") or ""), inputs, node_id
+                ).strip()
+                or None,
+                direction=self.evaluate_nonempty_message_template(
+                    str(node_data.get("githubDirection", "") or ""), inputs, node_id
+                ).strip()
+                or None,
                 **cursor_kwargs,
             )
             output = {
@@ -979,8 +989,14 @@ def execute(ctx: NodeExecutionContext) -> object:
                     str(node_data.get("githubSince", "") or ""), inputs, node_id
                 ).strip()
                 or None,
-                sort=str(node_data.get("githubSort", "") or "").strip() or None,
-                direction=(str(node_data.get("githubDirection", "") or "").strip() or None),
+                sort=self.evaluate_nonempty_message_template(
+                    str(node_data.get("githubSort", "") or ""), inputs, node_id
+                ).strip()
+                or None,
+                direction=self.evaluate_nonempty_message_template(
+                    str(node_data.get("githubDirection", "") or ""), inputs, node_id
+                ).strip()
+                or None,
                 **cursor_kwargs,
             )
             output = {
