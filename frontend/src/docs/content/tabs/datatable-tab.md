@@ -67,7 +67,7 @@ When generating columns for an existing table, the model sees your current colum
 2. Select a CSV file to upload
 3. Preview the first 5 rows and column mapping
 4. Green columns are matched to existing table columns; yellow are unmatched
-5. Click Import to bulk-insert rows
+5. Click Import to bulk-insert rows. If two CSV headers map to the same table column, the import stops before any rows are added.
 
 ### Export
 Click **Export CSV** to download all rows as a CSV file.

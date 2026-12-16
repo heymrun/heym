@@ -75,6 +75,32 @@ test("adds and deletes a row in a seeded table", async ({ page }) => {
   }
 });
 
+test("reports conflicting CSV headers and leaves the table empty", async ({ page }) => {
+  const table = await createDataTable(page, `E2E CSV ${Date.now()}`, [
+    { name: "city", type: "string", order: 0 },
+  ]);
+
+  try {
+    await page.goto(`/?tab=datatable/${table.id}`);
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Import CSV" });
+    await dialog.locator('input[type="file"]').setInputFiles({
+      name: "cities.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("city,city\nParis,Rome\n"),
+    });
+    await expect(dialog.getByText("Paris", { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(dialog.getByText("CSV headers 1 and 2 both map to column 'city'.")).toBeVisible();
+
+    const rows = await page.request.get(`/api/data-tables/${table.id}/rows`);
+    expect(rows.ok()).toBe(true);
+    expect(await rows.json()).toEqual([]);
+  } finally {
+    await deleteDataTable(page, table.id);
+  }
+});
+
 test("fits the table list and the detail footer on a phone screen", async ({ page }) => {
   const viewportWidth = 390;
   // A name wider than the screen: the card must truncate it instead of growing past the edge.
