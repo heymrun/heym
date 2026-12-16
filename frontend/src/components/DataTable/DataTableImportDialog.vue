@@ -6,6 +6,7 @@ import type { DataTableColumn, DataTableImportResult } from "@/types/dataTable";
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import { dataTablesApi } from "@/services/api";
+import { apiErrorDetail } from "@/lib/apiErrorDetail";
 import { parseCsvPreview } from "@/lib/csvPreview";
 
 const props = defineProps<{
@@ -75,8 +76,8 @@ async function handleImport() {
     if (result.value.errors.length === 0) {
       emit("imported");
     }
-  } catch {
-    error.value = "Import failed";
+  } catch (err: unknown) {
+    error.value = apiErrorDetail(err, "Import failed");
   } finally {
     importing.value = false;
   }

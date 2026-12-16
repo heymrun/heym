@@ -6,7 +6,7 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from fastapi import UploadFile
+from fastapi import HTTPException, UploadFile
 
 from app.api import data_tables
 
@@ -37,10 +37,10 @@ class DataTableCsvRoundTripTests(unittest.IsolatedAsyncioTestCase):
         return "".join(c.decode() if isinstance(c, bytes) else c for c in chunks)
 
     async def _import(
-        self, csv_text: str, table: SimpleNamespace | None = None
+        self, csv_text: str, table: SimpleNamespace | None = None, db: AsyncMock | None = None
     ) -> tuple[list[dict], list]:
         table = table or SimpleNamespace(id=uuid.uuid4(), name="Customers", columns=COLUMNS)
-        db = AsyncMock()
+        db = db or AsyncMock()
         db.add = MagicMock()
         upload = UploadFile(file=io.BytesIO(csv_text.encode()), filename="customers.csv")
         with (
@@ -103,6 +103,46 @@ class DataTableCsvRoundTripTests(unittest.IsolatedAsyncioTestCase):
         stored, errors = await self._import("name,Score\nAda,42\n")
         self.assertEqual(errors, [])
         self.assertEqual(stored, [{"name": "Ada"}])
+
+    async def test_conflicting_csv_headers_are_rejected_before_writing_rows(self) -> None:
+        table = SimpleNamespace(
+            id=uuid.uuid4(), name="Cities", columns=[{"name": "city", "type": "string"}]
+        )
+        for csv_text, positions in [
+            ("city,city\nParis,Rome\n", "1 and 2"),
+            ("city, city\nParis,Rome\n", "1 and 2"),
+            ("city,city\nParis,\n", "1 and 2"),
+            ("other,city,,city\n", "2 and 4"),
+        ]:
+            with self.subTest(csv_text=csv_text):
+                db = AsyncMock()
+                with self.assertRaises(HTTPException) as caught:
+                    await self._import(csv_text, table, db)
+                self.assertEqual(caught.exception.status_code, 400)
+                self.assertEqual(
+                    caught.exception.detail, f"CSV headers {positions} both map to column 'city'."
+                )
+                db.add.assert_not_called()
+
+    async def test_repeated_unmatched_and_empty_headers_are_ignored(self) -> None:
+        stored, errors = await self._import("name,other,other,,\nAda,a,b,,\n")
+        self.assertEqual(errors, [])
+        self.assertEqual(stored, [{"name": "Ada"}])
+
+    async def test_exact_matches_keep_columns_that_differ_by_a_space_distinct(self) -> None:
+        table = SimpleNamespace(
+            id=uuid.uuid4(),
+            name="Cities",
+            columns=[{"name": "city", "type": "string"}, {"name": " city", "type": "string"}],
+        )
+        stored, errors = await self._import("city, city\nParis,Rome\n", table)
+        self.assertEqual(errors, [])
+        self.assertEqual(stored, [{"city": "Paris", " city": "Rome"}])
+
+    async def test_empty_or_blank_csv_imports_no_rows(self) -> None:
+        for csv_text in ("", " \r\n\t\n"):
+            with self.subTest(csv_text=csv_text):
+                self.assertEqual(await self._import(csv_text), ([], []))
 
     async def test_rows_separated_only_by_carriage_return_are_imported(self) -> None:
         # Old Mac and some Excel exports end each row with a bare "\r".

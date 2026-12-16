@@ -1194,21 +1194,28 @@ async def import_csv(
 
     text = strip_leading_blank_lines(text)
     reader = csv.DictReader(io.StringIO(text, newline=""))
+    # DictReader collapses duplicate keys when it builds a row. Resolve the
+    # original headers first, preferring exact names over trimmed matches.
+    mapped_headers: dict[str, tuple[str, int]] = {}
+    for position, header in enumerate(reader.fieldnames or [], start=1):
+        name = header if header in col_names else header.strip()
+        if not name or name not in col_names:
+            continue
+        if name in mapped_headers:
+            _, first = mapped_headers[name]
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"CSV headers {first} and {position} both map to column '{name}'.",
+            )
+        mapped_headers[name] = (header, position)
+
     imported = 0
     errors: list[dict] = []
     total = 0
 
     for i, csv_row in enumerate(reader):
         total += 1
-        data: dict = {}
-        for key, value in csv_row.items():
-            if not isinstance(key, str):
-                continue
-            # The exact header first (a column name may start with a space), then the
-            # trimmed one, as the import dialog shows it matched.
-            name = key if key in col_names else key.strip()
-            if name and name in col_names:
-                data[name] = value
+        data = {name: csv_row[header] for name, (header, _) in mapped_headers.items()}
         data = _apply_defaults(data, columns)
         data, coerce_errors = _coerce_row_data(data, columns)
         row_errors = coerce_errors + _validate_row_data(data, columns)
