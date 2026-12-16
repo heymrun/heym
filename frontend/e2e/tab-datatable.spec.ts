@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
 import { expect, test } from "@playwright/test";
 
 import {
@@ -97,6 +101,62 @@ test("reports conflicting CSV headers and leaves the table empty", async ({ page
     expect(rows.ok()).toBe(true);
     expect(await rows.json()).toEqual([]);
   } finally {
+    await deleteDataTable(page, table.id);
+  }
+});
+
+test("reloads a corrected CSV when the same file path is picked again", async ({ page }) => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "heym-csv-reselect-"));
+  const csvPath = path.join(tempDir, "cities.csv");
+  const table = await createDataTable(page, `E2E CSV Reselect ${Date.now()}`, [
+    { name: "city", type: "string", order: 0 },
+    { name: "score", type: "number", order: 1 },
+  ]);
+  // Playwright's setInputFiles always dispatches change, even for the same path;
+  // CDP's DOM.setFileInputFiles matches the native picker behavior.
+  const cdp = await page.context().newCDPSession(page);
+
+  async function pickFile(filePath: string): Promise<void> {
+    const { root } = await cdp.send("DOM.getDocument");
+    const { nodeId } = await cdp.send("DOM.querySelector", {
+      nodeId: root.nodeId,
+      selector: '[role="dialog"] input[type="file"]',
+    });
+    expect(nodeId).toBeGreaterThan(0);
+    await cdp.send("DOM.setFileInputFiles", {
+      files: [filePath],
+      nodeId,
+    });
+  }
+
+  try {
+    await writeFile(csvPath, "city,score\nParis,abc\n", "utf8");
+
+    await page.goto(`/?tab=datatable/${table.id}`);
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Import CSV" });
+
+    await pickFile(csvPath);
+    await expect(dialog.getByRole("cell", { name: "abc", exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(dialog.getByText("Row 1: Invalid number value for 'score'")).toBeVisible();
+
+    await writeFile(csvPath, "city,score\nParis,42\n", "utf8");
+    await pickFile(csvPath);
+
+    await expect(dialog.getByRole("cell", { name: "42", exact: true })).toBeVisible();
+    await expect(dialog.getByRole("cell", { name: "abc", exact: true })).toBeHidden();
+    await expect(dialog.getByText("Row 1: Invalid number value for 'score'")).toBeHidden();
+
+    await dialog.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    const dataRow = page.locator("tbody tr", { hasText: "Paris" });
+    await expect(dataRow).toBeVisible();
+    await expect(dataRow.getByText("42", { exact: true })).toBeVisible();
+  } finally {
+    await cdp.detach();
+    await rm(tempDir, { recursive: true, force: true });
     await deleteDataTable(page, table.id);
   }
 });

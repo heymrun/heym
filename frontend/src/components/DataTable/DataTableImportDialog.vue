@@ -44,10 +44,12 @@ function processFile(f: File): void {
   reader.readAsText(f);
 }
 
-function handleFileChange(event: Event) {
+function handleFileChange(event: Event): void {
   const input = event.target as HTMLInputElement;
-  if (!input.files?.length) return;
-  processFile(input.files[0]);
+  const picked = input.files?.[0];
+  input.value = "";
+  if (!picked) return;
+  processFile(picked);
 }
 
 function handleDrop(event: DragEvent) {
