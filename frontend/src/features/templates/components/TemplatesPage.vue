@@ -24,8 +24,18 @@ const props = withDefaults(defineProps<Props>(), {
   autoOpenKind: undefined,
 });
 
-const { kind, loading, error, filteredWorkflowTemplates, filteredNodeTemplates, fetchTemplates, onSearchChange } =
-  useTemplates("workflow");
+const {
+  kind,
+  searchQuery,
+  loading,
+  error,
+  workflowTemplates,
+  nodeTemplates,
+  filteredWorkflowTemplates,
+  filteredNodeTemplates,
+  fetchTemplates,
+  onSearchChange,
+} = useTemplates("workflow");
 
 const { loading: useLoading, useWorkflowTemplate, useNodeTemplate } =
   useCreateFromTemplate();
@@ -82,13 +92,13 @@ function handleEditCard(t: WorkflowTemplate | NodeTemplate): void {
 }
 
 function handleEditUpdated(updated: WorkflowTemplate | NodeTemplate): void {
-  // Patch the template in-place in the lists so the card updates immediately
+  // Patch the template in-place in the source lists so the card updates immediately
   if (activeKind.value === "workflow") {
-    const idx = filteredWorkflowTemplates.value.findIndex((x) => x.id === updated.id);
-    if (idx !== -1) filteredWorkflowTemplates.value[idx] = updated as WorkflowTemplate;
+    const idx = workflowTemplates.value.findIndex((x) => x.id === updated.id);
+    if (idx !== -1) workflowTemplates.value[idx] = updated as WorkflowTemplate;
   } else {
-    const idx = filteredNodeTemplates.value.findIndex((x) => x.id === updated.id);
-    if (idx !== -1) filteredNodeTemplates.value[idx] = updated as NodeTemplate;
+    const idx = nodeTemplates.value.findIndex((x) => x.id === updated.id);
+    if (idx !== -1) nodeTemplates.value[idx] = updated as NodeTemplate;
   }
   editingTemplate.value = null;
 }
@@ -157,7 +167,7 @@ onMounted(async () => {
       </div>
 
       <TemplateSearchBar
-        :model-value="''"
+        :model-value="searchQuery"
         :placeholder="activeKind === 'node' ? 'Search nodes…' : 'Search templates…'"
         @update:model-value="onSearchChange"
       />
