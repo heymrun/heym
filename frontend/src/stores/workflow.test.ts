@@ -638,4 +638,46 @@ describe("bulk pin toggle and brought history re-run state", () => {
     expect(store.currentExecutionId).toBeNull();
     expect(store.nodes[0]?.data.status).toBeUndefined();
   });
+
+  it("omits description in updateMetadata when unchanged and preserves the server value", async () => {
+    const workflow = { ...makeWorkflow("workflow-meta"), description: "Original" };
+    vi.mocked(workflowApi.get).mockResolvedValue(workflow);
+    vi.mocked(workflowApi.update).mockResolvedValue({
+      ...workflow,
+      name: "Renamed",
+      description: "Teammate update",
+    });
+
+    const store = useWorkflowStore();
+    await store.loadWorkflow(workflow.id);
+    await store.updateMetadata("Renamed", "Original");
+
+    expect(workflowApi.update).toHaveBeenCalledWith(
+      workflow.id,
+      { name: "Renamed" },
+      undefined,
+    );
+    expect(store.currentWorkflow?.name).toBe("Renamed");
+    expect(store.currentWorkflow?.description).toBe("Teammate update");
+  });
+
+  it("sends description: null in updateMetadata when clearing a description", async () => {
+    const workflow = { ...makeWorkflow("workflow-meta-clear"), description: "Original" };
+    vi.mocked(workflowApi.get).mockResolvedValue(workflow);
+    vi.mocked(workflowApi.update).mockResolvedValue({
+      ...workflow,
+      description: null,
+    });
+
+    const store = useWorkflowStore();
+    await store.loadWorkflow(workflow.id);
+    await store.updateMetadata(workflow.name, null);
+
+    expect(workflowApi.update).toHaveBeenCalledWith(
+      workflow.id,
+      { name: workflow.name, description: null },
+      undefined,
+    );
+    expect(store.currentWorkflow?.description).toBeNull();
+  });
 });

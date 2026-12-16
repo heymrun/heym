@@ -775,13 +775,12 @@ class TestAiGenerateWidget(unittest.IsolatedAsyncioTestCase):
 
 
 class TestUpdateWidgetSync(unittest.IsolatedAsyncioTestCase):
-    async def test_title_change_syncs_to_workflow(self):
-        user = _User()
+    def _widget(self, description=None):
         widget = MagicMock()
         widget.id = uuid.uuid4()
         widget.workflow_id = uuid.uuid4()
         widget.title = "Old"
-        widget.description = None
+        widget.description = description
         widget.position = 0
         widget.layout = {"x": 0, "y": 0, "w": 4, "h": 4}
         widget.cache_ttl_seconds = 300
@@ -789,21 +788,27 @@ class TestUpdateWidgetSync(unittest.IsolatedAsyncioTestCase):
         widget.link_record_field = None
         widget.link_label_field = None
         widget.chart_type = "bar"
-        workflow = MagicMock()
+        return widget
 
+    def _db(self, widget, owner_id, workflow=None):
+        results = [_widget_row(widget, owner_id)]
+        if workflow is not None:
+            results.append(MagicMock(scalar_one_or_none=MagicMock(return_value=workflow)))
         db = MagicMock()
-        db.execute = AsyncMock(
-            side_effect=[
-                _widget_row(widget, user.id),
-                MagicMock(scalar_one_or_none=MagicMock(return_value=workflow)),
-            ]
-        )
+        db.execute = AsyncMock(side_effect=results)
         db.commit = AsyncMock()
 
         async def fake_refresh(obj):
             obj.updated_at = datetime.datetime.now()
 
         db.refresh = AsyncMock(side_effect=fake_refresh)
+        return db
+
+    async def test_title_change_syncs_to_workflow(self):
+        user = _User()
+        widget = self._widget()
+        workflow = MagicMock(kind="dashboard_widget")
+        db = self._db(widget, user.id, workflow)
 
         from app.models.dashboard_schemas import WidgetUpdateRequest
 
@@ -814,8 +819,103 @@ class TestUpdateWidgetSync(unittest.IsolatedAsyncioTestCase):
             db=db,
         )
         self.assertEqual(resp.title, "New")
+        self.assertEqual(resp.description, "Desc")
         self.assertEqual(workflow.name, "New")
         self.assertEqual(workflow.description, "Desc")
+
+    async def test_clearing_description_clears_widget_and_hidden_workflow(self):
+        user = _User()
+        widget = self._widget(description="Tracks daily gross revenue")
+        workflow = MagicMock(kind="dashboard_widget", description="Tracks daily gross revenue")
+        db = self._db(widget, user.id, workflow)
+
+        from app.models.dashboard_schemas import WidgetUpdateRequest
+
+        resp = await dash_api.update_widget(
+            widget_id=widget.id,
+            body=WidgetUpdateRequest(description=None),
+            current_user=user,
+            db=db,
+        )
+        self.assertIsNone(resp.description)
+        self.assertIsNone(widget.description)
+        self.assertIsNone(workflow.description)
+
+    async def test_omitting_description_keeps_widget_and_workflow_description(self):
+        user = _User()
+        widget = self._widget(description="Tracks daily gross revenue")
+        workflow = MagicMock(
+            kind="dashboard_widget",
+            name="Old",
+            description="Tracks daily gross revenue",
+        )
+        db = self._db(widget, user.id, workflow)
+
+        from app.models.dashboard_schemas import WidgetUpdateRequest
+
+        resp = await dash_api.update_widget(
+            widget_id=widget.id,
+            body=WidgetUpdateRequest(title="Renamed"),
+            current_user=user,
+            db=db,
+        )
+        self.assertEqual(resp.description, "Tracks daily gross revenue")
+        self.assertEqual(widget.description, "Tracks daily gross revenue")
+        self.assertEqual(workflow.name, "Renamed")
+        self.assertEqual(workflow.description, "Tracks daily gross revenue")
+
+    async def test_unchanged_description_does_not_query_workflow(self):
+        user = _User()
+        widget = self._widget(description="Same")
+        db = self._db(widget, user.id)
+
+        from app.models.dashboard_schemas import WidgetUpdateRequest
+
+        resp = await dash_api.update_widget(
+            widget_id=widget.id,
+            body=WidgetUpdateRequest(description="Same"),
+            current_user=user,
+            db=db,
+        )
+        self.assertEqual(resp.description, "Same")
+        self.assertEqual(db.execute.await_count, 1)
+
+    async def test_clearing_run_widget_description_keeps_workflow_description(self):
+        user = _User()
+        widget = self._widget(description="Widget note")
+        workflow = MagicMock(kind="workflow", name="Old", description="Real workflow description")
+        db = self._db(widget, user.id, workflow)
+
+        from app.models.dashboard_schemas import WidgetUpdateRequest
+
+        resp = await dash_api.update_widget(
+            widget_id=widget.id,
+            body=WidgetUpdateRequest(title="Widget title", description=None),
+            current_user=user,
+            db=db,
+        )
+        self.assertIsNone(resp.description)
+        self.assertIsNone(widget.description)
+        self.assertEqual(workflow.name, "Widget title")
+        self.assertEqual(workflow.description, "Real workflow description")
+
+    async def test_setting_run_widget_description_keeps_workflow_description(self):
+        user = _User()
+        widget = self._widget(description=None)
+        workflow = MagicMock(kind="workflow", description="Real workflow description")
+        db = self._db(widget, user.id, workflow)
+
+        from app.models.dashboard_schemas import WidgetUpdateRequest
+
+        resp = await dash_api.update_widget(
+            widget_id=widget.id,
+            body=WidgetUpdateRequest(description="Widget note"),
+            current_user=user,
+            db=db,
+        )
+        self.assertEqual(resp.description, "Widget note")
+        self.assertEqual(widget.description, "Widget note")
+        self.assertEqual(workflow.description, "Real workflow description")
 
 
 class TestAiRefineWidget(unittest.IsolatedAsyncioTestCase):

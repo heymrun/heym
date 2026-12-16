@@ -337,3 +337,55 @@ test("AI widget dialog recovers from 422 errors and close-and-reopen", async ({ 
     await deleteWorkflow(page, widget.workflow_id);
   }
 });
+
+test("clears a widget description in Settings and syncs its hidden workflow", async ({ page }) => {
+  await clearDashboardWidgets(page);
+  const widgetTitle = `E2E Clear Desc ${Date.now()}`;
+  const descriptionText = "Tracks daily gross revenue";
+  const widget = await createDashboardWidget(page, widgetTitle);
+
+  try {
+    const seedResponse = await page.request.patch(`/api/dashboards/widgets/${widget.id}`, {
+      data: { description: descriptionText },
+    });
+    await expectOk(seedResponse);
+
+    await page.goto("/?tab=dashboard");
+    await expect(page.getByText(widgetTitle)).toBeVisible();
+
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Widget settings" })).toBeVisible();
+    const descriptionInput = page.getByPlaceholder(
+      "Shown on the canvas; not displayed on the dashboard grid.",
+    );
+    await expect(descriptionInput).toHaveValue(descriptionText);
+
+    await descriptionInput.fill("");
+    const patchPromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        new URL(response.url()).pathname === `/api/dashboards/widgets/${widget.id}`,
+    );
+    await page.getByRole("button", { name: "Save" }).click();
+    const patchResponse = await patchPromise;
+    expect(patchResponse.ok()).toBeTruthy();
+    expect(patchResponse.request().postDataJSON()).toMatchObject({
+      title: widgetTitle,
+      description: null,
+    });
+    await expect(page.getByRole("heading", { name: "Widget settings" })).toBeHidden();
+
+    await page.reload();
+    await expect(page.getByText(widgetTitle)).toBeVisible();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(descriptionInput).toHaveValue("");
+
+    const workflowResponse = await page.request.get(`/api/workflows/${widget.workflow_id}`);
+    await expectOk(workflowResponse);
+    const backingWorkflow = (await workflowResponse.json()) as { description: string | null };
+    expect(backingWorkflow.description).toBeNull();
+  } finally {
+    await deleteDashboardWidget(page, widget.id);
+    await deleteWorkflow(page, widget.workflow_id);
+  }
+});

@@ -96,6 +96,14 @@ export function useWidgetSettingsForm(
     };
   }
 
+  // Sent only when it changed, so saving other fields from a stale tab keeps a teammate's edit.
+  function descriptionUpdate(): WidgetUpdateRequest {
+    const next = description.value.trim() || null;
+    const previous = options.widget.description?.trim() || null;
+    if (next === previous) return {};
+    return { description: next };
+  }
+
   // Sent only when it changed, so an editor who cannot see the chosen workflow can save the rest.
   function hitlUpdate(): WidgetUpdateRequest {
     if (!isHitl.value || sameFilter(hitlFilter.value, options.widget.hitl_filter ?? null)) return {};
@@ -109,7 +117,7 @@ export function useWidgetSettingsForm(
     try {
       const saved = await dashboardApi.updateWidget(options.widget.id, {
         title: title.value.trim() || "Untitled",
-        description: description.value.trim() ? description.value.trim() : null,
+        ...descriptionUpdate(),
         cache_ttl_seconds: cacheTtlValidation.value.value,
         ...linkUpdate(),
         ...hitlUpdate(),

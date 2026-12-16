@@ -1015,10 +1015,15 @@ async function updateWorkflow(): Promise<void> {
 
   editing.value = true;
   try {
-    const updated = await workflowApi.update(editingWorkflow.value.id, {
+    const nextDescription = editWorkflowDescription.value.trim() || null;
+    const previousDescription = editingWorkflow.value.description?.trim() || null;
+    const payload: { name: string; description?: string | null } = {
       name: editWorkflowName.value.trim(),
-      description: editWorkflowDescription.value.trim() || null,
-    });
+    };
+    if (nextDescription !== previousDescription) {
+      payload.description = nextDescription;
+    }
+    const updated = await workflowApi.update(editingWorkflow.value.id, payload);
     const index = workflows.value.findIndex((w) => w.id === editingWorkflow.value?.id);
     if (index !== -1) {
       workflows.value[index] = { ...workflows.value[index], name: updated.name, description: updated.description };

@@ -1019,12 +1019,21 @@ export const useWorkflowStore = defineStore("workflow", () => {
 
     const previousName = currentWorkflow.value.name;
     const previousDescription = currentWorkflow.value.description;
-    currentWorkflow.value = { ...currentWorkflow.value, name, description };
+    const descriptionChanged = (description ?? null) !== (previousDescription ?? null);
+    const payload: { name: string; description?: string | null } = { name };
+    if (descriptionChanged) {
+      payload.description = description;
+    }
+    currentWorkflow.value = {
+      ...currentWorkflow.value,
+      name,
+      ...(descriptionChanged ? { description } : {}),
+    };
 
     try {
       const updated = await workflowApi.update(
         currentWorkflow.value.id,
-        { name, description },
+        payload,
         collabHooks?.saveHeaders("metadata"),
       );
       currentWorkflow.value = updated;
