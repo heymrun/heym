@@ -59,7 +59,7 @@ def origin_allowed(headers: Headers, allowed_origins: list[str]) -> bool:
     if origin in allowed_origins:
         return True
     origin_host = urlsplit(origin).netloc.lower()
-    for name in ("host", "x-forwarded-host"):
+    for name in ("host", "x-forwarded-host") if settings.trust_proxy_headers else ("host",):
         value = headers.get(name)
         if value and value.split(",")[0].strip().lower() == origin_host:
             return True

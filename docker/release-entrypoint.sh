@@ -17,6 +17,7 @@ AUTO_REWRITE_LOCAL_DATABASE_HOST="${AUTO_REWRITE_LOCAL_DATABASE_HOST:-true}"
 export PLAYWRIGHT_INSTALL_AT_STARTUP="${PLAYWRIGHT_INSTALL_AT_STARTUP:-false}"
 export FRONTEND_URL="${FRONTEND_URL:-http://localhost:${FRONTEND_PORT}}"
 export CORS_ORIGINS="${CORS_ORIGINS:-${FRONTEND_URL}}"
+export OAUTH_ISSUER="${OAUTH_ISSUER:-${FRONTEND_URL}}"
 export PATH="/app/frontend/node_modules/.bin:${PATH}"
 
 is_truthy() {
@@ -39,24 +40,26 @@ PY
 }
 
 build_database_url() {
-    printf 'postgresql+asyncpg://%s:%s@%s:%s/%s' \
-        "${POSTGRES_USER}" \
-        "${POSTGRES_PASSWORD}" \
-        "${POSTGRES_HOST}" \
-        "${POSTGRES_PORT}" \
-        "${POSTGRES_DB}"
+    export POSTGRES_USER POSTGRES_PASSWORD POSTGRES_HOST POSTGRES_PORT POSTGRES_DB
+    python - <<'PYTHON'
+import os
+from urllib.parse import quote
+
+user, password, host, port, db = (os.environ["POSTGRES_" + name] for name in
+                                  ("USER", "PASSWORD", "HOST", "PORT", "DB"))
+print(f"postgresql+asyncpg://{quote(user, safe='')}:{quote(password, safe='')}@{host}:{port}/{db}")
+PYTHON
 }
 
 rewrite_database_url_for_container() {
     DATABASE_URL="${DATABASE_URL:-$(build_database_url)}"
+    export DATABASE_URL
 
     if ! is_truthy "${AUTO_REWRITE_LOCAL_DATABASE_HOST}"; then
-        export DATABASE_URL
         return
     fi
 
     if ! can_resolve_host_docker_internal; then
-        export DATABASE_URL
         return
     fi
 
@@ -91,8 +94,6 @@ PY
         echo "Rewriting database host localhost -> host.docker.internal for container runtime..."
         DATABASE_URL="${rewritten_url}"
     fi
-
-    export DATABASE_URL
 }
 
 rewrite_database_url_for_container
@@ -110,27 +111,27 @@ cleanup() {
 
 trap cleanup SIGINT SIGTERM
 
-echo "Running database migrations..."
 cd /app/backend
-uv run python -m alembic upgrade head
+.venv/bin/python -m app.deployment
 
-# Refuses to start with an ENCRYPTION_KEY this database wasn't encrypted with. Here, not
-# in the app: uvicorn would respawn a worker whose startup fails, forever.
-echo "Checking ENCRYPTION_KEY against the database..."
-uv run python -m app.key_check
+if [[ "${HEYM_SANDBOX_BACKEND:-}" == docker && ! -S /var/run/docker.sock && -z "${DOCKER_HOST:-}" ]]; then
+    echo "No Docker daemon configured. Python tools, MCP stdio, Playwright code and coding agent sandboxes will refuse to run." >&2
+fi
 
 echo "Starting backend on ${BACKEND_BIND_HOST}:${BACKEND_PORT}..."
-uv run python -m uvicorn app.main:app \
+.venv/bin/python -m uvicorn app.main:app \
     --host "${BACKEND_BIND_HOST}" \
     --port "${BACKEND_PORT}" \
     --workers "${BACKEND_WORKERS}" \
     --proxy-headers \
-    --forwarded-allow-ips='*' &
+    --forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-127.0.0.1}" &
 BACKEND_PID=$!
 
 echo "Starting frontend preview on 0.0.0.0:${FRONTEND_PORT}..."
 cd /app/frontend
-vite preview --host 0.0.0.0 --port "${FRONTEND_PORT}" &
+# Only the backend needs database credentials and encryption keys.
+env -u SECRET_KEY -u ENCRYPTION_KEY -u ENCRYPTION_KEYS_EXTRA -u DATABASE_URL -u POSTGRES_PASSWORD \
+    vite preview --host 0.0.0.0 --port "${FRONTEND_PORT}" &
 FRONTEND_PID=$!
 
 set +e

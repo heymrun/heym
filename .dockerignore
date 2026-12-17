@@ -33,9 +33,10 @@ data
 backend/data
 
 # Local secrets (never bake into an image)
-.env
-.env.local
-**/.env.local
+**/.env
+**/.env.*
+!**/.env.example
 
 # Logs
 **/*.log
+**/.heym-secrets

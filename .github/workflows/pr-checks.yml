@@ -37,6 +37,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Validate Compose files and Kubernetes overlays
+        run: bash scripts/validate-deployments.sh
+
       - name: File line-limit check
         run: sh ./scripts/check-file-line-limits.sh
 

@@ -1,0 +1,38 @@
+name: Deployment smoke tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/deployment-smoke.yml"
+      - "deploy/**"
+      - "docker/release*"
+      - "backend/app/bootstrap_admin.py"
+      - "backend/app/deployment.py"
+      - "backend/entrypoint.sh"
+      - "frontend/vite.config.ts"
+      - "scripts/deployment-smoke.sh"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install k3d
+        run: |
+          curl -fsSL https://github.com/k3d-io/k3d/releases/download/v5.8.3/k3d-linux-amd64 -o "$RUNNER_TEMP/k3d"
+          echo "dbaa79a76ace7f4ca230a1ff41dc7d8a5036a8ad0309e9c54f9bf3836dbe853e  $RUNNER_TEMP/k3d" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/k3d"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Build the release image locally
+        run: |
+          docker build -f docker/release.Dockerfile --build-arg APP_VERSION="$(cat VERSION)" \
+            --build-arg HEYM_RELEASE_IMAGE=heym-test:local -t heym-test:local .
+      - name: Verify clean installs and restarts
+        run: bash scripts/deployment-smoke.sh heym-test:local

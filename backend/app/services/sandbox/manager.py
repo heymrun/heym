@@ -112,8 +112,7 @@ def backend_mode() -> str:
     """``auto`` (default), ``docker`` or ``kubernetes`` from HEYM_SANDBOX_BACKEND."""
     raw = (os.environ.get(BACKEND_ENV) or "auto").strip().lower()
     if raw not in ("auto", "docker", "kubernetes"):
-        logger.warning("Unknown %s=%r; using 'auto'", BACKEND_ENV, raw)
-        return "auto"
+        raise SandboxConfigError(f"Set {BACKEND_ENV} to auto, docker or kubernetes.")
     return raw
 
 

@@ -1,0 +1,10 @@
+# Explicit opt-in for trusted, dedicated Docker hosts. A socket grants daemon control.
+# This must be the same daemon that owns the two Compose workspace volumes.
+services:
+  heym:
+    volumes:
+      - type: bind
+        source: ${HEYM_DOCKER_SOCKET:?Set the path to the dedicated Docker socket}
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false

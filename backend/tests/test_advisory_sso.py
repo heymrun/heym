@@ -157,11 +157,11 @@ class RegisterEndpointGateTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(ctx.exception.status_code, 403)
 
-    async def test_an_admin_may_still_bootstrap_a_break_glass_account(self) -> None:
-        with patch(_ADMINS, "grace@heym.example"):
-            result = await self._register("grace@heym.example", _row())
+    async def test_unverified_signup_cannot_claim_a_break_glass_address(self) -> None:
+        with patch(_ADMINS, "grace@heym.example"), self.assertRaises(HTTPException) as ctx:
+            await self._register("grace@heym.example", _row())
 
-        self.assertTrue(result.access_token)
+        self.assertEqual(ctx.exception.status_code, 403)
 
     async def test_registration_is_open_when_the_toggle_is_off(self) -> None:
         with patch(_ADMINS, ""):

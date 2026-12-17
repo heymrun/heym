@@ -178,6 +178,7 @@ services:
     environment:
       TZ: ${TIMEZONE:-Europe/Berlin}
       VITE_API_TARGET: http://backend:10105
+      FRONTEND_URL: ${FRONTEND_URL:-}
     ports:
       - "${FRONTEND_PORT:-4017}:4017"
     depends_on:

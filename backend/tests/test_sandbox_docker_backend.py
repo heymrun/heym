@@ -151,6 +151,12 @@ class MountTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "is not under the workspace volume mount"):
             docker_mount_args(_mount("/elsewhere/x"))
 
+    def test_shared_volume_cannot_be_mounted_whole_or_escaped(self) -> None:
+        with patch.dict(os.environ, {"HEYM_TEST_VOLUME": "test"}):
+            for suffix in ("", "/../files", "/run,readonly"):
+                with self.subTest(suffix=suffix), self.assertRaises(RuntimeError):
+                    docker_mount_args(_mount("/app/data/codex-workspaces" + suffix))
+
     def test_operator_mounts(self) -> None:
         self.assertEqual(
             operator_mount_args(OperatorMount(target="/mnt/f", volume="v", subpath="a")),

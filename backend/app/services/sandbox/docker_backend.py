@@ -85,6 +85,8 @@ def docker_mount_args(mount: WorkspaceMount) -> list[str]:
             f"{source.label} {mount.host_path} is not under the workspace volume mount "
             f"{source.mount_point}"
         ) from exc
+    if not rel.parts or ".." in rel.parts or "," in rel.as_posix():
+        raise RuntimeError("Sandbox mounts require a single workspace within the shared volume")
     rel_str = rel.as_posix()
     volume = _first_set(source.volume_env)
     if volume:

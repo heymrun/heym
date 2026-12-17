@@ -208,12 +208,13 @@ class CollabSocketTests(unittest.TestCase):
 
 
 class OriginTests(unittest.TestCase):
+    @patch.object(collab.settings, "trust_proxy_headers", False)
     def test_listed_or_same_host_origins_pass(self) -> None:
         allowed = ["http://localhost:4017"]
         cases = {
             ("http://localhost:4017", "backend:10105", None): True,
             ("https://heym.example.com", "heym.example.com", None): True,
-            ("https://heym.example.com", "backend:10105", "heym.example.com"): True,
+            ("https://heym.example.com", "backend:10105", "heym.example.com"): False,
             ("https://evil.example", "heym.example.com", None): False,
             (None, "heym.example.com", None): False,
         }

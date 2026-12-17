@@ -110,6 +110,7 @@ from app.services.pending_execution import (
     needs_local_pending_persist,
     persist_pending_execution,
 )
+from app.services.public_url import resolve_public_origin
 from app.services.secret_tokens import hash_secret
 from app.services.workflow_access import workflow_access_clause
 
@@ -1105,12 +1106,12 @@ async def get_mcp_config(
             )
         )
 
-    forwarded_proto = request.headers.get("x-forwarded-proto")
-    forwarded_host = request.headers.get("x-forwarded-host") or request.headers.get("host")
-    if forwarded_proto and forwarded_host:
-        base_url = f"{forwarded_proto}://{forwarded_host}"
-    else:
-        base_url = str(request.base_url).rstrip("/")
+    base_url = resolve_public_origin(request)
+    if settings.trust_proxy_headers:
+        proto = request.headers.get("x-forwarded-proto")
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host")
+        if proto in ("https", "http") and host:
+            base_url = f"{proto}://{host}"
     mcp_endpoint_url = f"{base_url}/api/mcp"
 
     return MCPConfigResponse(

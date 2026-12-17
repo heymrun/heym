@@ -17,7 +17,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_client_ip, get_current_user
 from app.db.models import ExecutionHistory, FileUploadSlot, User, Workflow
 from app.db.session import async_session_maker, get_db
 from app.services import file_intake_service, file_storage
@@ -32,13 +32,6 @@ from app.services.workflow_executor import ExecutionResult, WorkflowCancelledErr
 
 router = APIRouter(prefix="/file-intake", tags=["file-intake"])
 logger = logging.getLogger(__name__)
-
-
-def _client_ip(request: Request) -> str | None:
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()
-    return request.client.host if request.client else None
 
 
 @router.get("/slots/{slot_id}")
@@ -112,7 +105,7 @@ async def upload_to_slot(
     db: AsyncSession = Depends(get_db),
 ) -> dict | StreamingResponse:
     """Consume an upload slot and run, optionally streaming a heartbeat and final result."""
-    ip = _client_ip(request)
+    ip = get_client_ip(request)
     ua = request.headers.get("user-agent")
     token_hash = hash_secret(token)
 

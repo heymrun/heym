@@ -394,8 +394,10 @@ def _parse_docker_run(argv: list[str]) -> tuple[_CarriedFlags, list[str], str, l
                 )
             notes.append("network flag ignored; the sandbox manages networking")
         elif flag in ("-e", "--env"):
-            if value:
-                carried.env.append(value)
+            # A bare key asks the Docker client to copy its own environment.
+            if not value or "=" not in value or value.startswith("="):
+                raise MCPStdioSandboxError("MCP stdio environment flags require KEY=value.")
+            carried.env.append(value)
         elif flag in ("-v", "--volume"):
             raise MCPStdioSandboxError(
                 f"MCP stdio option '{flag}' is not allowed: "

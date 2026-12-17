@@ -1,0 +1,19 @@
+# Replace both hostnames, provision heym-tls and select the installed ingress class.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: heym
+spec:
+  tls:
+    - hosts: [heym.example.com]
+      secretName: heym-tls
+  rules:
+    - host: heym.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: heym
+                port: {name: http}

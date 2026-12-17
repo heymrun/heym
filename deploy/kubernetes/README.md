@@ -18,11 +18,32 @@ runs as its own pod through the Kubernetes API.
 
 ## Install
 
-    kubectl apply -k deploy/kubernetes/base
-    kubectl -n heym create secret generic heym-secrets \
-      --from-literal=DATABASE_URL=postgresql+asyncpg://USER:PASSWORD@HOST:5432/heym \
-      --from-literal=SECRET_KEY=$(openssl rand -hex 32) \
-      --from-literal=ENCRYPTION_KEY=$(openssl rand -hex 32)
+Use a dedicated namespace, a PostgreSQL database and persistent storage. The default claim requests 50 GiB of ReadWriteMany storage. Select a compatible storage class or patch the claim to ReadWriteOnce before applying it. The main pod requests 500m CPU and 1 GiB memory, with limits of 4 CPUs and 4 GiB. Allow additional capacity for sandbox pods. Use a direct PostgreSQL connection or session pooling for startup so the advisory lock stays on one connection across migrations.
+
+For a new release installation, start with `deploy/kubernetes/overlays/restricted`. It enforces restricted pod security in the namespace, runs Heym as UID 1000 and keeps the image filesystem read-only. The storage driver must support writes by this user. Keep existing installations on `deploy/kubernetes/base` until you have checked ownership and backed up your files. The base keeps the existing runtime user.
+
+1. Pin a release image containing the startup and administrator commands in your Kustomize overlay.
+2. Create `heym-secrets` using your secret manager. A private environment file is also supported. Include `DATABASE_URL` (postgresql+asyncpg), `HEYM_ADMIN_EMAILS` and the public HTTPS `FRONTEND_URL`. For an existing installation or multiple instances, supply the original `SECRET_KEY` and `ENCRYPTION_KEY` explicitly on every instance.
+3. Apply the manifests and run the local administrator command once for a fresh database.
+
+```bash
+kubectl apply -f deploy/kubernetes/base/namespace.yaml
+kubectl -n heym create secret generic heym-secrets --from-env-file=/secure/heym.env
+kubectl apply -k deploy/kubernetes/overlays/restricted
+kubectl -n heym rollout status deployment/heym
+kubectl -n heym exec -it deployment/heym -- sh -c \
+  'cd /app/backend && exec .venv/bin/python -m app.bootstrap_admin owner@example.com'
+```
+
+Only the operator can create the first administrator. Public registration defaults to closed in these manifests. Change `ALLOW_REGISTER` in your overlay to allow ordinary accounts after setup.
+
+A fresh single-instance deployment can generate missing keys once on the persistent claim. This needs POSIX file permissions and atomic hard links. Back up `/app/data/.heym-secrets` with its owner and mode `0600`. Use a managed Secret when the storage driver changes file permissions. Explicit keys take precedence. Restore the original keys if startup stops after a storage or database change. Recreating the pod preserves the claim. Keep one main replica and use separate worker Deployments for scaling.
+
+### Ingress and access
+
+The ClusterIP Service exposes port 4017. Include `deploy/kubernetes/components/ingress` in a Kustomize overlay when you have an ingress controller. Replace both sample hostnames with the host in `FRONTEND_URL`, select your ingress class and provision the `heym-tls` TLS Secret. Preserve Host and WebSocket upgrades. Verify `/api/health` and `/.well-known/oauth-authorization-server` through HTTPS.
+
+The backend needs permission to create, inspect, list, attach to and delete pods, read pod logs and inspect PVCs. The base role has no direct Secret access. Pod creation is powerful because a pod can mount namespace resources. Keep unrelated workloads and credentials out of this namespace. Each sandbox runs without a service account token. Run `scripts/k8s-sandbox-smoke.sh CONTEXT` on an isolated test cluster before offering sandbox workloads.
 
 ## Helm
 
@@ -32,6 +53,8 @@ Alexey Masolov and published on
 OpenShift, EKS, AKS and GKE:
 
     helm install heym oci://ghcr.io/amasolov/charts/heym -n heym --create-namespace -f values.yaml
+
+Use an existing Secret, pin the image version and set `env.HEYM_ADMIN_EMAILS` and `env.ALLOW_REGISTER` in your values. On older images that lack a passwd entry for the assigned UID, set `env.LOGNAME` to `heym`. Check the chart defaults separately when upgrading.
 
 ## Storage
 

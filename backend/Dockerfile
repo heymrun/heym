@@ -145,6 +145,8 @@ COPY VERSION /app/VERSION
 
 # Documentation for chat search (used by search_documentation tool)
 COPY frontend/src/docs/content /app/docs
+# Arbitrary Kubernetes UIDs may have no passwd entry. exchangelib calls getpass.getuser().
+ENV LOGNAME=heym
 ENV DOCS_DIR=/app/docs
 
 ENV HEYM_CODEX_CLI_COMMAND=/usr/local/bin/heym-codex-docker \

@@ -176,6 +176,8 @@ RUN ARCH="$(uname -m)" \
     && curl -fsSL "https://download.docker.com/linux/static/stable/${DA}/docker-29.9.3.tgz" \
         | tar xz --strip-components=1 -C /usr/local/bin docker/docker
 
+# Arbitrary Kubernetes UIDs may have no passwd entry. exchangelib calls getpass.getuser().
+ENV LOGNAME=heym
 ENV DOCS_DIR=/app/docs \
     PLAYWRIGHT_INSTALL_AT_STARTUP=false \
     FRONTEND_PORT=4017 \
