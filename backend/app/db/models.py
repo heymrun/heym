@@ -2493,6 +2493,10 @@ class DashboardMessage(Base):
     # reply that was never regenerated. Every version is in dashboard_message_versions.
     version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     version_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # When the shown version started: set by a regenerate (None: it started with the question).
+    reply_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # The suggested next message after this reply: None until asked, "" when there is none.
     next_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -2522,6 +2526,10 @@ class DashboardMessageVersion(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     tool_calls: Mapped[list | None] = mapped_column(JSONB, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # When this version started; None for the first version, which started with the question.
+    reply_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class A2ATask(Base):

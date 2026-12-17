@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ToolCall } from "@/types/chat";
-import { applyChatLiveEvent, visibleDraft } from "@/lib/chatLive";
+import { applyChatLiveEvent, showsThinkingBubble, visibleDraft } from "@/lib/chatLive";
 
 const running: ToolCall = { id: "call_1", name: "execute_workflow", label: "Running", args: {}, status: "running" };
 
@@ -37,5 +37,24 @@ describe("visibleDraft", () => {
   it("cuts a questions block that is still being written", () => {
     expect(visibleDraft('A few questions:\n\n```heym-clarify\n{"questions": [')).toBe("A few questions:");
     expect(visibleDraft("Plain text")).toBe("Plain text");
+  });
+});
+
+describe("showsThinkingBubble", () => {
+  it("stands in for the reply while the turn runs", () => {
+    expect(showsThinkingBubble({ isStreaming: true, replySaved: false }, 0)).toBe(true);
+  });
+
+  it("shows nothing once the reply is saved and only the turn's end is awaited", () => {
+    expect(showsThinkingBubble({ isStreaming: true, replySaved: true }, 0)).toBe(false);
+  });
+
+  it("stays for a queued message that starts right after the saved reply", () => {
+    expect(showsThinkingBubble({ isStreaming: true, replySaved: true }, 1)).toBe(true);
+  });
+
+  it("shows nothing when no turn runs", () => {
+    expect(showsThinkingBubble({ isStreaming: false, replySaved: false }, 0)).toBe(false);
+    expect(showsThinkingBubble({ isStreaming: false, replySaved: false }, 2)).toBe(false);
   });
 });

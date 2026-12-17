@@ -291,8 +291,12 @@ def add_version(
     content: str,
     tool_calls: list[dict] | None,
     saved_at: datetime,
+    started_at: datetime | None = None,
 ) -> int:
-    """Store a new answer as the reply's newest version and show it; returns its number."""
+    """Store a new answer as the reply's newest version and show it; returns its number.
+
+    `started_at` is when the regenerate began; the version's time is counted from it.
+    """
     position = (reply.version_count or 0) + 1
     db.add(
         DashboardMessageVersion(
@@ -302,11 +306,13 @@ def add_version(
             content=content,
             tool_calls=tool_calls,
             created_at=saved_at,
+            reply_started_at=started_at,
         )
     )
     reply.content = content
     reply.tool_calls = tool_calls
     reply.created_at = saved_at
+    reply.reply_started_at = started_at
     reply.version = position
     reply.version_count = position
     reply.next_prompt = None
@@ -318,6 +324,7 @@ def show_version(reply: DashboardMessage, version: DashboardMessageVersion) -> N
     reply.content = version.content
     reply.tool_calls = version.tool_calls
     reply.created_at = version.created_at
+    reply.reply_started_at = version.reply_started_at
     reply.version = version.position
     # The suggestion followed the other version.
     reply.next_prompt = None

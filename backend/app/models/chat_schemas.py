@@ -133,6 +133,8 @@ class MessageResponse(BaseModel):
     # A regenerated reply: the version it shows, 1-based, and how many it has.
     version: int | None = None
     version_count: int | None = None
+    # A regenerated version: when it started, so its time counts from the regenerate.
+    reply_started_at: datetime | None = None
     # The latest reply only: the actions any of its versions took, which Regenerate never
     # runs again. Empty when it only read.
     taken_actions: list[str] | None = None
