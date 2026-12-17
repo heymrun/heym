@@ -139,5 +139,54 @@ class RecordSuccessTests(unittest.TestCase):
         self.assertEqual(retry_after, 0)
 
 
+class RetryAfterRoundingTests(unittest.TestCase):
+    def test_a_rejection_never_reports_zero_seconds(self) -> None:
+        limiter = _limiter(max_attempts=3, ban_seconds=900)
+        with patch("app.services.shared_rate_limiter.time.time") as mock_time:
+            mock_time.return_value = 1000.0
+            for _ in range(4):
+                limiter.is_allowed("1.2.3.4")  # 4th call trips the ban until 1900
+
+            # Retry-After: 0 would tell the client to come straight back.
+            for remaining, expected in ((0.4, 1), (0.999, 1), (1.0, 1), (1.2, 2)):
+                with self.subTest(remaining=remaining):
+                    mock_time.return_value = 1900.0 - remaining
+                    allowed, retry_after = limiter.is_allowed("1.2.3.4")
+                    self.assertFalse(allowed)
+                    self.assertEqual(retry_after, expected)
+
+
+class LapsedStateTests(unittest.TestCase):
+    def test_state_that_has_lapsed_is_dropped(self) -> None:
+        limiter = _limiter(max_attempts=3, window_seconds=60, ban_seconds=900)
+        with patch("app.services.shared_rate_limiter.time.time") as mock_time:
+            mock_time.return_value = 1000.0
+            for i in range(200):
+                limiter.is_allowed(f"ip-{i}")
+            for _ in range(4):
+                limiter.is_allowed("banned")  # banned until 1900
+
+            mock_time.return_value = 1000.0 + 61  # windows lapsed, the ban has not
+            limiter.is_allowed("later")
+            self.assertEqual(limiter.attempts("banned"), 4)
+            self.assertFalse(limiter.is_allowed("banned")[0])
+
+            mock_time.return_value = 1000.0 + 900 + 1  # everything lapsed
+            limiter.is_allowed("later")
+            self.assertLessEqual(len(limiter._mem), 2)
+
+    def test_an_identifier_inside_its_window_keeps_counting_across_a_sweep(self) -> None:
+        limiter = _limiter(max_attempts=3, window_seconds=60)
+        with patch("app.services.shared_rate_limiter.time.time") as mock_time:
+            mock_time.return_value = 1000.0
+            limiter.is_allowed("busy")
+            limiter.is_allowed("busy")
+            mock_time.return_value = 1059.0
+            limiter.is_allowed("other")  # sweep time; "busy" is still inside its window
+            self.assertEqual(limiter.attempts("busy"), 2)
+            self.assertTrue(limiter.is_allowed("busy")[0])
+            self.assertFalse(limiter.is_allowed("busy")[0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,6 +6,7 @@ for multi-worker setups each worker maintains its own independent state
 (which is acceptable since rate limiting is best-effort).
 """
 
+import math
 import threading
 import time
 
@@ -31,6 +32,28 @@ class SharedRateLimiter:
 
         self._mem: dict[str, dict] = {}
         self._lock = threading.Lock()
+        self._last_sweep = 0.0
+
+    def _sweep_lapsed(self, now: float) -> None:
+        """Drop state that has lapsed; the next call for its key would start afresh anyway.
+
+        Without this every identifier ever seen stays in memory. Runs at most once per
+        window, under the lock, so the cost is amortised over the calls in between.
+        """
+        if now - self._last_sweep < self._window:
+            return
+        self._last_sweep = now
+        lapsed = [
+            key
+            for key, s in self._mem.items()
+            if (
+                s["ban_until"] <= now
+                if s.get("ban_until")
+                else now - s["window_start"] >= self._window
+            )
+        ]
+        for key in lapsed:
+            del self._mem[key]
 
     def is_allowed(self, identifier: str) -> tuple[bool, int]:
         """
@@ -40,11 +63,13 @@ class SharedRateLimiter:
         now = time.time()
         key = f"{self._ns}:{identifier}"
         with self._lock:
+            self._sweep_lapsed(now)
             s = self._mem.setdefault(key, {"count": 0, "window_start": now, "ban_until": None})
 
             ban_until = s.get("ban_until")
             if ban_until and ban_until > now:
-                return False, int(ban_until - now)
+                # Round up: a rejection must never say "retry in 0 seconds".
+                return False, math.ceil(ban_until - now)
             if ban_until and ban_until <= now:
                 s["ban_until"] = None
                 s["count"] = 0
