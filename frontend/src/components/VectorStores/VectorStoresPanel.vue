@@ -11,6 +11,7 @@ import Textarea from "@/components/ui/Textarea.vue";
 import CreateVectorStoreDialog from "@/components/VectorStores/CreateVectorStoreDialog.vue";
 import VectorStoreIngestJobs from "@/components/VectorStores/VectorStoreIngestJobs.vue";
 import VectorStoreShareDialog from "@/components/VectorStores/VectorStoreShareDialog.vue";
+import { buildVectorStoreUpdatePayload } from "@/components/VectorStores/vectorStoreUpdatePayload";
 import { onDismissOverlays } from "@/composables/useOverlayBackHandler";
 import { RAG_FORMATS_LINE } from "@/lib/ragFileTypes";
 import { formatDate, formatFileSize } from "@/lib/utils";
@@ -152,10 +153,14 @@ async function updateVectorStore(): Promise<void> {
   editSaving.value = true;
   editError.value = "";
   try {
-    const updated = await vectorStoresApi.update(editingStore.value.id, {
-      name: editStoreName.value.trim(),
-      description: editStoreDescription.value.trim() || undefined,
-    });
+    const updated = await vectorStoresApi.update(
+      editingStore.value.id,
+      buildVectorStoreUpdatePayload(
+        editingStore.value.description,
+        editStoreName.value,
+        editStoreDescription.value,
+      ),
+    );
     const idx = vectorStores.value.findIndex((s) => s.id === editingStore.value?.id);
     if (idx !== -1) {
       vectorStores.value[idx] = {

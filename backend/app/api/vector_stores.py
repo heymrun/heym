@@ -437,7 +437,7 @@ async def update_vector_store(
             )
         store.name = data.name
 
-    if data.description is not None:
+    if "description" in data.model_fields_set:
         store.description = data.description
 
     await db.flush()

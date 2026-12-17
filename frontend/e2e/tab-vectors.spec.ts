@@ -141,3 +141,53 @@ test("dismisses a background upload that failed", async ({ page }) => {
   await expect(jobs).toBeHidden();
   expect(dismissed).toBe(true);
 });
+
+test("clears description with null and omits description on a rename alone", async ({ page }) => {
+  const putPayloads: Array<Record<string, unknown>> = [];
+  let currentStore = { ...store, description: "Production docs index" as string | null };
+
+  await page.route("**/api/vector-stores", (route) =>
+    route.request().method() === "GET" ? route.fulfill({ json: [currentStore] }) : route.fallback(),
+  );
+  await page.route(`**/api/vector-stores/${STORE_ID}`, async (route) => {
+    if (route.request().method() !== "PUT") {
+      await route.fallback();
+      return;
+    }
+    const payload = route.request().postDataJSON() as Record<string, unknown>;
+    putPayloads.push(payload);
+    currentStore = {
+      ...currentStore,
+      ...(typeof payload.name === "string" ? { name: payload.name } : {}),
+      ...("description" in payload
+        ? { description: (payload.description as string | null) }
+        : {}),
+      updated_at: "2026-12-17T12:00:00Z",
+    };
+    await route.fulfill({ json: currentStore });
+  });
+
+  await page.goto("/?tab=vectorstores");
+  await expect(page.getByText("Production docs index")).toBeVisible();
+
+  await page.getByRole("heading", { name: "Call notes" }).hover();
+  await page.getByTitle("Edit").click();
+  await expect(page.getByRole("heading", { name: "Edit Vector Store" })).toBeVisible();
+  await page.locator("#edit-store-description").fill("");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Edit Vector Store" })).toBeHidden();
+  await expect(page.getByText("Production docs index")).toBeHidden();
+
+  await page.getByRole("heading", { name: "Call notes" }).hover();
+  await page.getByTitle("Edit").click();
+  await expect(page.getByRole("heading", { name: "Edit Vector Store" })).toBeVisible();
+  await page.locator("#edit-store-name").fill("Call notes renamed");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Edit Vector Store" })).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Call notes renamed" })).toBeVisible();
+
+  expect(putPayloads).toHaveLength(2);
+  expect(putPayloads[0]).toEqual({ name: "Call notes", description: null });
+  expect(putPayloads[1]).toEqual({ name: "Call notes renamed" });
+  expect("description" in putPayloads[1]).toBe(false);
+});
