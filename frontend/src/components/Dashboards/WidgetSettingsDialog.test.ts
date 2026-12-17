@@ -95,7 +95,6 @@ describe("WidgetSettingsDialog cache_ttl_seconds validation", () => {
 
     expect(updateWidgetMock).toHaveBeenCalledWith("w-1", {
       title: "Revenue",
-      description: null,
       cache_ttl_seconds: 0,
     });
     expect(onSaved).toHaveBeenCalledTimes(1);
@@ -118,7 +117,6 @@ describe("WidgetSettingsDialog cache_ttl_seconds validation", () => {
 
     expect(updateWidgetMock).toHaveBeenCalledWith("w-1", {
       title: "Revenue",
-      description: null,
       cache_ttl_seconds: 0,
     });
     expect(onSaved).toHaveBeenCalledTimes(1);
@@ -141,8 +139,81 @@ describe("WidgetSettingsDialog cache_ttl_seconds validation", () => {
 
     expect(updateWidgetMock).toHaveBeenCalledWith("w-1", {
       title: "Renamed widget",
-      description: null,
       cache_ttl_seconds: 0,
+    });
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits description when renaming a widget without editing its description", async () => {
+    const onSaved = vi.fn();
+    const form = useWidgetSettingsForm({
+      widget: makeWidget({ description: "Tracks daily gross revenue" }),
+      dashboards: [],
+      onSaved,
+    });
+
+    form.title.value = "Daily revenue";
+    await form.save();
+
+    expect(updateWidgetMock).toHaveBeenCalledWith("w-1", {
+      title: "Daily revenue",
+      cache_ttl_seconds: 300,
+    });
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits description when stored description has surrounding whitespace and is untouched", async () => {
+    const onSaved = vi.fn();
+    const form = useWidgetSettingsForm({
+      widget: makeWidget({ description: "  Tracks daily gross revenue  " }),
+      dashboards: [],
+      onSaved,
+    });
+
+    form.title.value = "Daily revenue";
+    await form.save();
+
+    expect(updateWidgetMock).toHaveBeenCalledWith("w-1", {
+      title: "Daily revenue",
+      cache_ttl_seconds: 300,
+    });
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends description: null when clearing an existing description", async () => {
+    const onSaved = vi.fn();
+    const form = useWidgetSettingsForm({
+      widget: makeWidget({ description: "Tracks daily gross revenue" }),
+      dashboards: [],
+      onSaved,
+    });
+
+    form.description.value = "   ";
+    await form.save();
+
+    expect(updateWidgetMock).toHaveBeenCalledWith("w-1", {
+      title: "Revenue",
+      description: null,
+      cache_ttl_seconds: 300,
+    });
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends trimmed description when the description changes", async () => {
+    const onSaved = vi.fn();
+    const form = useWidgetSettingsForm({
+      widget: makeWidget({ description: "Old description" }),
+      dashboards: [],
+      onSaved,
+    });
+
+    form.description.value = "  New description  ";
+    await form.save();
+
+    expect(updateWidgetMock).toHaveBeenCalledWith("w-1", {
+      title: "Revenue",
+      description: "New description",
+      cache_ttl_seconds: 300,
     });
     expect(onSaved).toHaveBeenCalledTimes(1);
   });

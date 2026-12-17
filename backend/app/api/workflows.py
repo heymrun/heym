@@ -2043,6 +2043,7 @@ async def update_workflow(
     _reject_non_owner_auth_change(workflow, workflow_data, current_user.id)
 
     should_create_version = False
+    old_description = workflow.description
     old_nodes = workflow.nodes
     old_edges = workflow.edges
     old_auth_type = workflow.auth_type
@@ -2070,9 +2071,10 @@ async def update_workflow(
         # saver may see. Reads re-check the viewer either way.
         await ensure_saved_filter_allowed(db, current_user.id, workflow.nodes, candidate_nodes)
 
+    description_sent = "description" in workflow_data.model_fields_set
     if workflow_data.name is not None:
         workflow.name = workflow_data.name
-    if workflow_data.description is not None:
+    if description_sent:
         workflow.description = workflow_data.description
     if sanitized_nodes is not None:
         if sanitized_nodes != old_nodes:
@@ -2176,7 +2178,7 @@ async def update_workflow(
         db,
         workflow,
         renamed=workflow_data.name is not None,
-        described=workflow_data.description is not None,
+        described=description_sent and workflow_data.description != old_description,
         graph_changed=sanitized_nodes is not None or sanitized_edges is not None,
     )
 

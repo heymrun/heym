@@ -1130,3 +1130,45 @@ test("keeps a folder description through create and edit", async ({ page }) => {
     }
   }
 });
+
+test("clears a workflow description from the Workflows list", async ({ page }) => {
+  const workflowName = `Clear Description ${Date.now()}`;
+  const workflow = await createWorkflow(page, workflowName);
+
+  try {
+    await page.goto("/");
+    const workflowCard = page.getByTestId(`workflow-card-${workflow.id}`);
+    await expect(workflowCard).toBeVisible();
+    await expect(workflowCard).toContainText("Created by Playwright");
+
+    await workflowCard.getByTitle("Edit workflow").click();
+    await expect(page.getByRole("heading", { name: "Workflow Settings" })).toBeVisible();
+    const descriptionInput = page.locator("#edit-description");
+    await expect(descriptionInput).toHaveValue("Created by Playwright");
+
+    await descriptionInput.fill("");
+    const updatePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname === `/api/workflows/${workflow.id}`,
+    );
+    await page.getByRole("button", { name: "Save Changes" }).click();
+    const updateResponse = await updatePromise;
+    expect(updateResponse.ok()).toBeTruthy();
+    expect(updateResponse.request().postDataJSON()).toEqual({
+      name: workflowName,
+      description: null,
+    });
+    await expect(page.getByRole("heading", { name: "Workflow Settings" })).toBeHidden();
+
+    await page.reload();
+    await expect(workflowCard).toBeVisible();
+    await expect(workflowCard).not.toContainText("Created by Playwright");
+
+    const fetched = await page.request.get(`/api/workflows/${workflow.id}`);
+    await expectOk(fetched);
+    expect(((await fetched.json()) as { description: string | null }).description).toBeNull();
+  } finally {
+    await deleteWorkflow(page, workflow.id);
+  }
+});

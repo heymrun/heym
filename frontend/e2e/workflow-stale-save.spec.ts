@@ -114,3 +114,48 @@ test("normal Save on a workflow changed elsewhere warns", async ({ page }) => {
     await deleteWorkflow(page, workflow.id);
   }
 });
+
+test("renaming from a stale canvas keeps a description added elsewhere", async ({ page }) => {
+  const originalName = `Stale Title ${Date.now()}`;
+  const renamedName = `${originalName} Renamed`;
+  const otherDescription = "Description added by another tab";
+  const workflow = await createWorkflow(page, originalName);
+
+  try {
+    await page.goto(`/workflows/${workflow.id}`);
+    await expect(page.getByTestId("workflow-title")).toHaveText(originalName);
+
+    const otherSave = await page.request.put(`/api/workflows/${workflow.id}`, {
+      data: { description: otherDescription },
+    });
+    expect(otherSave.ok()).toBeTruthy();
+
+    await page.getByTestId("workflow-title").dispatchEvent("mousedown");
+    const titleInput = page.locator("[data-heym-inline-edit] input").first();
+    await titleInput.fill(renamedName);
+
+    const renamePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname === `/api/workflows/${workflow.id}`,
+    );
+    await titleInput.press("Enter");
+    const renameResponse = await renamePromise;
+    expect(renameResponse.ok()).toBeTruthy();
+    const sentBody = renameResponse.request().postDataJSON() as Record<string, unknown>;
+    expect(sentBody).toEqual({ name: renamedName });
+    expect("description" in sentBody).toBe(false);
+
+    await expect(page.getByTestId("workflow-title")).toHaveText(renamedName);
+    await expect(page.getByText(otherDescription)).toBeVisible();
+
+    const fetched = await page.request.get(`/api/workflows/${workflow.id}`);
+    expect(fetched.ok()).toBeTruthy();
+    expect(await fetched.json()).toMatchObject({
+      name: renamedName,
+      description: otherDescription,
+    });
+  } finally {
+    await deleteWorkflow(page, workflow.id);
+  }
+});

@@ -1135,10 +1135,11 @@ async def update_widget(
 ) -> DashboardWidgetResponse:
     widget, _, _ = await _load_widget_for_user(db, widget_id, current_user, write=True)
     sync_title = body.title is not None and body.title != widget.title
-    sync_description = body.description is not None and body.description != widget.description
+    description_sent = "description" in body.model_fields_set
+    sync_description = description_sent and body.description != widget.description
     if body.title is not None:
         widget.title = body.title
-    if body.description is not None:
+    if description_sent:
         widget.description = body.description
     if body.chart_type is not None:
         widget.chart_type = body.chart_type
@@ -1151,13 +1152,14 @@ async def update_widget(
         await apply_hitl_filter(db, widget, body.hitl_filter, current_user.id)
 
     # Propagate title/description onto the widget's hidden workflow so the canvas reflects them.
+    # A run widget points at a real workflow, so never overwrite that workflow's description.
     if sync_title or sync_description:
         wf_result = await db.execute(select(Workflow).where(Workflow.id == widget.workflow_id))
         workflow = wf_result.scalar_one_or_none()
         if workflow is not None:
             if sync_title:
                 workflow.name = widget.title
-            if sync_description:
+            if sync_description and workflow.kind == "dashboard_widget":
                 workflow.description = widget.description
 
     await db.commit()
