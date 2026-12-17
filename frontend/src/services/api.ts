@@ -2681,7 +2681,7 @@ export const vectorStoresApi = {
 
   update: async (
     id: string,
-    data: { name?: string; description?: string },
+    data: { name?: string; description?: string | null },
   ): Promise<VectorStore> => {
     const response = await api.put<VectorStore>(`/vector-stores/${id}`, data);
     return response.data;
