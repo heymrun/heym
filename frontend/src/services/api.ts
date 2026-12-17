@@ -4185,6 +4185,7 @@ function replyVersionInfo(parsed: Record<string, unknown>): ReplyVersionInfo {
   const info: ReplyVersionInfo = {};
   if (typeof parsed.version === "number") info.version = parsed.version;
   if (typeof parsed.version_count === "number") info.versionCount = parsed.version_count;
+  if (typeof parsed.reply_started_at === "string") info.startedAt = parsed.reply_started_at;
   if (Array.isArray(parsed.taken_actions)) {
     info.takenActions = parsed.taken_actions.filter((item): item is string => typeof item === "string");
   }

@@ -13,6 +13,8 @@ export interface MessageTimeOptions {
 interface DatedMessage {
   role: string;
   created_at: string;
+  /** A regenerated reply's own start; without it a reply started with the question. */
+  reply_started_at?: string | null;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -95,12 +97,16 @@ export function formatReplyDuration(fromIso: string, toIso: string): string | nu
   return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
 }
 
-/** The question's time for a reply that directly follows a user message, else null. */
+/**
+ * When a reply that directly follows a user message started, else null: the question's time, or
+ * the regenerate's own start for a regenerated version, so Regenerate does not count the time
+ * of the answers before it.
+ */
 export function replyStartedAt(messages: readonly DatedMessage[], index: number): string | null {
   const message = messages[index];
   const previous = index > 0 ? messages[index - 1] : undefined;
   if (message?.role !== "assistant" || previous?.role !== "user") return null;
-  return previous.created_at;
+  return message.reply_started_at || previous.created_at;
 }
 
 /**

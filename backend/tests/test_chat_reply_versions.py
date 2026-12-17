@@ -68,9 +68,18 @@ def _reply(content: str = "Sent the report.", tool_calls: list | None = None) ->
     )
 
 
-def _version(position: int, content: str, tool_calls: list | None = None) -> SimpleNamespace:
+def _version(
+    position: int,
+    content: str,
+    tool_calls: list | None = None,
+    reply_started_at: datetime | None = None,
+) -> SimpleNamespace:
     return SimpleNamespace(
-        position=position, content=content, tool_calls=tool_calls, created_at=NOW
+        position=position,
+        content=content,
+        tool_calls=tool_calls,
+        created_at=NOW,
+        reply_started_at=reply_started_at,
     )
 
 
@@ -243,6 +252,34 @@ class VersionStoreTests(TestCase):
             ("Second.", None, later, 2, 2),
         )
 
+    def test_a_regenerated_version_keeps_when_the_regenerate_started(self) -> None:
+        db = MagicMock()
+        reply = _reply("First.")
+        reply.reply_started_at = None
+        keep_shown_version(db, reply)
+        started = NOW + timedelta(minutes=5)
+        later = started + timedelta(seconds=40)
+
+        add_version(db, reply, "Second.", None, later, started)
+
+        first, second = (call.args[0] for call in db.add.call_args_list)
+        self.assertIsNone(first.reply_started_at)
+        self.assertEqual(second.reply_started_at, started)
+        self.assertEqual(reply.reply_started_at, started)
+        self.assertEqual(reply.created_at - reply.reply_started_at, timedelta(seconds=40))
+
+    def test_switching_versions_switches_when_each_started(self) -> None:
+        started = NOW + timedelta(minutes=5)
+        reply = _reply("Second.")
+        reply.reply_started_at = started
+        reply.version, reply.version_count = 2, 2
+
+        show_version(reply, _version(1, "First."))
+        self.assertIsNone(reply.reply_started_at)
+
+        show_version(reply, _version(2, "Second.", reply_started_at=started))
+        self.assertEqual(reply.reply_started_at, started)
+
     def test_showing_a_version_keeps_the_count(self) -> None:
         reply = _reply("Second.")
         reply.version, reply.version_count = 2, 2
@@ -251,6 +288,39 @@ class VersionStoreTests(TestCase):
 
         self.assertEqual((reply.content, reply.tool_calls), ("First.", [RAN]))
         self.assertEqual((reply.version, reply.version_count), (1, 2))
+
+
+class StoreReplyStartTimeTests(IsolatedAsyncioTestCase):
+    """The saved reply reports when its regenerate started; a first answer does not."""
+
+    async def test_a_regenerated_reply_keeps_and_reports_its_start(self) -> None:
+        reply = _reply("First.")
+        reply.reply_started_at = None
+        reply.next_prompt = None
+        db = MagicMock()
+        db.get = AsyncMock(return_value=reply)
+        turn = chats.ChatTurn("Q", uuid.uuid4(), "gpt-4o", [], False, regenerate_of=uuid.uuid4())
+        started = NOW + timedelta(minutes=3)
+        saved = started + timedelta(seconds=25)
+
+        fields = await chats._store_reply(
+            db, turn, turn.regenerate_of, uuid.uuid4(), "Second.", None, saved, None, started
+        )
+
+        self.assertEqual(fields["reply_started_at"], started.isoformat())
+        self.assertEqual(reply.reply_started_at, started)
+        self.assertEqual(reply.created_at, saved)
+
+    async def test_a_first_answer_reports_no_start(self) -> None:
+        db = MagicMock()
+        turn = chats.ChatTurn("Q", uuid.uuid4(), "gpt-4o", [], False)
+
+        fields = await chats._store_reply(
+            db, turn, uuid.uuid4(), uuid.uuid4(), "Hi.", None, NOW, None, NOW
+        )
+
+        self.assertNotIn("reply_started_at", fields)
+        self.assertIsNone(getattr(db.add.call_args.args[0], "reply_started_at", None))
 
 
 def _conversation(is_running: bool = False) -> SimpleNamespace:

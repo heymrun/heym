@@ -717,6 +717,7 @@ async def _run_chat_turn(
     tool_calls_for_message: list[dict] = []
     narration = _RoundNarration()
     started = time.monotonic()
+    started_at = datetime.now(timezone.utc)
     stream_started = False
     trace_context = LLMTraceContext(
         user_id=user_id,
@@ -943,6 +944,7 @@ async def _run_chat_turn(
                     tool_calls_for_message or None,
                     saved_at,
                     earlier,
+                    started_at,
                 )
 
             conv_result = await db.execute(
@@ -1020,6 +1022,7 @@ async def _run_chat_turn(
                     tool_calls_for_message or None,
                     cancelled_saved_at,
                     earlier,
+                    started_at,
                 )
             conv_result = await cancel_db.execute(
                 select(DashboardConversation).where(DashboardConversation.id == conv_uuid)
@@ -1059,12 +1062,14 @@ async def _store_reply(
     tool_calls: list[dict] | None,
     saved_at: datetime,
     earlier: EarlierReply | None,
+    started_at: datetime,
 ) -> dict[str, Any]:
     """Save the turn's reply; returns what `assistant_done` adds about it.
 
     A regenerated reply becomes the newest version of the reply it answers again. It keeps
     the workflow and eval suite markers of the earlier versions: those were saved, and later
-    turns find them by these ids.
+    turns find them by these ids. It also keeps when the regenerate started, so its time is
+    counted from there and not from the question.
     """
     if turn.regenerate_of is None:
         db.add(
@@ -1083,11 +1088,14 @@ async def _store_reply(
     if reply is None:
         return {}
     markers = earlier.markers if earlier is not None else tuple(hidden_markers([reply.content]))
-    position = add_version(db, reply, with_markers(content, markers), tool_calls, saved_at)
+    position = add_version(
+        db, reply, with_markers(content, markers), tool_calls, saved_at, started_at
+    )
     earlier_lists = earlier.tool_call_lists if earlier is not None else ()
     return {
         "version": position,
         "version_count": position,
+        "reply_started_at": started_at.isoformat(),
         "taken_actions": taken_actions([*earlier_lists, tool_calls]),
     }
 

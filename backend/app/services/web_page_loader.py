@@ -8,6 +8,10 @@ The script is fixed. The URL reaches it inside a string literal that the script 
 ``json.loads``, so no URL can become code. Where it runs follows ``HEYM_PLAYWRIGHT_SANDBOX``:
 the throwaway Playwright sandbox container by default, or a child process with a scrubbed
 environment when the operator chose ``subprocess`` (native development).
+
+The browser always runs headless with the Playwright node's "Reduce automation flags" setting
+on (launch flags, user agent, Client Hints and the init script), as if ``playwrightStealth`` were
+true; Chat has no switch for it.
 """
 
 from __future__ import annotations
@@ -27,6 +31,8 @@ from urllib.parse import urlparse
 
 from app.services import playwright_sandbox
 from app.services.playwright_code_generator import (
+    STEALTH_INIT_SCRIPT,
+    _apply_stealth_user_agent_override,
     _stealth_chromium_launch_kwargs,
     _stealth_user_agent,
 )
@@ -187,8 +193,15 @@ def _main(payload):
     with sync_playwright() as p:
         browser = p.chromium.launch(**_stealth_chromium_launch_kwargs(True))
         try:
-            context = browser.new_context(user_agent=_stealth_user_agent(browser))
-            result = _read(context.new_page(), payload)
+            context = browser.new_context(
+                user_agent=_stealth_user_agent(browser),
+                locale="en-US",
+                viewport={"width": 1280, "height": 720},
+            )
+            context.add_init_script(STEALTH_INIT_SCRIPT)
+            page = context.new_page()
+            _apply_stealth_user_agent_override(page, browser)
+            result = _read(page, payload)
         finally:
             browser.close()
     sys.stdout.write(json.dumps(result))
@@ -206,8 +219,17 @@ def page_script(url: str) -> str:
         }
     )
     helpers = "\n\n".join(
-        inspect.getsource(helper).strip()
-        for helper in (_stealth_user_agent, _stealth_chromium_launch_kwargs)
+        [
+            f"STEALTH_INIT_SCRIPT = {STEALTH_INIT_SCRIPT!r}",
+            *(
+                inspect.getsource(helper).strip()
+                for helper in (
+                    _stealth_user_agent,
+                    _stealth_chromium_launch_kwargs,
+                    _apply_stealth_user_agent_override,
+                )
+            ),
+        ]
     )
     return f"{_SCRIPT_PRELUDE}\n\n{helpers}\n\n{_SCRIPT_BODY}\n\n_main(json.loads({payload!r}))\n"
 

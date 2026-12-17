@@ -31,3 +31,15 @@ export function visibleDraft(draft: string): string {
   const at = draft.indexOf("```heym-clarify");
   return (at >= 0 ? draft.slice(0, at) : draft).trimEnd();
 }
+
+/**
+ * Whether the thinking bubble shows under the messages. It stands in for the reply of a running
+ * turn; once the reply is saved, only a queued message that is about to start keeps it, so the
+ * turn's last moments before `done` (and the next-message suggestion that follows) show nothing.
+ */
+export function showsThinkingBubble(
+  state: { isStreaming: boolean; replySaved: boolean },
+  queuedCount: number,
+): boolean {
+  return state.isStreaming && (!state.replySaved || queuedCount > 0);
+}

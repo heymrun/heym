@@ -115,6 +115,17 @@ describe("replyStartedAt", () => {
     expect(replyStartedAt([question, answer], 1)).toBe(question.created_at);
   });
 
+  it("is the regenerate's own start for a regenerated version, not the question's time", () => {
+    const regenerated = { ...answer, created_at: "2026-11-29T11:36:30Z", reply_started_at: "2026-11-29T11:35:00Z" };
+
+    expect(replyStartedAt([question, regenerated], 1)).toBe("2026-11-29T11:35:00Z");
+    expect(formatReplyDuration(replyStartedAt([question, regenerated], 1) ?? "", regenerated.created_at)).toBe("1m 30s");
+  });
+
+  it("falls back to the question's time when a version has no start of its own", () => {
+    expect(replyStartedAt([question, { ...answer, reply_started_at: null }], 1)).toBe(question.created_at);
+  });
+
   it("is null for a user message or a reply without a question right before it", () => {
     expect(replyStartedAt([question, answer], 0)).toBeNull();
     expect(replyStartedAt([answer], 0)).toBeNull();

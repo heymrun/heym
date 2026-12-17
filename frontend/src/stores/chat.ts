@@ -84,6 +84,8 @@ export const useChatStore = defineStore("chat", () => {
     draftRound: number;
     /** The tool call being written, e.g. the workflow and its nodes so far. */
     progress: string | null;
+    /** The reply is saved and shown; the turn only waits for its end or for a queued message. */
+    replySaved: boolean;
   }
   const EMPTY_STREAM_STATE: StreamState = Object.freeze({
     messageId: null,
@@ -98,6 +100,7 @@ export const useChatStore = defineStore("chat", () => {
     draft: "",
     draftRound: 0,
     progress: null,
+    replySaved: false,
   }) as StreamState;
   const streamStatesByConv = ref<Record<string, StreamState>>({});
   const contextUsageByConv = ref<Record<string, ContextUsage>>({});
@@ -129,6 +132,7 @@ export const useChatStore = defineStore("chat", () => {
       draft: "",
       draftRound: 0,
       progress: null,
+      replySaved: false,
     };
     streamStatesByConv.value = {
       ...streamStatesByConv.value,
@@ -394,6 +398,7 @@ export const useChatStore = defineStore("chat", () => {
         evalSuites: [],
         error: null,
         isStreaming: true,
+        replySaved: false,
       });
       _patchConversationFlag(conversationId, "is_running", true);
       void _subscribeToStream(conversationId);
@@ -516,6 +521,7 @@ export const useChatStore = defineStore("chat", () => {
       draft: "",
       draftRound: 0,
       progress: null,
+      replySaved: false,
     };
   }
 
@@ -554,6 +560,7 @@ export const useChatStore = defineStore("chat", () => {
         ...(final.toolCalls.length > 0 ? { tool_calls: [...final.toolCalls] } : {}),
         created_at: savedAt ?? new Date().toISOString(),
         ...(reply.version ? { version: reply.version, version_count: reply.versionCount ?? reply.version } : {}),
+        ...(reply.startedAt ? { reply_started_at: reply.startedAt } : {}),
         ...(reply.takenActions ? { taken_actions: reply.takenActions } : {}),
       });
     }
@@ -718,7 +725,7 @@ export const useChatStore = defineStore("chat", () => {
           );
           if (hasContent) regeneratingReplies.delete(conversationId);
           _settleRegeneration(conversationId);
-          _setStreamState(conversationId, _emptyStreamingPatch(true));
+          _setStreamState(conversationId, { ..._emptyStreamingPatch(true), replySaved: hasContent });
           _refreshConversationTimestamp(conversationId);
           if (hasContent) _playDing();
         },

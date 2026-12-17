@@ -65,7 +65,7 @@ import { splitAttachmentBlocks } from "@/lib/chatAttachment";
 import { pastedFiles, transferFiles, useFileAttachment } from "@/composables/useFileAttachment";
 import { useQuickPrompts } from "@/composables/useQuickPrompts";
 import { useThinkingWord } from "@/composables/useThinkingWord";
-import { visibleDraft } from "@/lib/chatLive";
+import { showsThinkingBubble, visibleDraft } from "@/lib/chatLive";
 import {
   consumeShowcaseChatDraft,
   SHOWCASE_CHAT_DRAFT_EVENT,
@@ -1363,7 +1363,7 @@ onUnmounted(() => {
         </div>
 
         <div
-          v-if="isThisConvStreaming"
+          v-if="showsThinkingBubble(streamState, queuedMessages.length)"
           class="flex gap-3 justify-start"
         >
           <img

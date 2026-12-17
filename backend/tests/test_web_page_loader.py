@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from app.services import playwright_sandbox, web_page_loader
+from app.services.playwright_code_generator import STEALTH_INIT_SCRIPT
 from app.services.web_page_loader import (
     WebPageBlockedError,
     WebPageError,
@@ -66,6 +67,56 @@ class ScriptTests(unittest.TestCase):
 
     def test_the_script_compiles(self) -> None:
         compile(page_script("https://example.com"), "reader.py", "exec")
+
+    def test_the_browser_runs_with_every_reduce_automation_flags_evasion(self) -> None:
+        script = page_script("https://example.com")
+        tree = ast.parse(script)
+        main = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_main"
+        )
+        body = ast.unparse(main)
+
+        self.assertIn("_stealth_chromium_launch_kwargs(True)", body)
+        self.assertIn("user_agent=_stealth_user_agent(browser)", body)
+        self.assertIn("locale='en-US'", body)
+        self.assertIn("viewport={'width': 1280, 'height': 720}", body)
+        self.assertIn("context.add_init_script(STEALTH_INIT_SCRIPT)", body)
+        self.assertIn("_apply_stealth_user_agent_override(page, browser)", body)
+        self.assertLess(
+            body.index("add_init_script"),
+            body.index("context.new_page()"),
+            "the init script must be registered before the page exists",
+        )
+        defined = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)} | {
+            target.id
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
+        self.assertTrue(
+            {
+                "STEALTH_INIT_SCRIPT",
+                "_stealth_user_agent",
+                "_stealth_chromium_launch_kwargs",
+                "_apply_stealth_user_agent_override",
+            }
+            <= defined
+        )
+
+    def test_the_embedded_init_script_is_the_one_the_node_uses(self) -> None:
+        tree = ast.parse(page_script("https://example.com"))
+        embedded = next(
+            node.value.value
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "STEALTH_INIT_SCRIPT"
+        )
+        self.assertEqual(embedded, STEALTH_INIT_SCRIPT)
+        self.assertIn("webdriver", embedded)
 
 
 class LoadPageTests(unittest.TestCase):

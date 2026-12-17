@@ -132,6 +132,8 @@ export interface Message {
   /** A regenerated reply: the version it shows, 1-based, and how many it has. */
   version?: number | null
   version_count?: number | null
+  /** A regenerated version: when it started, so its time counts from the regenerate. */
+  reply_started_at?: string | null
   /** The latest reply only: actions its versions took; Regenerate never runs them again. */
   taken_actions?: string[] | null
   /** The suggested next message after this reply: null until asked, "" when there is none. */
@@ -142,6 +144,7 @@ export interface Message {
 export interface ReplyVersionInfo {
   version?: number
   versionCount?: number
+  startedAt?: string
   takenActions?: string[]
 }
 
@@ -203,7 +206,7 @@ export type SSEChunk =
   | { type: 'workflow_created'; workflow: WorkflowPreview; message_id?: string }
   | { type: 'eval_suite_saved'; suite_id: string; suite_name: string; suite_type: 'prompt' | 'agent'; suite_url: string; message_id?: string }
   | { type: 'title'; title: string }
-  | { type: 'assistant_done'; message_id?: string; paused_for_clarification?: boolean; cancelled?: boolean; created_at?: string; version?: number; version_count?: number; taken_actions?: string[] }
+  | { type: 'assistant_done'; message_id?: string; paused_for_clarification?: boolean; cancelled?: boolean; created_at?: string; version?: number; version_count?: number; reply_started_at?: string; taken_actions?: string[] }
   | { type: 'queued_message_created'; queued_message: QueuedMessage }
   | { type: 'queued_message_updated'; queued_message: QueuedMessage }
   | { type: 'queued_message_deleted'; queued_message_id: string }
