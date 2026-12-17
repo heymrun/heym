@@ -85,10 +85,8 @@ test("allows renaming an alert after access to its shared notify workflow is rem
         data: { email: userBEmail, password: "Password123!", name: "Alert Owner" },
       }),
     );
-    // /api/auth/register responds before FastAPI's get_db teardown commits the new user row.
-    await expect
-      .poll(async () => (await ownerPage.request.get("/api/auth/me")).status())
-      .toBe(200);
+    // The session must work on the first request after registration.
+    expect((await ownerPage.request.get("/api/auth/me")).status()).toBe(200);
 
     const userBWatched = await createWorkflow(ownerPage, `User B Watched ${suffix}`);
     userBWatchedId = userBWatched.id;

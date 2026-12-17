@@ -320,7 +320,8 @@ async def register(
     user_data: UserCreate,
     request: Request,
     response: Response,
-    db: AsyncSession = Depends(get_db),
+    # Commit the account and session before the browser receives cookies and calls /me.
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> LoginResponse:
     user = await register_account(db, user_data, get_client_ip(request))
     audit(action="auth.register", actor=user)

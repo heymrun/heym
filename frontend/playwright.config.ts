@@ -2,6 +2,8 @@ import { defineConfig, devices } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { E2E_AUTH_ENV } from "./e2e/auth-fixtures";
+
 const frontendDir = fileURLToPath(new URL(".", import.meta.url));
 const artifactDir = path.resolve(
   frontendDir,
@@ -52,17 +54,15 @@ export default defineConfig({
   ],
   webServer: [
     {
+      env: E2E_AUTH_ENV,
       command: [
         "cd ../backend &&",
         `test -n "$DATABASE_URL" || { echo "${missingDatabaseUrlMessage}" >&2; exit 1; } &&`,
-        "SECRET_KEY=e2e-test-secret-key-for-playwright-only",
-        "ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         `FRONTEND_URL=${frontendUrl}`,
         `CORS_ORIGINS=${frontendUrl}`,
         "TIMEZONE=UTC",
         "TZ=UTC",
         "ALLOW_REGISTER=true",
-        "HEYM_ADMIN_EMAILS=instance-admin@heym.example.com",
         "PLAYWRIGHT_INSTALL_AT_STARTUP=false",
         "HEYM_PYTHON_TOOL_SANDBOX=subprocess",
         "HEYM_LLM_PRICING_SYNC_ENABLED=false",

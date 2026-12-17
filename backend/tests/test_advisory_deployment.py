@@ -9,11 +9,13 @@ from pathlib import Path
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import patch
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import register_account
+from app.api.auth import register_account, router
 from app.bootstrap_admin import BootstrapError, create_first_admin
 from app.config import Settings, settings
 from app.db.models import User
@@ -124,6 +126,24 @@ class FirstAdminTests(IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException) as error:
             await self._register(self.other)
         self.assertEqual(error.exception.status_code, 403)
+
+    async def test_signup_never_sends_session_cookies_before_commit(self) -> None:
+        await self._bootstrap(self.owner)
+        app = FastAPI()
+        app.include_router(router)
+        transport = ASGITransport(app=app, raise_app_exceptions=False)
+        with (
+            patch.object(settings, "allow_register", True),
+            patch("app.db.session.async_session_maker", self.db.sessions),
+            patch.object(
+                AsyncSession, "commit", side_effect=RuntimeError("commit failed")
+            ) as commit,
+        ):
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                response = await client.post("/register", json=self.other.model_dump(mode="json"))
+        commit.assert_awaited_once()
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn("set-cookie", response.headers)
 
     async def test_public_signup_cannot_claim_or_block_bootstrap(self) -> None:
         with patch.object(settings, "allow_register", True):

@@ -5,10 +5,8 @@ import { prepareAuthenticatedPage } from "./support";
 /**
  * These specs guard existing single-instance installs.
  *
- * The Instances settings tab is gated on HEYM_ADMIN_EMAILS, which this harness
- * does not set, so the admin panel itself is exercised by the backend tests and
- * by manual verification rather than here. What matters for everyone else is
- * that load distribution stays invisible until a cluster actually exists.
+ * The shared Playwright account is separate from the instance admin. Load
+ * distribution should stay invisible to it until a cluster actually exists.
  */
 test.beforeEach(async ({ page }) => {
   await prepareAuthenticatedPage(page);

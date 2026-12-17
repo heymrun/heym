@@ -1,16 +1,11 @@
 import { expect, request, test, type Page } from "@playwright/test";
 
 import { heymClientHeaders } from "../src/constants/httpIdentity";
+import { E2E_ADMIN } from "./auth-fixtures";
 import { acceptNextDialog, createWorkflow, E2E_USER, expectOk, prepareAuthenticatedPage } from "./support";
 
 async function signInAsAdmin(page: Page): Promise<void> {
-  const admin = { email: "instance-admin@heym.example.com", password: "Playwright123", name: "Instance Admin" };
-  const registration = await page.request.post("/api/auth/register", { data: admin });
-  if (registration.status() === 400) {
-    await expectOk(await page.request.post("/api/auth/login", { data: admin }));
-  } else {
-    await expectOk(registration);
-  }
+  await expectOk(await page.request.post("/api/auth/login", { data: E2E_ADMIN }));
 }
 
 /** Other people's workflows sit under Heym Users, collapsed until these folders are opened. */
