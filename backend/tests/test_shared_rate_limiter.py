@@ -179,11 +179,15 @@ class LapsedStateTests(unittest.TestCase):
         limiter = _limiter(max_attempts=3, window_seconds=60)
         with patch("app.services.shared_rate_limiter.time.time") as mock_time:
             mock_time.return_value = 1000.0
+            limiter.is_allowed("idle")  # first call sweeps (last sweep was at 0)
+            mock_time.return_value = 1030.0
             limiter.is_allowed("busy")
             limiter.is_allowed("busy")
-            mock_time.return_value = 1059.0
-            limiter.is_allowed("other")  # sweep time; "busy" is still inside its window
-            self.assertEqual(limiter.attempts("busy"), 2)
+            mock_time.return_value = 1060.0  # a full window since the last sweep
+            limiter.is_allowed("other")
+            self.assertEqual(limiter._last_sweep, 1060.0)  # the sweep really ran
+            self.assertNotIn("test:idle", limiter._mem)  # lapsed state was dropped
+            self.assertEqual(limiter.attempts("busy"), 2)  # busy is 30s into its window
             self.assertTrue(limiter.is_allowed("busy")[0])
             self.assertFalse(limiter.is_allowed("busy")[0])
 
