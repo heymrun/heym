@@ -115,9 +115,27 @@ export async function createWorkflow(
   return workflow;
 }
 
+/** The canvas can display the last node before the run appears in history. */
+export async function waitForHistoryEntry(page: Page, workflowId: string): Promise<string> {
+  let entryId: string | undefined;
+  await expect.poll(async () => {
+    const response = await page.request.get(`/api/workflows/${workflowId}/history`);
+    await expectOk(response);
+    const history = (await response.json()) as { items: { id: string }[] };
+    entryId = history.items[0]?.id;
+    return entryId;
+  }).toEqual(expect.any(String));
+  return entryId!;
+}
+
 export async function deleteWorkflow(page: Page, workflowId: string): Promise<void> {
-  const response = await page.request.delete(`/api/workflows/${workflowId}`);
-  expect([204, 404]).toContain(response.status());
+  // A run can still be finishing when the test reaches its cleanup block.
+  await expect.poll(async () => {
+    const response = await page.request.delete(`/api/workflows/${workflowId}`);
+    if (response.status() === 409) return false;
+    expect([204, 404]).toContain(response.status());
+    return true;
+  }).toBe(true);
 }
 
 export async function deleteAllBoards(page: Page): Promise<void> {
