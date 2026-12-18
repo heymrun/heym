@@ -6,8 +6,6 @@ import {
   Bot,
   Loader2,
   ChevronRight,
-  Copy,
-  Check,
   ExternalLink,
   Play,
   Square,
@@ -16,16 +14,17 @@ import {
   Paperclip,
   Pencil,
   TriangleAlert,
-  Volume2,
   AudioLines,
 } from "lucide-vue-next";
 
 import type { Message, WorkflowPreview } from "@/types/chat";
 import ChatToolCall from "@/components/Chat/ChatToolCall.vue";
+import ChatBubbleResizer from "@/components/Chat/ChatBubbleResizer.vue";
 import ChatContextBadge from "@/components/Chat/ChatContextBadge.vue";
 import ChatAttachmentChips from "@/components/Chat/ChatAttachmentChips.vue";
 import ChatContextChips from "@/components/Chat/ChatContextChips.vue";
 import ChatEvalSuiteCards from "@/components/Chat/ChatEvalSuiteCards.vue";
+import ChatMessageActions from "@/components/Chat/ChatMessageActions.vue";
 import ChatMessageEditor from "@/components/Chat/ChatMessageEditor.vue";
 import ChatMessageQueue from "@/components/Chat/ChatMessageQueue.vue";
 import ChatMessageTime from "@/components/Chat/ChatMessageTime.vue";
@@ -53,11 +52,13 @@ import {
   type ExtractedChatContext,
 } from "@/lib/chatContext";
 import { editableMessage, editedMessageContent } from "@/lib/chatMessageEdit";
+import { vCodeCopy } from "@/lib/codeCopy";
 import { estimateTokens } from "@/lib/contextEstimator";
 import { markdownToPlainText, renderMarkdown } from "@/lib/markdown";
 import { replyStartedAt } from "@/lib/messageTime";
 import { aiApi, chatApi, getErrorDetail } from "@/services/api";
 import { canRegenerate } from "@/lib/replyVersions";
+import { useBubbleWidths } from "@/composables/useBubbleWidths";
 import { useNextPromptSuggestion } from "@/composables/useNextPromptSuggestion";
 import { useChatModelSelection } from "@/composables/useChatModelSelection";
 import { useDictation } from "@/composables/useDictation";
@@ -121,6 +122,7 @@ const {
 });
 
 const copiedMessageId = ref<string | null>(null);
+const { widths: bubbleWidths, setWidth: setBubbleWidth } = useBubbleWidths();
 // Edit and resend: the user message open in the inline editor.
 const editingMessageId = ref<string | null>(null);
 const editError = ref<string | null>(null);
@@ -1120,80 +1122,32 @@ onUnmounted(() => {
             @save="(text: string) => saveMessageEdit(msg, text)"
             @cancel="cancelMessageEdit"
           />
-          <!-- The bubble and, under it, when it was sent or received. -->
+          <!-- The bubble and, under it, its time and what can be done with it. -->
           <div
             v-else
             :class="[
-              'flex min-w-0 flex-col gap-1',
-              msg.workflowPreview ? 'w-[min(92%,920px)] max-w-[920px]' : 'max-w-[88%] sm:max-w-[72%]',
+              'group/message flex min-w-0 flex-col gap-1',
+              bubbleWidths[msg.id]
+                ? 'max-w-full'
+                : msg.workflowPreview ? 'w-[min(92%,920px)] max-w-[920px]' : 'max-w-[88%] sm:max-w-[72%]',
               msg.role === 'user' ? 'items-end' : 'items-start',
             ]"
+            :style="bubbleWidths[msg.id] ? { width: `${bubbleWidths[msg.id]}px` } : undefined"
           >
             <div
               :class="[
-                'group/message relative min-w-0 max-w-full rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words',
-                msg.workflowPreview ? 'w-full' : '',
+                'relative min-w-0 max-w-full rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words',
+                msg.workflowPreview || bubbleWidths[msg.id] ? 'w-full' : '',
                 msg.role === 'user'
-                  ? 'bg-primary text-primary-foreground rounded-tr-sm pr-[6.25rem] sm:pr-4'
-                  : 'bg-muted text-foreground rounded-tl-sm pr-[4.25rem]'
+                  ? 'bg-primary text-primary-foreground rounded-tr-sm'
+                  : 'bg-muted text-foreground rounded-tl-sm'
               ]"
+              data-testid="chat-message-bubble"
             >
-              <!-- On wider screens a question's actions sit outside the bubble, to its left,
-                   so a short question keeps a short bubble. -->
-              <div
-                :class="[
-                  'absolute right-1.5 top-1.5 flex items-center',
-                  msg.role === 'user'
-                    ? 'sm:right-full sm:pr-1.5 sm:text-muted-foreground'
-                    : '',
-                ]"
-                data-testid="chat-message-actions"
-              >
-                <button
-                  type="button"
-                  class="flex h-7 w-7 items-center justify-center rounded-lg text-current opacity-60 transition-opacity hover:bg-black/10 sm:opacity-0 sm:group-hover/message:opacity-70 hover:opacity-100"
-                  :title="tts.playingId.value === msg.id ? 'Stop' : 'Read aloud'"
-                  :aria-label="tts.playingId.value === msg.id ? 'Stop reading' : 'Read message aloud'"
-                  @click="readMessageAloud(msg)"
-                >
-                  <Square
-                    v-if="tts.playingId.value === msg.id"
-                    class="w-3.5 h-3.5"
-                  />
-                  <Volume2
-                    v-else
-                    class="w-3.5 h-3.5"
-                  />
-                </button>
-                <button
-                  v-if="msg.role === 'user'"
-                  type="button"
-                  class="flex h-7 w-7 items-center justify-center rounded-lg text-current opacity-60 transition-opacity hover:bg-black/10 hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 sm:opacity-0 sm:group-hover/message:opacity-70 sm:disabled:opacity-0 sm:group-hover/message:disabled:opacity-30"
-                  :title="isThisConvStreaming ? 'Wait for the reply to finish to edit' : 'Edit'"
-                  aria-label="Edit message"
-                  data-testid="chat-message-edit"
-                  :disabled="isThisConvStreaming"
-                  @click="startMessageEdit(msg)"
-                >
-                  <Pencil class="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  class="flex h-7 w-7 items-center justify-center rounded-lg text-current opacity-60 transition-opacity hover:bg-black/10 sm:opacity-0 sm:group-hover/message:opacity-70 hover:opacity-100"
-                  :title="copiedMessageId === msg.id ? 'Copied' : 'Copy'"
-                  :aria-label="copiedMessageId === msg.id ? 'Copied' : 'Copy message'"
-                  @click="copyMessage(msg)"
-                >
-                  <Check
-                    v-if="copiedMessageId === msg.id"
-                    class="w-3.5 h-3.5"
-                  />
-                  <Copy
-                    v-else
-                    class="w-3.5 h-3.5"
-                  />
-                </button>
-              </div>
+              <ChatBubbleResizer
+                :edge="msg.role === 'user' ? 'left' : 'right'"
+                @resize="(width: number | null) => setBubbleWidth(msg.id, width)"
+              />
               <div
                 v-if="msg.role === 'assistant' && msg.tool_calls && msg.tool_calls.length > 0"
                 class="mb-2 flex flex-col gap-1.5"
@@ -1205,6 +1159,7 @@ onUnmounted(() => {
                   <!-- eslint-disable vue/no-v-html -->
                   <div
                     v-if="tc.narration"
+                    v-code-copy
                     class="chat-markdown my-1"
                     data-testid="chat-tool-narration"
                     v-html="renderMarkdown(tc.narration)"
@@ -1215,6 +1170,7 @@ onUnmounted(() => {
               </div>
               <!-- eslint-disable vue/no-v-html -->
               <div
+                v-code-copy
                 class="chat-markdown"
                 @click="handleMarkdownImageClick"
                 v-html="renderMarkdown(clarifyFor(msg) ? stripClarifyBlock(msg.content) : messageText(msg))"
@@ -1320,17 +1276,32 @@ onUnmounted(() => {
                 </div>
               </div>
             </div>
-            <!-- The latest reply keeps Regenerate and its versions on the time's line. -->
+            <!-- One line: the time, the actions, and on the latest reply Regenerate and its versions.
+                 A question's line is mirrored, so its time stays under the bubble's right edge. -->
             <div
-              v-if="canRegenerate(messages, msgIndex) && !isThisConvStreaming"
-              class="flex flex-wrap items-center gap-x-1"
+              :class="[
+                'flex flex-wrap items-center gap-x-1',
+                msg.role === 'user' ? 'justify-end' : 'justify-start',
+              ]"
+              data-testid="chat-message-footer"
             >
               <ChatMessageTime
                 :created-at="msg.created_at"
                 :replied-from="replyStartedAt(messages, msgIndex)"
-                align="start"
+                :align="msg.role === 'user' ? 'end' : 'start'"
+              />
+              <ChatMessageActions
+                :class="msg.role === 'user' ? 'order-first' : ''"
+                :reading="tts.playingId.value === msg.id"
+                :copied="copiedMessageId === msg.id"
+                :editable="msg.role === 'user'"
+                :edit-blocked-reason="isThisConvStreaming ? 'Wait for the reply to finish to edit' : null"
+                @read="readMessageAloud(msg)"
+                @edit="startMessageEdit(msg)"
+                @copy="copyMessage(msg)"
               />
               <ChatReplyVersions
+                v-if="canRegenerate(messages, msgIndex) && !isThisConvStreaming"
                 :message="msg"
                 :blocked-reason="replyBlockedReason"
                 :busy="regeneratingReply"
@@ -1338,12 +1309,6 @@ onUnmounted(() => {
                 @select="(version: number) => selectReplyVersion(msg, version)"
               />
             </div>
-            <ChatMessageTime
-              v-else
-              :created-at="msg.created_at"
-              :replied-from="replyStartedAt(messages, msgIndex)"
-              :align="msg.role === 'user' ? 'end' : 'start'"
-            />
             <p
               v-if="replyError && msgIndex === messages.length - 1"
               class="text-xs text-destructive"
@@ -1388,6 +1353,7 @@ onUnmounted(() => {
                 <!-- eslint-disable vue/no-v-html -->
                 <div
                   v-if="tc.narration"
+                  v-code-copy
                   class="chat-markdown my-1"
                   data-testid="chat-tool-narration"
                   v-html="renderMarkdown(tc.narration)"
@@ -1399,12 +1365,14 @@ onUnmounted(() => {
             <!-- eslint-disable vue/no-v-html -->
             <div
               v-if="streamState.content"
+              v-code-copy
               class="chat-markdown"
               @click="handleMarkdownImageClick"
               v-html="renderMarkdown(streamState.content)"
             />
             <div
               v-else-if="liveDraft"
+              v-code-copy
               class="chat-markdown"
               data-testid="chat-stream-draft"
               v-html="renderMarkdown(liveDraft)"
@@ -1789,6 +1757,37 @@ onUnmounted(() => {
 .chat-markdown :deep(pre code) {
   background: transparent;
   padding: 0;
+}
+
+/* The Copy button of a code block (v-code-copy). */
+.chat-markdown :deep(.chat-code) {
+  margin: 0.65em 0;
+  position: relative;
+}
+
+.chat-markdown :deep(.chat-code pre) {
+  margin: 0;
+  padding-right: 2.75rem;
+}
+
+.chat-markdown :deep(.chat-code-copy) {
+  align-items: center;
+  background: hsl(var(--background));
+  border: 1px solid hsl(var(--border) / 0.6);
+  border-radius: 0.375rem;
+  color: hsl(var(--muted-foreground));
+  display: flex;
+  height: 1.625rem;
+  justify-content: center;
+  position: absolute;
+  right: 0.625rem;
+  top: 0.625rem;
+  transition: color 120ms ease;
+  width: 1.625rem;
+}
+
+.chat-markdown :deep(.chat-code-copy:hover) {
+  color: hsl(var(--foreground));
 }
 
 .chat-messages-scroll {
