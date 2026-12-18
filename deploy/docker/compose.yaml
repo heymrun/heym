@@ -53,7 +53,7 @@ services:
       - codex:/app/data/codex-workspaces
       - opencode:/app/data/opencode-workspaces
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:4017/api/health"]
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:4017/api/health?check=ready"]
       start_period: 90s
       interval: 10s
       timeout: 5s

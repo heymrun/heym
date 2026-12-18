@@ -509,8 +509,36 @@ app.include_router(telegram.router, prefix="/api/telegram", tags=["Telegram"])
 app.include_router(schedules.router, prefix="/api/schedules", tags=["Schedules"])
 
 
+# Probes are public. Share a bounded database check across callers in each API process.
+_readiness_lock = asyncio.Lock()
+_readiness_result: tuple[float, bool] = (0.0, False)
+
+
+async def _database_ready() -> bool:
+    global _readiness_result
+    async with _readiness_lock:
+        expires, ready = _readiness_result
+        if time.monotonic() < expires:
+            return ready
+        try:
+            async with asyncio.timeout(2):
+                async with async_session_maker() as db:
+                    await db.execute(sa.text("SELECT 1"))
+        except Exception:
+            ready = False
+        else:
+            ready = True
+        _readiness_result = (time.monotonic() + 2, ready)
+        return ready
+
+
 @app.get("/api/health")
-async def health_check() -> dict:
+async def health_check(response: Response, check: str | None = None) -> dict:
+    if check == "ready":
+        response.headers["Cache-Control"] = "no-store"
+        if not await _database_ready():
+            response.status_code = 503
+            return {"status": "unavailable"}
     return {"status": "healthy", "service": "heym-api", "version": settings.resolved_version}
 
 

@@ -67,7 +67,7 @@ spec:
             failureThreshold: 3
           readinessProbe:
             timeoutSeconds: 5
-            httpGet: {path: /api/health, port: http}
+            httpGet: {path: "/api/health?check=ready", port: http}
             periodSeconds: 10
       volumes:
         - name: data

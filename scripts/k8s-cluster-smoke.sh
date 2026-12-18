@@ -10,16 +10,19 @@ k() { kubectl --context "$CONTEXT" -n heym "$@"; }
 k rollout status deploy/heym --timeout=300s
 k rollout status deploy/heym-worker --timeout=300s
 POD="$(k get pod -l app.kubernetes.io/name=heym -o jsonpath='{.items[0].metadata.name}')"
-k exec -i "$POD" -- sh -c '
+run_in_backend() {
+  k exec -i "$1" -- sh -c '
   for py in /app/.venv/bin/python /app/backend/.venv/bin/python; do
     if [ -x "$py" ]; then cd "$(dirname "$(dirname "$(dirname "$py")")")" && exec "$py" -; fi
   done
   echo "backend virtualenv not found" >&2; exit 127
-' < "$HERE/k8s_cluster_smoke.py"
+'
+}
+run_in_backend "$POD" < "$HERE/k8s_cluster_smoke.py"
 
 WORKER="$(k get pod -l app.kubernetes.io/name=heym-worker -o jsonpath='{.items[0].metadata.name}')"
 echo "Sandbox smoke from inside the worker pod $WORKER:"
-k exec -i "$WORKER" -- sh -c 'cd /app && exec /app/.venv/bin/python -' < "$HERE/sandbox_smoke.py"
+run_in_backend "$WORKER" < "$HERE/sandbox_smoke.py"
 
 sleep 2
 LEFT="$(kubectl --context "$CONTEXT" get pods -A -l app.kubernetes.io/managed-by=heym --no-headers 2>/dev/null | wc -l | tr -d ' ')"

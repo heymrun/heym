@@ -48,7 +48,8 @@ spec:
           volumeMounts:
             - {name: data, mountPath: /app/data}
           readinessProbe:
-            httpGet: {path: /api/health, port: http}
+            timeoutSeconds: 5
+            httpGet: {path: "/api/health?check=ready", port: http}
             periodSeconds: 10
       volumes:
         - name: data
