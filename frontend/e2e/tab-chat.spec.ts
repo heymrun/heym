@@ -629,15 +629,6 @@ test("edits an earlier message and resends it from that point", async ({ page })
 
   const secondQuestion = thread.locator(".group\\/message", { hasText: "Second question" });
   const editButton = secondQuestion.getByRole("button", { name: "Edit message" });
-  await expect(editButton).toHaveCSS("opacity", "0");
-  // The actions sit outside the question's bubble, so a short question keeps a short bubble.
-  const bubbleBox = await secondQuestion.boundingBox();
-  const actionsBox = await secondQuestion.getByTestId("chat-message-actions").boundingBox();
-  expect(bubbleBox).not.toBeNull();
-  expect(actionsBox).not.toBeNull();
-  expect(actionsBox!.x + actionsBox!.width).toBeLessThanOrEqual(bubbleBox!.x + 1);
-  await secondQuestion.hover();
-  await expect(editButton).not.toHaveCSS("opacity", "0");
   await editButton.click();
 
   const editor = page.getByTestId("chat-message-editor");

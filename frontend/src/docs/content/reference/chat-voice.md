@@ -15,7 +15,7 @@ The ElevenLabs API key is stored encrypted and never reaches the browser — all
 
 ## Read a message aloud
 
-Every message bubble (yours and the assistant's) has a speaker button next to **Copy**. Click it to play the message; click again — or play another message — to stop. Playback uses the ElevenLabs multilingual model, so the language of the text is detected automatically.
+Every message (yours and the assistant's) has a speaker button under it, beside its time. Click it to play the message; click again — or play another message — to stop. Playback uses the ElevenLabs multilingual model, so the language of the text is detected automatically.
 
 ## Interactive voice mode
 
