@@ -27,24 +27,36 @@ const getVersion = (): string => {
 
 const APP_VERSION = process.env.APP_VERSION || getVersion();
 
+const publicUrl = process.env.FRONTEND_URL ? new URL(process.env.FRONTEND_URL) : undefined;
+
+function setProxyHeaders(proxyReq: ClientRequest, req: IncomingMessage): void {
+  if (process.env.TRUST_PROXY_HEADERS?.toLowerCase() === "true") return;
+  for (const header of [
+    "forwarded",
+    "x-forwarded-host",
+    "x-forwarded-for",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "cf-connecting-ip",
+  ]) {
+    proxyReq.removeHeader(header);
+  }
+  if (req.socket.remoteAddress) {
+    proxyReq.setHeader("X-Forwarded-For", req.socket.remoteAddress);
+  }
+  if (publicUrl?.protocol === "https:") proxyReq.setHeader("X-Forwarded-Proto", "https");
+}
+
 const apiProxyOptions: ProxyOptions = {
   target: apiTarget,
   changeOrigin: true,
   ws: true,
   configure: (proxy) => {
-    proxy.on("proxyReq", (proxyReq: ClientRequest, req: IncomingMessage) => {
-      if (req.headers["cf-connecting-ip"]) {
-        proxyReq.setHeader("CF-Connecting-IP", req.headers["cf-connecting-ip"]);
-      }
-      if (req.headers["x-forwarded-for"]) {
-        proxyReq.setHeader("X-Forwarded-For", req.headers["x-forwarded-for"]);
-      }
-    });
-    // changeOrigin rewrites Host, and the collab socket compares Origin with the host the
-    // browser used (a LAN address, say), so pass that host on.
+    proxy.on("proxyReq", setProxyHeaders);
     proxy.on("proxyReqWs", (proxyReq: ClientRequest, req: IncomingMessage) => {
-      const host = req.headers["x-forwarded-host"] ?? req.headers.host;
-      if (host) proxyReq.setHeader("X-Forwarded-Host", host);
+      setProxyHeaders(proxyReq, req);
+      // The collab socket compares Origin with the host the browser connected to.
+      if (req.headers.host) proxyReq.setHeader("Host", req.headers.host);
     });
     proxy.on("proxyRes", (proxyRes: IncomingMessage, _req: IncomingMessage, _res: ServerResponse) => {
       delete proxyRes.headers["transfer-encoding"];
@@ -92,7 +104,8 @@ export default defineConfig({
   preview: {
     port: 4017,
     host: "0.0.0.0",
-    allowedHosts: true,
+    allowedHosts: publicUrl ? [publicUrl.hostname] : [],
+    cors: false,
     headers: heymDevHeaders,
     proxy: proxyConfig,
   },

@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: heym
+spec:
+  template:
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: heym
+          securityContext:
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - {name: HOME, value: /tmp}
+            - name: HEYM_ADMIN_EMAILS
+              valueFrom:
+                secretKeyRef: {name: heym-secrets, key: HEYM_ADMIN_EMAILS, optional: false}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: vite, mountPath: /app/frontend/node_modules/.vite-temp}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: vite
+          emptyDir: {}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 1Gi}

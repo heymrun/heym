@@ -64,12 +64,34 @@ def _drive_ref(path: Path, mime: str):  # noqa: ANN202
     )
 
 
+# Check for presence only. Assertions must never print any credential values.
+ISOLATION = (
+    "import os\n"
+    "assert not any(os.path.exists(p) for p in ("
+    "'/var/run/docker.sock','/run/containerd/containerd.sock','/app/data/.heym-secrets',"
+    "'/var/run/secrets/kubernetes.io/serviceaccount/token'))\n"
+    "assert not any(os.getenv(k) for k in ('DATABASE_URL','POSTGRES_PASSWORD',"
+    "'SECRET_KEY','ENCRYPTION_KEY','DOCKER_HOST','DOCKER_CERT_PATH'))\n"
+)
+
+
 # Agent node: Python tools
 
 
 def agent_python_tool() -> str:
-    from app.services.python_tool_executor import execute_tool
+    from dataclasses import replace
 
+    from app.services.python_tool_executor import _resolve_image, _tool_spec, execute_tool
+    from app.services.sandbox import get_sandbox_manager
+
+    # Tool code intentionally cannot import os. Inspect the same container spec
+    # separately, preserving the normal runner and its import policy.
+    image = _resolve_image()
+    assert image
+    spec = _tool_spec(image, f"heym-pytool-{uuid.uuid4().hex}")
+    check = replace(spec, args=("-c", "import sys; sys.stdin.read()\n" + ISOLATION))
+    result = get_sandbox_manager().run(check, None, 120)
+    assert result.returncode == 0, "Python tool isolation check failed"
     assert execute_tool("def f(a):\n    return a * 2\n", "f", {"a": 21}, 120) == 42
     return "42"
 
@@ -253,7 +275,7 @@ def skill_drive_files() -> str:
 def mcp_stdio() -> str:
     from app.services.mcp_stdio_sandbox import build_sandboxed_command
 
-    echo = "import sys\nfor line in sys.stdin:\n    sys.stdout.write(line.upper()); sys.stdout.flush()\n"
+    echo = ISOLATION + "import sys\nfor line in sys.stdin:\n    sys.stdout.write(line.upper()); sys.stdout.flush()\n"
     command = build_sandboxed_command("python", ["-c", echo], None)
     result = subprocess.run(
         command.argv,
@@ -273,7 +295,7 @@ def mcp_stdio() -> str:
 def playwright_isolated() -> str:
     from app.services.playwright_sandbox import run_script
 
-    script = (
+    script = ISOLATION + (
         "import os\n"
         "from playwright.sync_api import sync_playwright\n"
         "with sync_playwright() as p:\n"
@@ -350,6 +372,9 @@ def coding_agent(agent: str, home_suffix: str, home_env: str) -> str:
         )
         assert version.returncode == 0 and version.stdout.strip(), version.stderr[-500:]
         script = (
+            "test ! -e /var/run/docker.sock && test ! -e /app/data/.heym-secrets && "
+            "test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token && "
+            'test -z "$DATABASE_URL$POSTGRES_PASSWORD$SECRET_KEY$ENCRYPTION_KEY$DOCKER_HOST" || exit 1; '
             f"ls -a {root}; cat {root}/{other}{home_suffix}/auth.json 2>/dev/null || echo BLOCKED"
         )
         scope = subprocess.run(
@@ -360,6 +385,7 @@ def coding_agent(agent: str, home_suffix: str, home_env: str) -> str:
             text=True,
             timeout=300,
         )
+        assert scope.returncode == 0, "coding agent isolation check failed"
         seen = set(scope.stdout.split())
         assert "BLOCKED" in seen, scope.stdout + scope.stderr
         assert other not in seen and f"{other}{home_suffix}" not in seen, scope.stdout

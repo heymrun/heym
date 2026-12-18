@@ -1,0 +1,70 @@
+# Release images only. The optional sandbox override grants control of a Docker daemon.
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: heym
+      POSTGRES_USER: heym
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a unique database password}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "heym", "-d", "heym", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  heym:
+    image: ${HEYM_IMAGE:-ghcr.io/heymrun/heym:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports:
+      - "${HEYM_BIND_ADDRESS:-127.0.0.1}:${HEYM_PORT:-4017}:4017"
+    networks: [default, database]
+    security_opt: [no-new-privileges:true]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: heym
+      POSTGRES_USER: heym
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a unique database password}
+      AUTO_REWRITE_LOCAL_DATABASE_HOST: "false"
+      HEYM_AUTO_GENERATE_KEYS: "true"
+      SECRET_KEY: ${SECRET_KEY:-}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      ENCRYPTION_KEYS_EXTRA: ${ENCRYPTION_KEYS_EXTRA:-}
+      HEYM_ADMIN_EMAILS: ${HEYM_ADMIN_EMAILS:?Set the initial administrator email}
+      ALLOW_REGISTER: ${ALLOW_REGISTER:-false}
+      BACKEND_WORKERS: ${BACKEND_WORKERS:-2}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:${HEYM_PORT:-4017}}
+      OAUTH_ISSUER: ${OAUTH_ISSUER:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      FILE_STORAGE_DIR: /app/data/files
+      HEYM_PLUGINS_DIR: /app/data/plugins
+      HEYM_SANDBOX_BACKEND: docker
+      HEYM_PLAYWRIGHT_SANDBOX_USER: "65534:65534"
+      HEYM_CODEX_DOCKER_WORKSPACE_VOLUME: ${COMPOSE_PROJECT_NAME}_codex
+      HEYM_OPENCODE_DOCKER_WORKSPACE_VOLUME: ${COMPOSE_PROJECT_NAME}_opencode
+    volumes:
+      - data:/app/data
+      - codex:/app/data/codex-workspaces
+      - opencode:/app/data/opencode-workspaces
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:4017/api/health?check=ready"]
+      start_period: 90s
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+networks:
+  database:
+    internal: true
+
+volumes:
+  postgres:
+  data:
+  codex:
+  opencode:

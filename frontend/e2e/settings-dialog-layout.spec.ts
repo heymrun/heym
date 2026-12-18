@@ -16,6 +16,9 @@ test("settings dialog lists its tabs vertically on the left of the view", async 
   await expect(profileTab).toBeVisible();
   await expect(securityTab).toBeVisible();
 
+  // Wait for the opening transition to finish before measuring two separate frames.
+  await profileTab.click({ trial: true });
+
   // Tabs stack: Security sits below Profile in the same column.
   const profileBox = await profileTab.boundingBox();
   const securityBox = await securityTab.boundingBox();

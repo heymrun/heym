@@ -5,7 +5,7 @@ variable is optional unless marked **required**. Values can be set in a `.env`
 file (copy `.env.example`) or passed directly to the process / container.
 
 `./run.sh` and `./deploy.sh` auto-generate `SECRET_KEY` and `ENCRYPTION_KEY`
-when they are empty, so a plain `./run.sh` works with no manual setup.
+for a fresh local installation. Restore your original encryption key for existing or external databases.
 
 Defaults below are the values used when the variable is unset. Note that
 `.env.example` ships a few tighter starter values (for example shorter JWT
@@ -15,6 +15,7 @@ lifetimes) that override these code defaults when you copy it.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
+| `HEYM_AUTO_GENERATE_KEYS` | Allow the container entrypoint to generate missing keys once for an empty database and fresh persistent storage. Generated values live in `/app/data/.heym-secrets` with mode `0600`. Explicit values win. Incompatible with local subprocess sandboxes. | `false` |
 | `SECRET_KEY` | JWT signing key. Must be cryptographically random and at least 32 characters. Startup fails if missing or a known placeholder. | — (required) |
 | `ENCRYPTION_KEY` | Key used to encrypt stored credentials at rest. Generate with `python -c "import secrets; print(secrets.token_hex(32))"`. Startup fails if missing, the known placeholder, or not the key this database was encrypted with (see [Rotating `ENCRYPTION_KEY`](#rotating-encryption_key)). | — (required) |
 | `ENCRYPTION_KEYS_EXTRA` | Comma-separated keys accepted for decryption only, never to encrypt. Used while rotating `ENCRYPTION_KEY`. Empty entries are ignored; the placeholder is refused. | — |
@@ -95,7 +96,7 @@ stay unreadable and are listed as described above.
 | `JWT_ALGORITHM` | JWT signing algorithm. | `HS256` |
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | Access-token lifetime in minutes. | `1440` |
 | `JWT_REFRESH_TOKEN_EXPIRE_DAYS` | Refresh-token lifetime in days. | `30` |
-| `ALLOW_REGISTER` | Allow new user self-registration. Set `false` to lock down production, but only after your admin account exists: registration is refused for everyone when this is off and there is no first-user bootstrap, so an empty database plus `false` leaves no way to create an account. | `true` |
+| `ALLOW_REGISTER` | Allow ordinary public signup. If administrators are configured, provision the first account locally using `python -m app.bootstrap_admin EMAIL`. Public signup cannot claim configured administrator, plugin administrator or log-reader addresses. | `true` in the app, `false` in the release Compose and Kubernetes examples |
 | `HEYM_ADMIN_EMAILS` | Comma-separated email addresses of instance administrators, matched case-insensitively. Administrators manage instance settings (**Settings → SSO**, **Settings → Instances**, the Heym Work integration), can open, edit, and delete any user's workflows, see every owner's schedules and execution history, and pause or resume a workflow's automatic triggers. They also keep password sign-in when it is disabled for SSO, so a misconfigured provider cannot lock the instance. Empty grants nobody this access. Restart the backend after changing it. Plugin installation uses the separate `HEYM_PLUGIN_ADMIN_EMAILS`. | — |
 | `HEYM_REQUIRE_MFA` | Turn on two-factor sign-in with an authenticator app (TOTP). Every password sign-in then asks for a 6-digit code, and an account that has none sets one up by scanning a QR code before it reaches anything. Password sessions that began without a code end, so everyone enrols at their next sign-in. SSO sign-in is never affected: the identity provider owns the second factor. Off means no account is asked for a code; stored authenticators are kept and apply again when it is turned back on. Restart the backend after changing it. | `false` |
 | `TRUST_PROXY_HEADERS` | Trust `X-Forwarded-*` headers (enable only behind a trusted proxy). | `false` |

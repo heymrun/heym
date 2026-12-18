@@ -19,6 +19,7 @@ venv/
 .env
 .env.local
 .env.*.local
+**/.heym-secrets
 
 # IDE
 .idea/

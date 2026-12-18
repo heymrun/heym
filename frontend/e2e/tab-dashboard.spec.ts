@@ -142,7 +142,7 @@ test("narrows a HITL widget to one workflow's reviews from Settings", async ({ p
         response.request().method() === "PATCH" &&
         new URL(response.url()).pathname === `/api/dashboards/widgets/${widget.id}`,
     );
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     expect((await saved).ok()).toBeTruthy();
 
     // The card names the review's workflow as "<name> · <step>"; the quick workflow list on
@@ -209,8 +209,16 @@ test("offers Revert previous after an AI fine-tune and restores the widget", asy
     return route.fulfill({ json: { ...widget, updated_at: new Date().toISOString() } });
   });
 
+  // Both actions refresh the chart. Its cache write must finish before teardown deletes the widget.
+  const waitForChart = async (): Promise<void> => {
+    const response = await page.waitForResponse(
+      (res) => new URL(res.url()).pathname === `/api/dashboards/widgets/${widget.id}/data`,
+    );
+    expect(response.status()).toBe(200);
+  };
+
   try {
-    await page.goto("/?tab=dashboard");
+    await Promise.all([waitForChart(), page.goto("/?tab=dashboard")]);
     await expect(page.getByText(widgetTitle)).toBeVisible();
     const revertButton = page.getByRole("button", { name: "Revert previous" });
     await expect(revertButton).toHaveCount(0);
@@ -220,10 +228,10 @@ test("offers Revert previous after an AI fine-tune and restores the widget", asy
     await page.getByPlaceholder(/horizontal bar chart/).fill("Make it a line chart");
     const apply = page.getByRole("button", { name: "Apply" });
     await expect(apply).toBeEnabled();
-    await apply.click();
+    await Promise.all([waitForChart(), apply.click()]);
 
     await expect(revertButton).toBeVisible();
-    await revertButton.click();
+    await Promise.all([waitForChart(), revertButton.click()]);
     await expect(page.getByText(`Reverted ${widgetTitle}.`)).toBeVisible();
     expect(revertBodies).toEqual([{ version_number: 3 }]);
     await expect(revertButton).toHaveCount(0);
@@ -366,7 +374,7 @@ test("clears a widget description in Settings and syncs its hidden workflow", as
         response.request().method() === "PATCH" &&
         new URL(response.url()).pathname === `/api/dashboards/widgets/${widget.id}`,
     );
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     const patchResponse = await patchPromise;
     expect(patchResponse.ok()).toBeTruthy();
     expect(patchResponse.request().postDataJSON()).toMatchObject({

@@ -61,6 +61,10 @@ class SelectionTest(unittest.TestCase):
         ):
             return manager_module._build_manager()
 
+    def test_invalid_mode_cannot_select_a_different_runtime(self) -> None:
+        with self.assertRaises(SandboxConfigError):
+            self._select({"HEYM_SANDBOX_BACKEND": "unsupported"}, True, True, True)
+
     def test_auto_prefers_a_reachable_docker(self) -> None:
         self.assertEqual(self._select({}, True, True, True).backend_name, "docker")
 

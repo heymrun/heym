@@ -275,7 +275,9 @@ cp .env.example .env
 ./deploy.sh --restart    # Restart services
 ```
 
-> Register your admin account first, then set `ALLOW_REGISTER=false` in `.env` and restart to close registration in production.
+> Set `HEYM_ADMIN_EMAILS` and `ALLOW_REGISTER=false` before first startup. Create the first account with `docker compose exec backend .venv/bin/python -m app.bootstrap_admin owner@example.com` using the configured address.
+>
+> For the prebuilt [release Compose configuration](deploy/docker/compose.yaml), see [installation, sandbox access and recovery](frontend/src/docs/content/getting-started/running-and-deployment.md#release-image-with-docker-compose).
 
 ### Prebuilt Docker Image
 

@@ -23,24 +23,51 @@ spec:
       containers:
         - name: heym
           image: ghcr.io/heymrun/heym:latest
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile: {type: RuntimeDefault}
+            capabilities:
+              drop: ["NET_RAW", "SYS_CHROOT", "MKNOD"]
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {cpu: "4", memory: 4Gi}
           ports:
             - {name: http, containerPort: 4017}
           env:
             - {name: HEYM_SANDBOX_BACKEND, value: kubernetes}
             - {name: AUTO_REWRITE_LOCAL_DATABASE_HOST, value: "false"}
+            - {name: BACKEND_WORKERS, value: "2"}
+            - {name: FILE_STORAGE_DIR, value: /app/data/files}
+            - {name: HEYM_PLUGINS_DIR, value: /app/data/plugins}
+            - {name: HEYM_AUTO_GENERATE_KEYS, value: "true"}
+            - {name: ALLOW_REGISTER, value: "false"}
+            - name: HEYM_ADMIN_EMAILS
+              valueFrom: {secretKeyRef: {name: heym-secrets, key: HEYM_ADMIN_EMAILS, optional: true}}
+            - name: FRONTEND_URL
+              valueFrom: {secretKeyRef: {name: heym-secrets, key: FRONTEND_URL, optional: true}}
             - name: DATABASE_URL
               valueFrom: {secretKeyRef: {name: heym-secrets, key: DATABASE_URL}}
             - name: SECRET_KEY
-              valueFrom: {secretKeyRef: {name: heym-secrets, key: SECRET_KEY}}
+              valueFrom: {secretKeyRef: {name: heym-secrets, key: SECRET_KEY, optional: true}}
             - name: ENCRYPTION_KEY
-              valueFrom: {secretKeyRef: {name: heym-secrets, key: ENCRYPTION_KEY}}
+              valueFrom: {secretKeyRef: {name: heym-secrets, key: ENCRYPTION_KEY, optional: true}}
             # Only while rotating ENCRYPTION_KEY: add this key to heym-secrets for phases 1-3.
             - name: ENCRYPTION_KEYS_EXTRA
               valueFrom: {secretKeyRef: {name: heym-secrets, key: ENCRYPTION_KEYS_EXTRA, optional: true}}
           volumeMounts:
             - {name: data, mountPath: /app/data}
-          readinessProbe:
+          startupProbe:
             httpGet: {path: /api/health, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+            failureThreshold: 3
+          readinessProbe:
+            timeoutSeconds: 5
+            httpGet: {path: "/api/health?check=ready", port: http}
             periodSeconds: 10
       volumes:
         - name: data

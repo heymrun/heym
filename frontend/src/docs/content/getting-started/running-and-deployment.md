@@ -4,6 +4,44 @@ Heym provides two scripts for different environments: `run.sh` for local develop
 
 > **Video walkthrough:** [Set Up Heym Locally in Under 2 Minutes](https://www.youtube.com/watch?v=P6YvlupUboU) — clone the repository, start PostgreSQL, fill in the required environment variables, and create your first account on a local instance.
 
+## Release image with Docker Compose
+
+For a new installation, use [the release Compose file](https://github.com/heymrun/heym/blob/main/deploy/docker/compose.yaml). This stack has its own volumes. Keep existing installations on their current volumes and restore their original keys when migrating.
+
+Use Docker Compose v2 and Linux containers. Start with two CPUs and 4 GiB for a small installation. Budget additional resources for concurrent runs. A single coding agent can request 4 GiB. Workspace subpaths require Docker Engine 25 or later.
+
+1. Choose a published `ghcr.io/heymrun/heym:<version>` that includes the deployment entrypoint. The release workflow publishes the numeric tag alongside `latest`. Pin a tested version or digest before upgrading.
+2. Set `HEYM_IMAGE`, `HEYM_ADMIN_EMAILS` and a unique random `POSTGRES_PASSWORD` in your platform's secret store or a private environment file. Keep this file and the database backup together in secure storage. For a public service, set `FRONTEND_URL` to the exact HTTPS origin, including any nonstandard port.
+3. Start the stack and create the first administrator. Replace the sample email with a configured address.
+
+```bash
+docker compose -f deploy/docker/compose.yaml up -d --wait
+docker compose -f deploy/docker/compose.yaml exec -w /app/backend heym \
+  .venv/bin/python -m app.bootstrap_admin owner@example.com
+```
+
+The command prompts for a password. It also accepts a password on standard input for a non-interactive installation. Use a secret manager and suppress command tracing. Only an operator with container access can run the command. It accepts a configured instance administrator only while the user table is empty. Public signup cannot reserve privileged addresses. Set `ALLOW_REGISTER=true` to open ordinary registration after setup. To add administrators later, verify their existing accounts before adding their addresses to `HEYM_ADMIN_EMAILS`.
+
+The default endpoint is `http://localhost:4017`. Check `/api/health` through the same endpoint. The app binds to loopback on the Docker host. Configure `HEYM_BIND_ADDRESS` and `HEYM_PORT` for a different listener. For a VPS IP or domain, terminate TLS at a trusted proxy, preserve Host, forward WebSocket upgrades and keep the upstream private. Cookies require HTTPS outside local development. The release image derives `CORS_ORIGINS` and `OAUTH_ISSUER` from `FRONTEND_URL`. Only add exact origins you control. Keep `TRUST_PROXY_HEADERS` off unless the only path to Heym is through a proxy that replaces client-supplied forwarding headers.
+
+### Persistent data and key recovery
+
+PostgreSQL uses a private network and a named volume at `/var/lib/postgresql/data`. Heym stores files and plugins under `/app/data` and mounts separate project-scoped volumes at `/app/data/codex-workspaces` and `/app/data/opencode-workspaces`. Keep the Compose project name stable.
+
+The release Compose file enables `HEYM_AUTO_GENERATE_KEYS=true`. Each explicit key takes precedence. Heym generates only missing keys on an empty database with fresh storage. Back up the owner-only file `/app/data/.heym-secrets` (mode `0600`) and any explicit keys separately from the database. If startup reports missing or mismatched keys, restore the original keys and check the volume mapping. Avoid deleting volumes or generating replacement keys. See [key rotation](../reference/security.md#rotating-the-key).
+
+### Choose the sandbox runtime
+
+The release Compose file starts without access to the Docker daemon. Python tools, skills, Code, file analysis, MCP stdio, custom Playwright code, Codex and OpenCode require a sandbox runtime. They refuse isolated execution when the runtime is unavailable. A successful health check only confirms that the application responds.
+
+For a **dedicated, trusted Docker host**, set `HEYM_DOCKER_SOCKET` to the existing socket path and use both files on every deployment.
+
+```bash
+docker compose -f deploy/docker/compose.yaml -f deploy/docker/sandbox.yaml up -d --wait
+```
+
+The backend uses the Docker CLI to inspect images and mounts, create sibling containers and remove them after execution. The socket gives the backend control over that daemon and its host, even with a read-only mount. A compromised backend could bypass the runner's safeguards. The sandbox containers receive no socket. Codex currently requires `SYS_ADMIN` and relaxed security profiles on Docker for its nested sandbox. Use [Kubernetes](./kubernetes.md) when host daemon access or these privileges are unacceptable. Keep subprocess fallbacks disabled.
+
 ## Prerequisites
 
 Both scripts require the following tools to be installed:
@@ -18,7 +56,7 @@ Both scripts require the following tools to be installed:
 
 Both `run.sh` and `deploy.sh` read from a `.env` file in the project root. If it does not exist, the script automatically creates one from `.env.example` — for both local development and production.
 
-`SECRET_KEY` and `ENCRYPTION_KEY` ship empty in `.env.example`. When either is empty, `run.sh` and `deploy.sh` generate a cryptographically strong value automatically and write it back to `.env`, so a fresh setup needs no manual key handling. If an existing `.env` still contains the legacy `ENCRYPTION_KEY` placeholder (`change_this_to_a_random_32_byte_hex_value`), the scripts stop with an explicit error instead of overwriting it — rotating that key would make previously-encrypted credentials unreadable. The backend itself also refuses to start if either key is empty or left at a known placeholder.
+Both scripts generate keys on a fresh local installation. If an existing PostgreSQL volume or an external database is detected, restore the original encryption key before starting. Keep the environment file private and back it up.
 
 To create the file manually (optional — the scripts do this for you):
 
@@ -39,7 +77,7 @@ For every supported variable, default, and production note, see [Environment Var
 | `BACKEND_PORT` | Backend API port — defaults to `10105` |
 | `FRONTEND_PORT` | Frontend port — defaults to `4017` |
 | `FRONTEND_URL` | **Required in production.** Public URL of the app (scheme + host, e.g. `https://heym.example.com`). Used for OAuth redirect URIs (Google Sheets, BigQuery, Notion, and similar), and for the review, Codex follow-up and file links that background runs mint; must match the URL users use in the browser. In a cluster, set the same value on every instance. |
-| `ALLOW_REGISTER` | Open user registration (`false` in prod, `true` in dev). Flip it to `false` only after your admin account exists — there is no first-user bootstrap, so an empty database plus disabled registration leaves no way to create one. |
+| `ALLOW_REGISTER` | Open user registration (`false` in prod, `true` in dev). Use `app.bootstrap_admin` with a configured address when registration is closed. |
 | `DOCKER_LOGS_ENABLED` | Enables Docker-backed Logs tab access when set to `true`; also requires Docker socket access |
 | `DOCKER_LOGS_ALLOWED_EMAILS` | Comma-separated list of trusted user emails allowed to access Docker logs when `DOCKER_LOGS_ENABLED=true` |
 | `REQUEST_BODY_MAX_SIZE_MB` | Maximum HTTP request body size accepted before endpoint handlers run; defaults to `100`, one MB above `FILE_MAX_SIZE_MB` to leave room for multipart overhead |
@@ -251,7 +289,7 @@ docker run --rm \
 | `FRONTEND_URL` | Recommended | Public browser URL, especially for OAuth callbacks |
 | `CORS_ORIGINS` | Recommended | Allowed browser origins |
 | `FILE_STORAGE_DIR` | Recommended | Set it to an absolute `/app/data/files` when you mount that path; the relative `./data/files` default resolves under `/app/backend` in this image and misses the mount |
-| `ALLOW_REGISTER` | Recommended | Set `false` in production unless open signup is intended, but only once your admin account exists — there is no first-user bootstrap |
+| `ALLOW_REGISTER` | Recommended | Set `false` in production unless open signup is intended. Use the local administrator command for setup. |
 | `DOCKER_LOGS_ENABLED` | Optional | Set `true` to allow the Logs tab to use Docker socket access |
 | `DOCKER_LOGS_ALLOWED_EMAILS` | Required when `DOCKER_LOGS_ENABLED=true` | Comma-separated list of trusted user emails allowed to access Docker logs |
 | `HEYM_PLUGINS_ENABLED` | Optional | Set `true` to enable the plugin subsystem (custom nodes installed as zip). Off by default |

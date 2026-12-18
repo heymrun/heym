@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { heymClientHeaders } from "../src/constants/httpIdentity";
-import { createWorkflow, deleteWorkflow, prepareAuthenticatedPage } from "./support";
+import { createWorkflow, deleteWorkflow, prepareAuthenticatedPage, waitForHistoryEntry } from "./support";
 
 interface WorkflowNodeFixture {
   id: string;
@@ -54,15 +54,6 @@ async function runWorkflowFromCanvas(
   await expect(page.getByText("Last Executed Node")).toBeVisible();
 }
 
-async function latestHistoryEntryId(page: Page, workflowId: string): Promise<string> {
-  const response = await page.request.get(`/api/workflows/${workflowId}/history`);
-  expect(response.ok()).toBeTruthy();
-  const payload = (await response.json()) as { items: { id: string }[] };
-  const entryId = payload.items[0]?.id;
-  expect(typeof entryId).toBe("string");
-  return entryId as string;
-}
-
 async function expectExecutionPath(
   page: Page,
   workflowId: string,
@@ -100,7 +91,7 @@ test("brings a past execution onto the canvas via /workflows/:id/:executionId", 
   try {
     await runWorkflowFromCanvas(page, workflow.id, 2, { text: "deeplink payload" });
 
-    const entryId = await latestHistoryEntryId(page, workflow.id);
+    const entryId = await waitForHistoryEntry(page, workflow.id);
 
     await page.getByRole("button", { name: "History", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Execution History" })).toBeVisible();

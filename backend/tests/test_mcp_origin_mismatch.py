@@ -25,9 +25,7 @@ AFTER (fixed)
    The client resolves them against the origin it connected from — no mismatch.
 
 2. The /config endpoint (returns the SSE URL for users to configure their MCP clients)
-   now reads X-Forwarded-Proto and X-Forwarded-Host headers set by the reverse proxy
-   to reconstruct the correct public URL. Falls back to request.base_url when those
-   headers are absent (local / direct access).
+   uses the configured origin. Only an explicitly trusted proxy can supply forwarded headers.
 """
 
 import json
@@ -355,6 +353,8 @@ class NamedServerSSEOriginTests(unittest.IsolatedAsyncioTestCase):
 # ---------------------------------------------------------------------------
 
 
+@patch.object(settings, "trust_proxy_headers", True)
+@patch.object(settings, "frontend_url", "")
 class MCPConfigURLTests(unittest.IsolatedAsyncioTestCase):
     """Tests for get_mcp_config in app/api/mcp.py."""
 
@@ -436,6 +436,12 @@ class MCPConfigURLTests(unittest.IsolatedAsyncioTestCase):
         result = await get_mcp_config(request=request, current_user=user, db=_make_empty_db())
 
         self.assertEqual(result.mcp_endpoint_url, "https://prod.example.com/api/mcp")
+
+        with patch.multiple(
+            settings, trust_proxy_headers=False, frontend_url="https://heym.example"
+        ):
+            result = await get_mcp_config(request=request, current_user=user, db=_make_empty_db())
+        self.assertEqual(result.mcp_endpoint_url, "https://heym.example/api/mcp")
 
     @patch("app.api.mcp.get_all_user_workflows", new_callable=AsyncMock, return_value=[])
     async def test_config_uses_host_header_when_x_forwarded_host_absent(self, _: AsyncMock) -> None:

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { createWorkflow, deleteWorkflow, prepareAuthenticatedPage } from "./support";
+import { createWorkflow, deleteWorkflow, prepareAuthenticatedPage, waitForHistoryEntry } from "./support";
 
 const CREDENTIAL_ID = "22222222-2222-4222-8222-22222222222a";
 
@@ -38,11 +38,7 @@ async function runOnce(page: Page, workflowId: string): Promise<string> {
   await completion;
   await expect(page.getByText("Last Executed Node")).toBeVisible();
 
-  const history = await page.request.get(`/api/workflows/${workflowId}/history`);
-  expect(history.ok()).toBeTruthy();
-  const entryId = ((await history.json()) as { items: { id: string }[] }).items[0]?.id;
-  expect(typeof entryId).toBe("string");
-  return entryId as string;
+  return waitForHistoryEntry(page, workflowId);
 }
 
 async function runOnceAndOpenHistory(page: Page, workflowId: string): Promise<string> {

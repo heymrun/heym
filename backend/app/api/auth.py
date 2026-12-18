@@ -45,6 +45,7 @@ from app.services.auth import (
 )
 from app.services.auth_rate_limiter import login_limiter, register_limiter
 from app.services.credential_access import get_accessible_credential
+from app.services.instance_admin import admin_emails
 from app.services.sso_settings import get_sso_settings, password_login_blocked
 from app.services.user_lookup import find_user_by_email
 
@@ -121,7 +122,20 @@ async def register_account(
             headers={"Retry-After": str(retry_after)},
         )
 
-    if not settings.allow_register:
+    # Public signup does not verify address ownership. It cannot grant an operator
+    # role or occupy the first account while the operator is provisioning it.
+    admins = admin_emails()
+    reserved = admins | {
+        email.strip().lower()
+        for addresses in (settings.plugin_admin_emails, settings.docker_logs_allowed_emails)
+        for email in addresses.split(",")
+        if email.strip()
+    }
+    if (
+        not settings.allow_register
+        or user_data.email.strip().lower() in reserved
+        or (admins and await db.scalar(select(User.id).limit(1)) is None)
+    ):
         audit(
             action="auth.register",
             outcome=OUTCOME_DENIED,
@@ -306,7 +320,8 @@ async def register(
     user_data: UserCreate,
     request: Request,
     response: Response,
-    db: AsyncSession = Depends(get_db),
+    # Commit the account and session before the browser receives cookies and calls /me.
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> LoginResponse:
     user = await register_account(db, user_data, get_client_ip(request))
     audit(action="auth.register", actor=user)

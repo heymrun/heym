@@ -1,4 +1,5 @@
 import os
+from urllib.parse import quote
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
@@ -217,7 +218,7 @@ class Settings(BaseSettings):
 
         self.database_url = (
             "postgresql+asyncpg://"
-            f"{self.postgres_user}:{self.postgres_password}"
+            f"{quote(self.postgres_user, safe='')}:{quote(self.postgres_password, safe='')}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
         )
         return self
@@ -260,14 +261,17 @@ class Settings(BaseSettings):
         return keys
 
     @model_validator(mode="after")
-    def k8s_credentials_refuse_subprocess_sandboxes(self) -> "Settings":
-        """Refuse Kubernetes credentials while user code can run inside the backend container.
+    def refuse_subprocess_with_deployment_secrets(self) -> "Settings":
+        """Keep user code away from deployment secrets and Kubernetes credentials.
 
         The ServiceAccount token that reads Secrets is a file in this container, so a
         `subprocess` sandbox could read it however well it scrubs the environment.
         `auto` and `docker` fail closed instead of falling back to a subprocess.
         """
-        if not self.k8s_credentials:
+        # A local subprocess would share the deployment's private files, including
+        # any generated keys, even when its environment is scrubbed.
+        auto_keys = os.environ.get("HEYM_AUTO_GENERATE_KEYS", "").lower() == "true"
+        if not self.k8s_credentials and not auto_keys:
             return self
         modes = {
             "HEYM_PYTHON_TOOL_SANDBOX": os.environ.get("HEYM_PYTHON_TOOL_SANDBOX", ""),
@@ -279,6 +283,11 @@ class Settings(BaseSettings):
             name for name, value in modes.items() if str(value).strip().lower() == "subprocess"
         )
         if offending:
+            if auto_keys:
+                raise ValueError(
+                    "HEYM_AUTO_GENERATE_KEYS requires isolated sandboxes. Remove subprocess "
+                    f"mode from {', '.join(offending)}."
+                )
             raise ValueError(
                 "HEYM_K8S_CREDENTIALS cannot be enabled while "
                 f"{', '.join(offending)}=subprocess: user code would run next to the "
@@ -297,8 +306,19 @@ class Settings(BaseSettings):
         return [origin.strip() for origin in self.cors_origins.split(",")]
 
     class Config:
+        hide_input_in_errors = True
         env_file = (".env", "../.env")
         extra = "ignore"
 
 
-settings = Settings()
+def _load_settings() -> Settings:
+    # The entrypoint is the only writer. CLI commands and uvicorn workers only read.
+    if os.environ.get("HEYM_AUTO_GENERATE_KEYS", "").lower() == "true":
+        from app.deployment import KEY_FILE, resolve_keys
+
+        values = resolve_keys(KEY_FILE, fresh=False)
+        return Settings(**{key.lower(): value for key, value in values.items()})
+    return Settings()
+
+
+settings = _load_settings()

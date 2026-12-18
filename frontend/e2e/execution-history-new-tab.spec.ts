@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { createWorkflow, deleteWorkflow, prepareAuthenticatedPage } from "./support";
+import { createWorkflow, deleteWorkflow, prepareAuthenticatedPage, waitForHistoryEntry } from "./support";
 
 const HISTORY_NODES = [
   {
@@ -36,11 +36,7 @@ async function runWorkflowOnce(page: Page, workflowId: string, text: string): Pr
   await completion;
   await expect(page.getByText("Last Executed Node")).toBeVisible();
 
-  const history = await page.request.get(`/api/workflows/${workflowId}/history`);
-  expect(history.ok()).toBeTruthy();
-  const entryId = ((await history.json()) as { items: { id: string }[] }).items[0]?.id;
-  expect(typeof entryId).toBe("string");
-  return entryId as string;
+  return waitForHistoryEntry(page, workflowId);
 }
 
 async function expectPopupPath(popup: Page, path: string): Promise<void> {
@@ -107,7 +103,7 @@ test.beforeEach(async ({ page }) => {
   await prepareAuthenticatedPage(page);
 });
 
-test("ctrl+click opens a run from the editor history in a new tab", async ({ page }) => {
+test("Ctrl/Cmd+click opens a run from the editor history in a new tab", async ({ page }) => {
   const workflow = await createWorkflow(
     page,
     `History New Tab ${Date.now()}`,
@@ -127,7 +123,7 @@ test("ctrl+click opens a run from the editor history in a new tab", async ({ pag
 
     const [popup] = await Promise.all([
       page.waitForEvent("popup"),
-      row.click({ modifiers: ["Control"] }),
+      row.click({ modifiers: ["ControlOrMeta"] }),
     ]);
     await expectPopupPath(popup, `/workflows/${workflow.id}/${entryId}`);
 
@@ -141,10 +137,10 @@ test("ctrl+click opens a run from the editor history in a new tab", async ({ pag
     await expect(row).toHaveClass(/border-primary/);
     await expect(page.getByRole("heading", { name: "Execution History" })).toBeVisible();
 
-    // Ctrl+double-click is still one modified gesture: exactly one tab, and this tab stays put.
+    // Ctrl/Cmd+double-click is still one modified gesture: exactly one tab, and this tab stays put.
     const doubleClickPopups: Page[] = [];
     page.on("popup", (popup) => doubleClickPopups.push(popup));
-    await row.dblclick({ modifiers: ["Control"] });
+    await row.dblclick({ modifiers: ["ControlOrMeta"] });
     await expect.poll(() => doubleClickPopups.length).toBeGreaterThanOrEqual(1);
     await expectPopupPath(doubleClickPopups[0], `/workflows/${workflow.id}/${entryId}`);
     await expect(page.getByRole("heading", { name: "Execution History" })).toBeVisible();
@@ -157,7 +153,7 @@ test("ctrl+click opens a run from the editor history in a new tab", async ({ pag
   }
 });
 
-test("ctrl+click opens a run from All History in a new tab", async ({ page }) => {
+test("Ctrl/Cmd+click opens a run from All History in a new tab", async ({ page }) => {
   const workflow = await createWorkflow(
     page,
     `All History New Tab ${Date.now()}`,
@@ -178,7 +174,7 @@ test("ctrl+click opens a run from All History in a new tab", async ({ page }) =>
 
     const [popup] = await Promise.all([
       page.waitForEvent("popup"),
-      row.click({ modifiers: ["Control"] }),
+      row.click({ modifiers: ["ControlOrMeta"] }),
     ]);
     await expectPopupPath(popup, `/workflows/${workflow.id}/${entryId}`);
 
@@ -190,10 +186,10 @@ test("ctrl+click opens a run from All History in a new tab", async ({ page }) =>
     await row.click();
     await expect(page.getByRole("button", { name: "Bring to Canvas" })).toBeVisible();
 
-    // Ctrl+double-click: one tab, no navigation away from the dashboard.
+    // Ctrl/Cmd+double-click: one tab, no navigation away from the dashboard.
     const doubleClickPopups: Page[] = [];
     page.on("popup", (popup) => doubleClickPopups.push(popup));
-    await row.dblclick({ modifiers: ["Control"] });
+    await row.dblclick({ modifiers: ["ControlOrMeta"] });
     await expect.poll(() => doubleClickPopups.length).toBeGreaterThanOrEqual(1);
     await expectPopupPath(doubleClickPopups[0], `/workflows/${workflow.id}/${entryId}`);
     await expect(page.getByRole("heading", { name: "Execution History" })).toBeVisible();
@@ -206,7 +202,7 @@ test("ctrl+click opens a run from All History in a new tab", async ({ page }) =>
   }
 });
 
-test("ctrl+click on a chat run only selects it", async ({ page }) => {
+test("Ctrl/Cmd+click on a chat run only selects it", async ({ page }) => {
   await mockChatOnlyHistory(page);
   await page.goto("/");
   await page.getByRole("button", { name: "History", exact: true }).click();
@@ -220,7 +216,7 @@ test("ctrl+click on a chat run only selects it", async ({ page }) => {
   page.on("popup", () => {
     popups += 1;
   });
-  await chatRow.click({ modifiers: ["Control"] });
+  await chatRow.click({ modifiers: ["ControlOrMeta"] });
 
   // The second chat run becomes the selected one; no tab is opened and the dialog stays.
   await expect(page.getByText("second chat reply")).toBeVisible();

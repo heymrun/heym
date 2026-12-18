@@ -39,7 +39,7 @@ class IsolatedDatabase:
             await admin.dispose()
 
 
-async def create_isolated_database(test) -> IsolatedDatabase:  # noqa: ANN001 - a TestCase
+async def create_isolated_database(test, *, create_tables: bool = True) -> IsolatedDatabase:  # noqa: ANN001 - a TestCase
     url = make_url(settings.database_url)
     admin_url = url.set(database="postgres").render_as_string(hide_password=False)
     name = f"heym_test_{uuid.uuid4().hex[:12]}"
@@ -55,8 +55,9 @@ async def create_isolated_database(test) -> IsolatedDatabase:  # noqa: ANN001 - 
     engine = create_async_engine(
         url.set(database=name).render_as_string(hide_password=False), poolclass=NullPool
     )
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    if create_tables:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
     return IsolatedDatabase(
         name=name,
         engine=engine,

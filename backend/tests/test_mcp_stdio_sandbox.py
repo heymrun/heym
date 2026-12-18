@@ -754,6 +754,11 @@ class DockerRunRewriteTests(unittest.TestCase):
         )
         self.assertEqual(result.argv[-3:], ["mcp/fetch", "--port", "9000"])
 
+    def test_environment_flags_cannot_inherit_operator_values(self) -> None:
+        for flags in (["-e", "DATABASE_URL"], ["--env=SECRET_KEY"], ["--env", ""]):
+            with self.subTest(flags=flags), self.assertRaises(MCPStdioSandboxError):
+                build_sandboxed_command("docker", ["run", *flags, "mcp/fetch"], None)
+
     def test_user_env_flags_are_carried_over(self) -> None:
         result = build_sandboxed_command(
             "docker", ["run", "-i", "--rm", "-e", "TOKEN=abc", "mcp/fetch"], None

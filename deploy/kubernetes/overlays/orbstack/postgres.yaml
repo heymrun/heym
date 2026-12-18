@@ -11,6 +11,7 @@ spec:
     metadata:
       labels: {app.kubernetes.io/name: postgres}
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: postgres
           image: postgres:16
