@@ -81,6 +81,10 @@ jobs:
             org.opencontainers.image.url=https://heym.run
             org.opencontainers.image.documentation=https://github.com/heymrun/heym/tree/main/docker
             org.opencontainers.image.vendor=HEYM Technologies GmbH
+            io.artifacthub.package.readme-url=https://raw.githubusercontent.com/heymrun/heym/${{ github.sha }}/README.md
+            io.artifacthub.package.logo-url=https://raw.githubusercontent.com/heymrun/heym/${{ github.sha }}/docs/readme-assets/logo.svg
+            io.artifacthub.package.category=ai-machine-learning
+            io.artifacthub.package.keywords=heym,ai,agents,workflow,automation
             org.opencontainers.image.licenses=Commons Clause + MIT
             org.label-schema.name=Heym
             org.label-schema.description=Heym release image with frontend and backend in a single container
