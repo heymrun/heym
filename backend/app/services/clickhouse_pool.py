@@ -8,15 +8,31 @@ it across node executions. Mirrors the grist/qdrant/redis pool pattern.
 
 import logging
 from threading import Lock
+from typing import Any
 
 import clickhouse_connect
+from clickhouse_connect.driver import httputil
 from clickhouse_connect.driver.client import Client
+
+from app.config import settings
+from app.services.ssrf_guard import GuardedPoolManager
 
 CONNECT_TIMEOUT_SECONDS = 15
 
 _clients: dict[str, Client] = {}
 _lock = Lock()
+_guarded_pool_manager: GuardedPoolManager | None = None
 logger = logging.getLogger("clickhouse_pool")
+
+
+def _transport_kwargs() -> dict[str, Any]:
+    """Pin every dial while the egress guard is on; the opt-out keeps the library's own pool."""
+    global _guarded_pool_manager
+    if settings.http_allow_private_urls:
+        return {}
+    if _guarded_pool_manager is None:
+        _guarded_pool_manager = GuardedPoolManager(**httputil.get_pool_manager_options())
+    return {"pool_mgr": _guarded_pool_manager}
 
 
 def _pool_key(
@@ -55,6 +71,7 @@ def get_clickhouse_client(
                 database=database,
                 secure=secure,
                 connect_timeout=connect_timeout,
+                **_transport_kwargs(),
             )
             _clients[key] = client
             logger.info("ClickHouse client pool created for: %s:%s/%s", host, port, database)
