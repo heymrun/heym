@@ -1,3 +1,4 @@
+import { appendChatAnnotations, extractChatAnnotations, type ChatAnnotation } from "@/lib/chatAnnotations";
 import { splitAttachmentBlocks } from "@/lib/chatAttachment";
 import { appendChatContext, extractChatContext, type ChatContextItem } from "@/lib/chatContext";
 
@@ -6,6 +7,8 @@ export interface EditableMessage {
   text: string;
   /** Context chips that stay with the message. */
   items: ChatContextItem[];
+  /** Annotated passages that stay with the message. */
+  annotations: ChatAnnotation[];
 }
 
 /**
@@ -16,15 +19,17 @@ export function withoutAttachmentBlock(content: string): string {
   return splitAttachmentBlocks(content).text;
 }
 
-/** The text a user edits, and the context chips that stay with it. */
+/** The text a user edits, and the context chips and annotations that stay with it. */
 export function editableMessage(content: string): EditableMessage {
-  const { text, items } = extractChatContext(withoutAttachmentBlock(content));
-  return { text, items };
+  const { text: withAnnotations, items } = extractChatContext(withoutAttachmentBlock(content));
+  const { text, annotations } = extractChatAnnotations(withAnnotations);
+  return { text, items, annotations };
 }
 
-/** The content an edit sends: the new text with the original message's context chips. */
+/** The content an edit sends: the new text with the original message's chips and annotations. */
 export function editedMessageContent(original: string, text: string): string {
-  return appendChatContext(text.trim(), editableMessage(original).items);
+  const { items, annotations } = editableMessage(original);
+  return appendChatContext(appendChatAnnotations(text.trim(), annotations), items);
 }
 
 /**

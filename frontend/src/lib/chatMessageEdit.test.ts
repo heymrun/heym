@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { appendChatAnnotations, type ChatAnnotation } from "@/lib/chatAnnotations";
 import { appendChatContext, type ChatContextItem } from "@/lib/chatContext";
 import {
   editableMessage,
@@ -14,6 +15,7 @@ const workflowItem: ChatContextItem = {
   workflowId: WORKFLOW_ID,
   workflowName: "Lead details",
 };
+const annotation: ChatAnnotation = { quote: "Step 2 retries", note: "Why three times?" };
 const DRIVE_BLOCK =
   "\n\n[ATTACHED DRIVE FILE: report.pdf · id 0b8c2a8e-7d55-4e8e-9f3c-2b1d6f3a9c10]\n" +
   "The file is in Heym Drive; its content is not in this message.";
@@ -37,7 +39,20 @@ describe("withoutAttachmentBlock", () => {
 describe("editableMessage", () => {
   it("returns the visible text and the context chips", () => {
     const stored = `${appendChatContext("Why is it slow?", [workflowItem])}${DRIVE_BLOCK}`;
-    expect(editableMessage(stored)).toEqual({ text: "Why is it slow?", items: [workflowItem] });
+    expect(editableMessage(stored)).toEqual({
+      text: "Why is it slow?",
+      items: [workflowItem],
+      annotations: [],
+    });
+  });
+
+  it("returns the annotations apart from the text", () => {
+    const stored = appendChatContext(appendChatAnnotations("And this?", [annotation]), [workflowItem]);
+    expect(editableMessage(stored)).toEqual({
+      text: "And this?",
+      items: [workflowItem],
+      annotations: [annotation],
+    });
   });
 });
 
@@ -46,6 +61,13 @@ describe("editedMessageContent", () => {
     const stored = `${appendChatContext("Why is it slow?", [workflowItem])}${DRIVE_BLOCK}`;
     expect(editedMessageContent(stored, "  Why is it failing?  ")).toBe(
       appendChatContext("Why is it failing?", [workflowItem]),
+    );
+  });
+
+  it("keeps the original annotations with the edited text", () => {
+    const stored = `${appendChatContext(appendChatAnnotations("And this?", [annotation]), [workflowItem])}${DRIVE_BLOCK}`;
+    expect(editedMessageContent(stored, "And that?")).toBe(
+      appendChatContext(appendChatAnnotations("And that?", [annotation]), [workflowItem]),
     );
   });
 

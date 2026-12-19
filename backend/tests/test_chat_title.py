@@ -43,6 +43,14 @@ class SourceTextTests(unittest.TestCase):
             visible_text('Plan it\n\n<heym-work-page-context>\n{"version": 1}'), "Plan it"
         )
 
+    def test_annotated_passages_are_not_part_of_the_request(self) -> None:
+        annotations = '[HEYM ANNOTATIONS]\n- Quote: "Step 2 retries" Note: "Why three?"'
+        self.assertEqual(visible_text(f"Shorter please\n\n{annotations}"), "Shorter please")
+        self.assertEqual(visible_text(annotations), "")
+        self.assertEqual(
+            visible_text(f"Why?\n\n{annotations}\n\n[HEYM CONTEXT]\n- Workflow: A"), "Why?"
+        )
+
     def test_technical_prefixes_go_and_a_real_request_to_debug_stays(self) -> None:
         self.assertEqual(strip_mode_prefixes("READ ONLY: list my workflows"), "list my workflows")
         self.assertEqual(strip_mode_prefixes("[DEBUG] [READ-ONLY] why"), "why")

@@ -51,6 +51,8 @@ In Agent mode, the **YOLO mode** box under the message field makes the assistant
 - While the workflow JSON streams in, a line under the reply names the workflow and the nodes written so far, for example `Writing "Lead intake" · 3 nodes (start, Qualify, Save lead)`.
 - Use **Clear** to reset the conversation
 - Hover a message and click its copy icon to copy the text it shows, including any workflow JSON
+- The panel follows a streaming reply only while you are at its end. Scroll up and it stays where you are; the round arrow at the bottom takes you back to the latest message. Sending a message takes you to the end; a YOLO run report leaves you where you are
+- Select text in a message and click **Annotate** to write a note about that passage. The passages and notes collect above the message box, where you can change or remove them, and go with your next typed message. See [Chat › Annotate messages](../tabs/chat-tab.md#features)
 - Drag the line above the message box to make the box taller. The input area can grow to 60% of the panel, and it returns to its default height when the page reloads
 
 ## Workflow Auto-Apply

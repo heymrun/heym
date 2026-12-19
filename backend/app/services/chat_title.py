@@ -54,9 +54,11 @@ SYSTEM_PROMPT = "\n".join(
 # Hidden HTML comments the Chat UI and the chat engine leave in messages.
 _HIDDEN_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 # Everything after the first block that is not the user's own text: attachments Heym appends,
-# Heym's context chips and Heym Work's context envelopes all come after the question.
+# the passages the user annotated, Heym's context chips and Heym Work's context envelopes all
+# come after the question.
 _TRAILING_CONTEXT = re.compile(
-    r"(\[ATTACHED [A-Z ]+:|\[HEYM CONTEXT\]|<heym-work-[a-z-]+-context>).*\Z", re.DOTALL
+    r"(\[ATTACHED [A-Z ]+:|\[HEYM ANNOTATIONS\]|\[HEYM CONTEXT\]|<heym-work-[a-z-]+-context>).*\Z",
+    re.DOTALL,
 )
 _MODE_WORDS = r"(?:READ[\s_-]?ONLY|DEBUG|DRY[\s_-]?RUN)(?:\s+MODE)?"
 # A mode marker in brackets, or followed by a separator, in any case.
