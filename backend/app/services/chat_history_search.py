@@ -26,7 +26,9 @@ _SNIPPET_LEAD = 40
 INTEGRATION_SOURCES = frozenset({"mcp", "a2a", "workflow"})
 
 _HIDDEN_COMMENT_SQL = r"<!--.*?-->"
-_TRAILING_CONTEXT_SQL = r"(\[ATTACHED [A-Z ]+:|\[HEYM CONTEXT\]|<heym-work-[a-z-]+-context>).*$"
+_TRAILING_CONTEXT_SQL = (
+    r"(\[ATTACHED [A-Z ]+:|\[HEYM ANNOTATIONS\]|\[HEYM CONTEXT\]|<heym-work-[a-z-]+-context>).*$"
+)
 
 
 @dataclass(frozen=True)

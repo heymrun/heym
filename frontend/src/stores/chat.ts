@@ -3,6 +3,7 @@ import { defineStore } from "pinia";
 
 import type { Conversation, ConversationDetail, ContextUsage, EvalSuitePreview, Message, QueuedMessage, ReplyVersionInfo, ToolCall, WorkflowPreview } from "@/types/chat";
 import type { FileAttachmentPayload } from "@/services/api";
+import { CHAT_ANNOTATIONS_HEADER } from "@/lib/chatAnnotations";
 import { DRIVE_ATTACHMENT_MARKER } from "@/lib/chatAttachment";
 import { CHAT_CONTEXT_HEADER } from "@/lib/chatContext";
 import { messagesBeforeEdit } from "@/lib/chatMessageEdit";
@@ -21,9 +22,15 @@ const REPLY_SYNC_DELAYS_MS = [800, 1700];
 
 /** The list title shown the moment a message is sent, before the model answers. */
 export function titleFromContent(content: string): string {
-  const cutIndexes = ["\n\n[ATTACHED FILE:", DRIVE_ATTACHMENT_MARKER, `\n\n${CHAT_CONTEXT_HEADER}`]
+  const cutIndexes = [
+    "\n\n[ATTACHED FILE:",
+    DRIVE_ATTACHMENT_MARKER,
+    `\n\n${CHAT_CONTEXT_HEADER}`,
+    `\n\n${CHAT_ANNOTATIONS_HEADER}`,
+  ]
     .map((marker) => content.indexOf(marker))
     .filter((index) => index !== -1);
+  if (content.startsWith(CHAT_ANNOTATIONS_HEADER)) cutIndexes.push(0);
   const cutIdx = cutIndexes.length > 0 ? Math.min(...cutIndexes) : -1;
   const cleaned = (cutIdx !== -1 ? content.slice(0, cutIdx) : content).trim().replace(/^["'`“‘”’]+|["'`“‘”’]+$/g, "");
   if (!cleaned) return DEFAULT_CONVERSATION_TITLE;

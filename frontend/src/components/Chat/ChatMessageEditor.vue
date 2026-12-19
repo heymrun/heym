@@ -2,7 +2,9 @@
 import { computed, nextTick, onMounted, ref } from "vue";
 import { Paperclip } from "lucide-vue-next";
 
+import type { ChatAnnotation } from "@/lib/chatAnnotations";
 import type { ChatContextItem } from "@/lib/chatContext";
+import ChatAnnotationQuotes from "@/components/Chat/ChatAnnotationQuotes.vue";
 import ChatContextChips from "@/components/Chat/ChatContextChips.vue";
 import Button from "@/components/ui/Button.vue";
 
@@ -11,6 +13,8 @@ interface Props {
   text: string;
   /** Context chips that stay with the message. */
   items?: readonly ChatContextItem[];
+  /** Annotated passages that stay with the message. */
+  annotations?: readonly ChatAnnotation[];
   /** The attachments that stay with the message. */
   attachmentNames?: readonly string[];
   sending?: boolean;
@@ -21,6 +25,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   items: () => [],
+  annotations: () => [],
   attachmentNames: () => [],
   sending: false,
   error: null,
@@ -35,7 +40,10 @@ const emit = defineEmits<{
 const draft = ref(props.text);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const canSave = computed(
-  () => draft.value.trim().length > 0 && !props.sending && !props.blockedReason,
+  () =>
+    (draft.value.trim().length > 0 || props.annotations.length > 0) &&
+    !props.sending &&
+    !props.blockedReason,
 );
 
 function resize(): void {
@@ -76,6 +84,12 @@ onMounted(() => {
       @input="resize"
       @keydown.enter.exact.prevent="save"
       @keydown.esc.prevent.stop="emit('cancel')"
+    />
+    <ChatAnnotationQuotes
+      v-if="annotations.length > 0"
+      class="mt-2"
+      :annotations="annotations"
+      variant="plain"
     />
     <ChatContextChips
       v-if="items.length > 0"

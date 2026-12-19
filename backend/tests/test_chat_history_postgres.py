@@ -68,6 +68,11 @@ class ChatHistoryPostgresTests(unittest.IsolatedAsyncioTestCase):
             '{"instructions": "The Berlin page"}\n</heym-work-page-context>',
         )
         conversation("attachment", "Files", "Read this\n\n[ATTACHED FILE: notes.txt]\nBerlin notes")
+        conversation(
+            "annotation",
+            "Annotated",
+            'Shorter please\n\n[HEYM ANNOTATIONS]\n- Quote: "The Berlin office" Note: "Not Berlin"',
+        )
         conversation("percent", "Growth", "Growth was 50% in Q1")
         conversation("space", "Berlin space", source="space")
         async with async_session_maker() as session:
@@ -198,7 +203,9 @@ class ChatHistoryPostgresTests(unittest.IsolatedAsyncioTestCase):
         found = await self._search(None)
         self.assertEqual(set(found), {v for k, v in self.ids.items() if k != "space"})
 
-    async def test_hidden_markers_envelopes_and_attachments_do_not_match(self) -> None:
+    async def test_hidden_markers_envelopes_annotations_and_attachments_do_not_match(
+        self,
+    ) -> None:
         found = await self._search("berlin")
         self.assertEqual(set(found), {self.ids["title"]})
         self.assertIsNone(found[self.ids["title"]])

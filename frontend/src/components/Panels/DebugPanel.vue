@@ -21,6 +21,10 @@ import type {
 } from "@/types/workflow";
 import type { AssistantStreamHandlers, WorkflowWithInputs } from "@/services/api";
 
+import ChatAnnotateLayer from "@/components/Chat/ChatAnnotateLayer.vue";
+import ChatAnnotationQuotes from "@/components/Chat/ChatAnnotationQuotes.vue";
+import ChatAnnotationTray from "@/components/Chat/ChatAnnotationTray.vue";
+import ChatScrollDownButton from "@/components/Chat/ChatScrollDownButton.vue";
 import Button from "@/components/ui/Button.vue";
 import ClarifyCard from "@/components/ui/ClarifyCard.vue";
 import CopyMessageButton from "@/components/ui/CopyMessageButton.vue";
@@ -89,6 +93,12 @@ import { aiApi, codexFollowupApi, credentialsApi, dataTablesApi, hitlApi, workfl
 import { onDismissOverlays } from "@/composables/useOverlayBackHandler";
 import { useAiAssistantPanelFrame } from "@/composables/useAiAssistantPanelFrame";
 import { useAssistantInputResize } from "@/composables/useAssistantInputResize";
+import { useChatFollow } from "@/composables/useChatFollow";
+import {
+  appendChatAnnotations,
+  extractChatAnnotations,
+  type ChatAnnotation,
+} from "@/lib/chatAnnotations";
 import { useAiDefaults } from "@/composables/useAiDefaults";
 import { useThinkingWord } from "@/composables/useThinkingWord";
 import { streamingWorkflowProgress } from "@/lib/workflowDraftProgress";
@@ -1596,6 +1606,16 @@ const thinkingWord = useThinkingWord(aiLoading);
 const aiConversationId = ref(randomUUID());
 const aiInputMessage = ref("");
 const aiMessagesContainer = ref<HTMLDivElement | null>(null);
+// The thread follows a reply only while the reader is at its end; the arrow brings them back.
+const {
+  away: aiScrolledAway,
+  onScroll: onAiMessagesScroll,
+  onReaderInput: onAiReaderInput,
+  follow: followAiMessages,
+  toEnd: scrollAiToLatest,
+} = useChatFollow(aiMessagesContainer);
+/** Passages marked in earlier messages, each with a note; they go with the next typed message. */
+const aiAnnotations = ref<ChatAnnotation[]>([]);
 const aiTextareaRef = ref<HTMLTextAreaElement | null>(null);
 const aiInputAreaRef = ref<HTMLElement | null>(null);
 const {
@@ -1685,15 +1705,7 @@ const conversationHistory = computed(() => {
     }));
 });
 
-function scrollAiToBottom(): void {
-  nextTick(() => {
-    if (aiMessagesContainer.value) {
-      aiMessagesContainer.value.scrollTop = aiMessagesContainer.value.scrollHeight;
-    }
-  });
-}
-
-watch(aiMessages, scrollAiToBottom, { deep: true });
+watch([renderedAiMessages, aiLoading], () => void followAiMessages(), { deep: true });
 
 function setupSpeechRecognition(): void {
   const recognitionWindow = window as SpeechRecognitionWindow;
@@ -1892,6 +1904,8 @@ watch(
 );
 
 watch(aiPanelOpen, (open) => {
+  // The panel opens at its latest message.
+  if (open) void followAiMessages(true);
   if (!open) workflowStore.focusAssistantOnNode(null);
   if (!open && props.aiOnly) emit("ai-close");
 });
@@ -1925,7 +1939,7 @@ const showNodeQuickActions = computed<boolean>(() =>
 );
 
 watch(showNodeQuickActions, (show) => {
-  if (show) scrollAiToBottom();
+  if (show) void followAiMessages();
 });
 
 const selectedNodeQuickAction = ref<NodeEditActionId | null>(null);
@@ -2070,9 +2084,15 @@ async function sendAiMessage(
   overrideText?: string,
   options: SendAiMessageOptions = {},
 ): Promise<void> {
-  const message = (overrideText ?? aiInputMessage.value).trim();
+  // Annotations go with what the user types, not with card answers or run reports.
+  const typed = overrideText === undefined;
+  const message = appendChatAnnotations(
+    (overrideText ?? aiInputMessage.value).trim(),
+    typed ? aiAnnotations.value : [],
+  );
   if (!message || !selectedCredentialId.value || !selectedModel.value) return;
   if (aiStreaming.value) return;
+  if (typed) aiAnnotations.value = [];
 
   const userMessage: ChatMessage = {
     id: `msg_${Date.now()}`,
@@ -2086,6 +2106,8 @@ async function sendAiMessage(
     aiInputMessage.value = "";
   }
   aiMessages.value.push(userMessage);
+  // The user's own message goes to the end from anywhere; a run report leaves a reader in place.
+  void followAiMessages(!options.report);
 
   const useYolo =
     options.report !== undefined || (canvasMode.value === "agent" && yoloMode.value);
@@ -2903,6 +2925,7 @@ function clearAiChat(): void {
   yoloLoop.reset();
   selectedNodeQuickAction.value = null;
   aiMessages.value = [];
+  aiAnnotations.value = [];
   aiConversationId.value = randomUUID();
 }
 
@@ -2918,12 +2941,26 @@ function handleAiKeydown(event: KeyboardEvent): void {
   sendAiMessage();
 }
 
-/** What a bubble shows: the clarify card and the YOLO steps render their blocks instead. */
+/** What a bubble shows: the clarify card, the YOLO steps and annotations render their blocks instead. */
 function visibleMessageText(msg: ChatMessage): string {
   if (streamingYoloText.value !== null && msg === lastAssistantMessage()) {
     return streamingYoloText.value;
   }
+  if (msg.role === "user") return extractChatAnnotations(msg.content).text;
   return stripYoloBlock(msg.clarify ? stripClarifyBlock(msg.content) : msg.content);
+}
+
+function messageAnnotations(msg: ChatMessage): ChatAnnotation[] {
+  return msg.role === "user" ? extractChatAnnotations(msg.content).annotations : [];
+}
+
+function addAiAnnotation(annotation: ChatAnnotation): void {
+  aiAnnotations.value = [...aiAnnotations.value, annotation];
+  focusAiTextarea();
+}
+
+function focusAiTextarea(): void {
+  nextTick(() => aiTextareaRef.value?.focus());
 }
 
 function renderContent(content: string): string {
@@ -4091,150 +4128,170 @@ function renderContent(content: string): string {
           </div>
         </div>
 
-        <div
-          ref="aiMessagesContainer"
-          :class="['ai-messages', workflowStore.aiFocusNode && 'ai-messages-node']"
-        >
-          <NodeEditFocusCard
-            v-if="workflowStore.aiFocusNode"
-            :node="workflowStore.aiFocusNode"
-            :result="aiFocusNodeResult"
-            @clear="workflowStore.focusAssistantOnNode(null)"
-          />
-
+        <div class="ai-messages-region">
           <div
-            v-if="renderedAiMessages.length === 0"
-            :class="['empty-state', workflowStore.aiFocusNode && 'empty-state-node']"
+            ref="aiMessagesContainer"
+            :class="['ai-messages', workflowStore.aiFocusNode && 'ai-messages-node']"
+            @scroll.passive="onAiMessagesScroll"
+            @pointerdown.passive="onAiReaderInput"
+            @keydown.passive="onAiReaderInput"
           >
-            <Bot
-              v-if="!workflowStore.aiFocusNode"
-              class="w-12 h-12 text-muted-foreground/50 mb-3"
+            <NodeEditFocusCard
+              v-if="workflowStore.aiFocusNode"
+              :node="workflowStore.aiFocusNode"
+              :result="aiFocusNodeResult"
+              @clear="workflowStore.focusAssistantOnNode(null)"
             />
-            <p class="text-sm text-muted-foreground text-center">
-              <template v-if="workflowStore.aiFocusNode">
-                {{ canvasMode === 'ask' ? `Ask anything about ${workflowStore.aiFocusNode.data.label}` : `Only ${workflowStore.aiFocusNode.data.label} changes. Pick an option below or describe the change.` }}
-              </template>
-              <template v-else>
-                {{ canvasMode === 'ask' ? 'Ask me anything about your workflow or Heym' : 'Ask me to create or modify your workflow or credentials' }}
-              </template>
-            </p>
-          </div>
 
-          <div
-            v-for="msg in renderedAiMessages"
-            :key="msg.id"
-            :class="['ai-message-row', msg.role, msg.kind === 'yolo-report' && 'yolo-report']"
-          >
-            <HeymIcon
-              v-if="msg.role === 'assistant'"
-              class="ai-message-avatar"
-            />
-            <div :class="['ai-message', msg.role, msg.kind === 'yolo-report' ? 'yolo-report' : 'group/message']">
-              <p
-                v-if="msg.kind === 'yolo-report'"
-                class="yolo-report-line"
-                data-testid="ai-assistant-yolo-report"
-              >
-                {{ msg.yoloReportLabel }}
-              </p>
-              <template v-else>
-                <CopyMessageButton
-                  v-if="visibleMessageText(msg)"
-                  :text="visibleMessageText(msg)"
-                  data-testid="ai-assistant-copy-message"
-                />
-                <!-- eslint-disable vue/no-v-html -->
-                <div
-                  class="message-content"
-                  v-html="renderContent(visibleMessageText(msg))"
-                />
-                <!-- eslint-enable vue/no-v-html -->
-                <ClarifyCard
-                  v-if="msg.clarify"
-                  :questions="msg.clarify"
-                  :disabled="msg.clarifyAnswered || aiStreaming"
-                  @submit="(answers: ClarifyAnswer[]) => handleClarifySubmit(msg, answers)"
-                  @credential-saved="() => void loadAllCredentialsForSanitize()"
-                  @data-table-created="rememberCreatedDataTable"
-                />
-                <YoloTestInputsCard
-                  v-if="msg.yoloInputs"
-                  :request="msg.yoloInputs"
-                  @confirm="yoloLoop.confirmInputs"
-                  @stop="stopYoloFromCard(msg)"
-                />
-                <YoloStepList
-                  v-if="msg.yoloSteps?.length"
-                  :steps="msg.yoloSteps"
-                />
-                <div
-                  v-if="streamingBuilderProgress && msg.id === aiMessages[aiMessages.length - 1]?.id"
-                  class="workflow-detected"
-                  data-testid="ai-assistant-builder-progress"
-                >
-                  <Loader2 class="w-3 h-3 animate-spin" />
-                  <span class="truncate">{{ streamingBuilderProgress }}...</span>
-                </div>
-                <div
-                  v-if="msg.workflowJson && !msg.yoloSteps"
-                  class="workflow-detected"
-                >
-                  <LayoutGrid class="w-3 h-3" />
-                  <span>{{ msg.nodeEditTargetId ? "Applying changes to this node..." : "Auto-applying workflow..." }}</span>
-                </div>
-                <div
-                  v-if="msg.hasParseError && !aiStreaming && canvasMode === 'agent'"
-                  class="parse-error-action"
-                >
-                  <div class="parse-error-message">
-                    <AlertCircle class="w-3 h-3" />
-                    <span>Could not extract workflow from response</span>
-                  </div>
-                  <button
-                    class="retry-btn"
-                    :disabled="aiStreaming"
-                    @click="retryMessage(msg.id)"
-                  >
-                    <RefreshCcw class="w-3 h-3" />
-                    Retry
-                  </button>
-                </div>
-              </template>
-            </div>
-            <UserAvatar
-              v-if="msg.role === 'user' && msg.kind !== 'yolo-report'"
-              :user-id="mirrorAuthor ? mirrorAuthor.userId : authStore.user?.id"
-              :name="mirrorAuthor ? mirrorAuthor.name : authStore.user?.name"
-              :email="mirrorAuthor ? undefined : authStore.user?.email"
-              class="ai-message-avatar bg-muted text-xs font-semibold text-muted-foreground"
-            />
-          </div>
-
-          <div
-            v-if="aiLoading"
-            class="loading-indicator"
-          >
-            <Loader2 class="w-3 h-3 animate-spin" />
-            <Transition
-              name="thinking-word"
-              mode="out-in"
+            <div
+              v-if="renderedAiMessages.length === 0"
+              :class="['empty-state', workflowStore.aiFocusNode && 'empty-state-node']"
             >
-              <span
-                :key="thinkingWord"
-                class="inline-block"
-                data-testid="ai-assistant-thinking-word"
-              >{{ thinkingWord }}...</span>
-            </Transition>
-          </div>
+              <Bot
+                v-if="!workflowStore.aiFocusNode"
+                class="w-12 h-12 text-muted-foreground/50 mb-3"
+              />
+              <p class="text-sm text-muted-foreground text-center">
+                <template v-if="workflowStore.aiFocusNode">
+                  {{ canvasMode === 'ask' ? `Ask anything about ${workflowStore.aiFocusNode.data.label}` : `Only ${workflowStore.aiFocusNode.data.label} changes. Pick an option below or describe the change.` }}
+                </template>
+                <template v-else>
+                  {{ canvasMode === 'ask' ? 'Ask me anything about your workflow or Heym' : 'Ask me to create or modify your workflow or credentials' }}
+                </template>
+              </p>
+            </div>
 
-          <NodeEditQuickActions
-            v-if="showNodeQuickActions"
-            class="mt-auto"
-            :selected="selectedNodeQuickAction"
-            :disabled="!selectedCredentialId || !selectedModel"
-            @select="applyNodeEditQuickAction"
+            <div
+              v-for="msg in renderedAiMessages"
+              :key="msg.id"
+              :class="['ai-message-row', msg.role, msg.kind === 'yolo-report' && 'yolo-report']"
+            >
+              <HeymIcon
+                v-if="msg.role === 'assistant'"
+                class="ai-message-avatar"
+              />
+              <div :class="['ai-message', msg.role, msg.kind === 'yolo-report' ? 'yolo-report' : 'group/message']">
+                <p
+                  v-if="msg.kind === 'yolo-report'"
+                  class="yolo-report-line"
+                  data-testid="ai-assistant-yolo-report"
+                >
+                  {{ msg.yoloReportLabel }}
+                </p>
+                <template v-else>
+                  <CopyMessageButton
+                    v-if="visibleMessageText(msg)"
+                    :text="visibleMessageText(msg)"
+                    data-testid="ai-assistant-copy-message"
+                  />
+                  <ChatAnnotationQuotes
+                    v-if="messageAnnotations(msg).length > 0"
+                    :class="visibleMessageText(msg).trim() ? 'mb-2' : ''"
+                    :annotations="messageAnnotations(msg)"
+                  />
+                  <!-- eslint-disable vue/no-v-html -->
+                  <div
+                    class="message-content"
+                    data-annotatable
+                    v-html="renderContent(visibleMessageText(msg))"
+                  />
+                  <!-- eslint-enable vue/no-v-html -->
+                  <ClarifyCard
+                    v-if="msg.clarify"
+                    :questions="msg.clarify"
+                    :disabled="msg.clarifyAnswered || aiStreaming"
+                    @submit="(answers: ClarifyAnswer[]) => handleClarifySubmit(msg, answers)"
+                    @credential-saved="() => void loadAllCredentialsForSanitize()"
+                    @data-table-created="rememberCreatedDataTable"
+                  />
+                  <YoloTestInputsCard
+                    v-if="msg.yoloInputs"
+                    :request="msg.yoloInputs"
+                    @confirm="yoloLoop.confirmInputs"
+                    @stop="stopYoloFromCard(msg)"
+                  />
+                  <YoloStepList
+                    v-if="msg.yoloSteps?.length"
+                    :steps="msg.yoloSteps"
+                  />
+                  <div
+                    v-if="streamingBuilderProgress && msg.id === aiMessages[aiMessages.length - 1]?.id"
+                    class="workflow-detected"
+                    data-testid="ai-assistant-builder-progress"
+                  >
+                    <Loader2 class="w-3 h-3 animate-spin" />
+                    <span class="truncate">{{ streamingBuilderProgress }}...</span>
+                  </div>
+                  <div
+                    v-if="msg.workflowJson && !msg.yoloSteps"
+                    class="workflow-detected"
+                  >
+                    <LayoutGrid class="w-3 h-3" />
+                    <span>{{ msg.nodeEditTargetId ? "Applying changes to this node..." : "Auto-applying workflow..." }}</span>
+                  </div>
+                  <div
+                    v-if="msg.hasParseError && !aiStreaming && canvasMode === 'agent'"
+                    class="parse-error-action"
+                  >
+                    <div class="parse-error-message">
+                      <AlertCircle class="w-3 h-3" />
+                      <span>Could not extract workflow from response</span>
+                    </div>
+                    <button
+                      class="retry-btn"
+                      :disabled="aiStreaming"
+                      @click="retryMessage(msg.id)"
+                    >
+                      <RefreshCcw class="w-3 h-3" />
+                      Retry
+                    </button>
+                  </div>
+                </template>
+              </div>
+              <UserAvatar
+                v-if="msg.role === 'user' && msg.kind !== 'yolo-report'"
+                :user-id="mirrorAuthor ? mirrorAuthor.userId : authStore.user?.id"
+                :name="mirrorAuthor ? mirrorAuthor.name : authStore.user?.name"
+                :email="mirrorAuthor ? undefined : authStore.user?.email"
+                class="ai-message-avatar bg-muted text-xs font-semibold text-muted-foreground"
+              />
+            </div>
+
+            <div
+              v-if="aiLoading"
+              class="loading-indicator"
+            >
+              <Loader2 class="w-3 h-3 animate-spin" />
+              <Transition
+                name="thinking-word"
+                mode="out-in"
+              >
+                <span
+                  :key="thinkingWord"
+                  class="inline-block"
+                  data-testid="ai-assistant-thinking-word"
+                >{{ thinkingWord }}...</span>
+              </Transition>
+            </div>
+
+            <NodeEditQuickActions
+              v-if="showNodeQuickActions"
+              class="mt-auto"
+              :selected="selectedNodeQuickAction"
+              :disabled="!selectedCredentialId || !selectedModel"
+              @select="applyNodeEditQuickAction"
+            />
+          </div>
+          <ChatScrollDownButton
+            :visible="aiScrolledAway"
+            @click="scrollAiToLatest"
           />
         </div>
+        <ChatAnnotateLayer
+          :root="aiMessagesContainer"
+          :disabled="Boolean(mirroredAssistant) || !selectedCredentialId || !selectedModel"
+          @add="addAiAnnotation"
+        />
 
 
         <div
@@ -4270,6 +4327,11 @@ function renderContent(content: string): string {
             title="Drag to resize"
             data-testid="ai-assistant-input-resize"
             @pointerdown="onAiInputResizePointerDown"
+          />
+          <ChatAnnotationTray
+            v-if="!mirroredAssistant"
+            v-model="aiAnnotations"
+            @edited="focusAiTextarea"
           />
           <textarea
             ref="aiTextareaRef"
@@ -4328,7 +4390,7 @@ function renderContent(content: string): string {
             </button>
             <button
               v-else
-              :disabled="!aiInputMessage.trim() || !selectedCredentialId || !selectedModel"
+              :disabled="(!aiInputMessage.trim() && aiAnnotations.length === 0) || !selectedCredentialId || !selectedModel"
               class="ai-btn-primary"
               title="Send"
               @click="() => sendAiMessage()"
@@ -4699,6 +4761,15 @@ function renderContent(content: string): string {
   font-size: 12px;
   color: hsl(var(--muted-foreground));
   white-space: nowrap;
+}
+
+/* Holds the thread and, over its lower edge, the arrow back to the latest message. */
+.ai-messages-region {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .ai-messages {
