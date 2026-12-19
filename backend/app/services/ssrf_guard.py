@@ -11,8 +11,9 @@ Two layers, matching the MCP guard:
 * ``guard_http_url`` and ``guard_websocket_url`` are fast pre-connection checks:
   only the matching URL schemes are allowed, and the host must resolve
   exclusively to globally routable addresses.
-* Guarded HTTP client factories and ``open_guarded_websocket`` re-check and pin
-  the resolved IP at dial time, so a DNS-rebinding answer cannot bounce the real
+* Guarded HTTP client factories, ``GuardedPoolManager`` (for libraries on
+  urllib3) and ``open_guarded_websocket`` re-check and pin the resolved IP at
+  dial time, so a DNS-rebinding answer or a redirect cannot bounce the real
   connection onto a private address after the pre-connection check passed. The
   guarded transports connect directly rather than trusting environment proxies.
 
@@ -37,6 +38,9 @@ from urllib.parse import urlparse
 import httpcore
 import httpx
 import websockets
+from urllib3 import HTTPConnectionPool, HTTPSConnectionPool, PoolManager
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.exceptions import ConnectTimeoutError
 from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import InvalidStatus
 
@@ -489,6 +493,66 @@ def _install_async_egress_pin(
     if isinstance(backend, _AsyncHttpEgressPinBackend):
         return
     pool._network_backend = _AsyncHttpEgressPinBackend(backend, policy, subject, rejection)
+
+
+class _PinnedDialMixin:
+    """urllib3 connection that dials only addresses the guard accepts.
+
+    urllib3 opens the socket to ``_dns_host`` while TLS keeps ``host`` for SNI and
+    certificate checks, so each attempt swaps in one validated IP and restores
+    the name afterwards. Every new socket resolves again, redirect hops included.
+    """
+
+    _dns_host: str
+
+    def _new_conn(self) -> socket.socket:
+        host = self._dns_host
+        pinned = _resolve_pinned_addresses(host)
+        last: ConnectTimeoutError | None = None
+        try:
+            for _family, address in pinned:
+                self._dns_host = address
+                try:
+                    return super()._new_conn()  # type: ignore[misc]
+                except ConnectTimeoutError as exc:  # noqa: PERF203 - try the next address
+                    last = exc
+        finally:
+            self._dns_host = host
+        if last is None:
+            raise SsrfResolutionError(f"{_PINNED_DIAL_SUBJECT} host could not be resolved")
+        raise last
+
+
+class _PinnedHTTPConnection(_PinnedDialMixin, HTTPConnection):
+    pass
+
+
+class _PinnedHTTPSConnection(_PinnedDialMixin, HTTPSConnection):
+    pass
+
+
+class _PinnedHTTPConnectionPool(HTTPConnectionPool):
+    ConnectionCls = _PinnedHTTPConnection
+
+
+class _PinnedHTTPSConnectionPool(HTTPSConnectionPool):
+    ConnectionCls = _PinnedHTTPSConnection
+
+
+class GuardedPoolManager(PoolManager):
+    """urllib3 pool manager whose every dial goes through the address pin.
+
+    For client libraries that bring their own urllib3 transport. It never uses a
+    proxy, matching the guarded httpx clients; callers use it only while the
+    private-URL opt-out is off.
+    """
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.pool_classes_by_scheme = {
+            "http": _PinnedHTTPConnectionPool,
+            "https": _PinnedHTTPSConnectionPool,
+        }
 
 
 def build_guarded_http_client(

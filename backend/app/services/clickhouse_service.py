@@ -207,7 +207,6 @@ class ClickHouseService:
     def _client(self):
         from app.services.clickhouse_pool import get_clickhouse_client
 
-        # urllib3 transport, so only the pre-connection half of the guard applies.
         guard_http_url(self._connection_url(), "ClickHouse credential host")
         return get_clickhouse_client(
             host=self._host,
