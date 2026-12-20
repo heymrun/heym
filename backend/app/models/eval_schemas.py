@@ -189,4 +189,44 @@ class GenerateTestDataResponse(BaseModel):
     test_cases: list[EvalTestCaseCreate]
 
 
+class HistorySourceNodeResponse(BaseModel):
+    """An accessible workflow's LLM or Agent node selectable for history import."""
+
+    workflow_id: uuid.UUID
+    workflow_name: str
+    node_id: str
+    node_label: str
+    node_type: Literal["llm", "agent"]
+
+    class Config:
+        from_attributes = True
+
+
+class HistoryCasePreviewResponse(BaseModel):
+    """One eligible recorded LLM or Agent trace preview for import."""
+
+    execution_id: uuid.UUID
+    trace_id: uuid.UUID
+    started_at: datetime
+    node_id: str
+    node_type: Literal["llm", "agent"]
+    model: str | None = None
+    input: str
+    expected_output: str
+    used_tools: bool = False
+
+    class Config:
+        from_attributes = True
+
+
+class HistoryCasePreviewPageResponse(BaseModel):
+    """Bounded page of history previews with skipped entry count."""
+
+    items: list[HistoryCasePreviewResponse]
+    skipped_count: int = 0
+    has_more: bool = False
+    limit: int
+    offset: int
+
+
 EvalSuiteResponse.model_rebuild()

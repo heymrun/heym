@@ -159,6 +159,36 @@ export interface GenerateTestDataResponse {
   test_cases: CreateTestCaseRequest[];
 }
 
+export type HistorySourceNodeType = "llm" | "agent";
+
+export interface HistorySourceNode {
+  workflow_id: string;
+  workflow_name: string;
+  node_id: string;
+  node_label: string;
+  node_type: HistorySourceNodeType;
+}
+
+export interface HistoryCasePreview {
+  execution_id: string;
+  trace_id: string;
+  started_at: string;
+  node_id: string;
+  node_type: HistorySourceNodeType;
+  model: string | null;
+  input: string;
+  expected_output: string;
+  used_tools: boolean;
+}
+
+export interface HistoryCasePreviewPage {
+  items: HistoryCasePreview[];
+  skipped_count: number;
+  has_more: boolean;
+  limit: number;
+  offset: number;
+}
+
 export type ToolExpect = "called" | "not_called";
 
 export type ToolKind = "tool" | "mcp" | "sub_agent" | "sub_workflow" | "skill" | "node" | "review";
