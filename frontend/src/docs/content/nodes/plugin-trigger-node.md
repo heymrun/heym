@@ -32,7 +32,9 @@ fields are masked.
 
 Plugin code is trusted (Heym-delivered, operator-installed) and runs in-process.
 Installation is restricted to `HEYM_PLUGIN_ADMIN_EMAILS` and the subsystem is
-gated by `HEYM_PLUGINS_ENABLED`. See
+gated by `HEYM_PLUGINS_ENABLED`: while it is off, plugin trigger nodes fail
+instead of running. A node only runs a package installed under
+`HEYM_PLUGINS_DIR`. See
 [Running & Deployment](../getting-started/running-and-deployment.md).
 
 ## Author Plugins

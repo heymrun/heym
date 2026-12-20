@@ -80,7 +80,7 @@ top-level `kind`, `fields`, `dslHint`, and `docSlug`.
 | `name` | Human-readable package name. |
 | `version` | Package version used for display and handler caching. |
 | `description` | Short description shown in the UI and assistant context. |
-| `entry` | Python handler file path inside the zip; defaults to `handler.py`. |
+| `entry` | Python handler file path inside the zip, such as `src/handler.py`; defaults to `handler.py`. It must stay inside the package. |
 | `dependencies` | Optional pip requirements installed with `uv pip install`. |
 | `nodes` | Custom nodes exposed by this package. |
 

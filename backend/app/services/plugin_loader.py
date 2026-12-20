@@ -7,7 +7,8 @@ import json
 from pathlib import Path
 from types import ModuleType
 
-from app.models.plugin_schemas import PluginManifest
+from app.config import settings
+from app.models.plugin_schemas import PluginManifest, is_valid_plugin_id
 
 
 class PluginRuntimeError(Exception):
@@ -21,8 +22,21 @@ def clear_cache() -> None:
     _MODULE_CACHE.clear()
 
 
+def _package_dir(plugin_id: str, plugins_dir: Path) -> Path:
+    """Return the installed package folder for ``plugin_id``.
+
+    A node's ``pluginId`` is workflow data any author can write, so it must name
+    a folder directly under the plugins root, and only while plugins are enabled.
+    """
+    if not settings.plugins_enabled:
+        raise PluginRuntimeError("Plugins are disabled on this instance")
+    if not is_valid_plugin_id(plugin_id):
+        raise PluginRuntimeError(f"Plugin '{plugin_id}' is not installed")
+    return plugins_dir / plugin_id
+
+
 def load_manifest(plugin_id: str, plugins_dir: Path) -> PluginManifest:
-    manifest_path = plugins_dir / plugin_id / "plugin.json"
+    manifest_path = _package_dir(plugin_id, plugins_dir) / "plugin.json"
     if not manifest_path.exists():
         raise PluginRuntimeError(f"Plugin '{plugin_id}' is not installed")
     try:
@@ -33,7 +47,10 @@ def load_manifest(plugin_id: str, plugins_dir: Path) -> PluginManifest:
 
 def _load_module(plugin_id: str, plugins_dir: Path) -> ModuleType:
     manifest = load_manifest(plugin_id, plugins_dir)
-    handler_path = plugins_dir / plugin_id / manifest.entry
+    package_dir = _package_dir(plugin_id, plugins_dir).resolve()
+    handler_path = (package_dir / manifest.entry).resolve()
+    if not handler_path.is_relative_to(package_dir):
+        raise PluginRuntimeError(f"Handler '{manifest.entry}' is outside plugin '{plugin_id}'")
     cache_key = f"{plugin_id}:{manifest.version}"
     cached = _MODULE_CACHE.get(cache_key)
     if cached is not None:

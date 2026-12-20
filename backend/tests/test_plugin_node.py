@@ -151,6 +151,9 @@ class PluginNodeTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         plugin_loader.clear_cache()
+        enabled = patch.object(plugin_loader.settings, "plugins_enabled", True)
+        enabled.start()
+        self.addCleanup(enabled.stop)
         _write_package(self.root)
         _write_package(
             self.root, plugin_id="echo-plugin", manifest=_ECHO_MANIFEST, handler=_ECHO_HANDLER

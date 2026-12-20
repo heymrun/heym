@@ -2,6 +2,7 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from app.models.plugin_schemas import PluginManifest
 from app.services import plugin_loader
@@ -22,6 +23,9 @@ class PluginLoaderTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         plugin_loader.clear_cache()
+        enabled = patch.object(plugin_loader.settings, "plugins_enabled", True)
+        enabled.start()
+        self.addCleanup(enabled.stop)
 
     def test_load_manifest_from_disk(self) -> None:
         _write_plugin(self.root, "p1", "action", "def run(inputs, config, ctx):\n    return {}\n")

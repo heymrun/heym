@@ -52,7 +52,9 @@ the instance at install time.
 
 Installing and removing plugins is restricted to operators whose email is listed
 in `HEYM_PLUGIN_ADMIN_EMAILS`, and the whole subsystem is gated by
-`HEYM_PLUGINS_ENABLED` (disabled by default). See
+`HEYM_PLUGINS_ENABLED` (disabled by default). While it is off, plugin nodes
+fail instead of running. A node only runs a package installed under
+`HEYM_PLUGINS_DIR`, and only the handler file inside that package. See
 [Running & Deployment](../getting-started/running-and-deployment.md) for the
 environment variables.
 

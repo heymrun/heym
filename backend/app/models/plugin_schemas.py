@@ -23,6 +23,11 @@ PluginKind = Literal["action", "trigger"]
 PluginFieldType = Literal["string", "number", "boolean", "select"]
 
 
+def is_valid_plugin_id(value: object) -> bool:
+    """Return whether ``value`` is a plugin id an installed package can have."""
+    return isinstance(value, str) and _PLUGIN_ID_RE.fullmatch(value) is not None
+
+
 class PluginFieldOption(BaseModel):
     label: str
     value: str
@@ -88,7 +93,7 @@ class PluginManifest(BaseModel):
     @field_validator("id")
     @classmethod
     def _validate_id(cls, v: str) -> str:
-        if not _PLUGIN_ID_RE.match(v):
+        if not is_valid_plugin_id(v):
             raise ValueError("Plugin id must match ^[a-z0-9-]+$")
         return v
 
