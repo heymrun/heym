@@ -26,6 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import DashboardMessage, DashboardMessageVersion
+from app.services.chat_cleanup import CLEANUP_TOOL_NAMES, PENDING
 
 # Tools that only read. Everything else, including every `work_*` tool and any tool added
 # later, is an action that a regenerated reply must not run again.
@@ -108,6 +109,9 @@ def is_action_tool(name: str) -> bool:
 
 def _took_action(call: Mapping[str, Any]) -> bool:
     name = str(call.get("name") or "")
+    if name in CLEANUP_TOOL_NAMES and call.get("status") == PENDING:
+        # It only asked the user; nothing was deleted.
+        return False
     return is_action_tool(name) and call.get("response_summary") != NOT_RUN_AGAIN
 
 

@@ -9,9 +9,10 @@ from typing import Any
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.api import ai_assistant, chat_build
+from app.api import ai_assistant, chat_build, chat_cleanup
 from app.db.models import Workflow
 from app.services.chat_build_mode import MAX_BUILD_TEST_RUNS, BuildRequest
+from app.services.chat_cleanup import CLEANUP_TOOL_NAMES, split_clarify_questions
 from app.services.chat_eval_mode import EVAL_TOOL_NAMES
 from app.services.credential_catalog import CredentialPromptMode
 from app.services.llm_trace import LLMTraceContext
@@ -96,11 +97,11 @@ class ChatBuildStreamTests(IsolatedAsyncioTestCase):
         added = [c.args[0] for c in self.db.add.call_args_list if isinstance(c.args[0], Workflow)]
         return next((w for w in added if w.id == workflow_id), None)
 
-    def _session(self) -> chat_build.ChatBuildSession:
+    def _session(self, *, skill_only: bool = False) -> chat_build.ChatBuildSession:
         return chat_build.ChatBuildSession(
             db=self.db,
             user=self.user,
-            request=BuildRequest(),
+            request=BuildRequest(skill_only=skill_only),
             selected_credential=SimpleNamespace(
                 id=uuid.uuid4(), owner_id=self.user.id, type="openai"
             ),
@@ -190,6 +191,54 @@ class ChatBuildStreamTests(IsolatedAsyncioTestCase):
         self.assertNotIn("finish", names)
         self.assertIn("create_workflow", names)
         self.assertFalse(EVAL_TOOL_NAMES & set(names))
+        self.assertFalse(CLEANUP_TOOL_NAMES & set(names))
+
+    async def test_a_skill_only_turn_cannot_delete(self) -> None:
+        session = self._session(skill_only=True)
+        _, client = await self._stream([_text("Hello")], session)
+
+        self.assertFalse(CLEANUP_TOOL_NAMES & set(self._tool_names(client, 0)))
+        self.assertFalse(any(session.handles(name) for name in CLEANUP_TOOL_NAMES))
+
+    async def test_heym_asks_below_the_reply_also_after_finish(self) -> None:
+        copy = Workflow(
+            id=uuid.uuid4(), owner_id=self.user.id, name="Lead intake (test)", nodes=[], edges=[]
+        )
+        copy.kind = "workflow"
+        propose = _tool_call("delete_workflows", {"workflow_ids": [str(copy.id)]}, "d1")
+        endings = {
+            "finish": [
+                _tool_call("save_workflow", {"workflow": DSL}, "c1"),
+                _tool_call("run_workflow_test", {"inputs": {}, "expect": ""}, "c2"),
+                propose,
+                _tool_call("finish", {"summary": "Saves leads."}, "c3"),
+            ],
+            "an answer": [propose, _text("Saves leads.")],
+        }
+        for label, responses in endings.items():
+            with self.subTest(label):
+                session = self._session()
+                with (
+                    patch.object(
+                        session.cleanup, "_rows", AsyncMock(return_value={str(copy.id): copy})
+                    ),
+                    patch.object(chat_cleanup, "delete_workflow", AsyncMock()) as deletion,
+                    patch.object(
+                        chat_cleanup,
+                        "has_unfinished_workflow_executions",
+                        AsyncMock(return_value=False),
+                    ),
+                ):
+                    events, _ = await self._stream(responses, session)
+
+                text = "".join(e["text"] for e in events if e["type"] == "content")
+                prose, questions = split_clarify_questions(text)
+                self.assertEqual(prose, "Saves leads.")
+                self.assertTrue(questions[0]["options"][0].startswith("Lead intake (test) · "))
+                self.assertEqual(events[-1]["type"], "done")
+                ended = next(e for e in events if e["type"] == "tool_end" and e["id"] == "d1")
+                self.assertEqual(ended["status"], "pending")
+                deletion.assert_not_awaited()
 
     async def test_cancel_during_a_test_run_ends_the_turn(self) -> None:
         async def cancelled_run(*_args: Any, **_kwargs: Any) -> str:

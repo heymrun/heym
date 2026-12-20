@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi import Request
 
 from app.api import mcp as mcp_api
+from app.services.chat_cleanup import CLEANUP_TOOL_NAMES
 
 
 def _request(body: dict) -> Request:
@@ -68,6 +69,36 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
             )
         names = [tool["name"] for tool in response["result"]["tools"]]
         self.assertEqual(names, ["get_user_memory", "set_user_memory"])
+
+    async def test_chats_delete_tools_exist_only_inside_heym_chat(self) -> None:
+        user = SimpleNamespace(id=uuid.uuid4())
+        with (
+            patch.object(mcp_api, "get_user_mcp_workflows", AsyncMock(return_value=[])),
+            patch.object(
+                mcp_api.agent_settings,
+                "get_global_agent_settings",
+                AsyncMock(return_value=SimpleNamespace(enabled=True)),
+            ),
+        ):
+            listed = await mcp_api._dispatch_mcp_jsonrpc(
+                _request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}),
+                user,
+                AsyncMock(),
+            )
+            names = [tool["name"] for tool in listed["result"]["tools"]]
+            self.assertIn("heym_chat", names)
+            for tool in sorted(CLEANUP_TOOL_NAMES):
+                with self.subTest(tool):
+                    self.assertNotIn(tool, names)
+                    params = {"name": tool, "arguments": {"confirmed": True}}
+                    called = await mcp_api._dispatch_mcp_jsonrpc(
+                        _request(
+                            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": params}
+                        ),
+                        user,
+                        AsyncMock(),
+                    )
+                    self.assertEqual(called["error"]["message"], f"Tool not found: {tool}")
 
     async def test_tools_call_runs_the_memory_tool_for_the_key_owner(self) -> None:
         user = SimpleNamespace(id=uuid.uuid4())

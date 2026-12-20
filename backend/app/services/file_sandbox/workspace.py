@@ -206,6 +206,11 @@ class FileWorkspace:
             self._write_manifest(entries)
         return [present[str(ref.id)] for ref in refs]
 
+    def drop_inputs(self, ids: set[uuid.UUID]) -> None:
+        """Forget the copies of these files, so the next call copies their new content in."""
+        if ids & self.input_ids():
+            self.prune(self.input_ids() - ids)
+
     def prune(self, keep_ids: set[uuid.UUID]) -> list[str]:
         """Delete copies of files the owner no longer reaches; return their names."""
         kept: list[dict] = []

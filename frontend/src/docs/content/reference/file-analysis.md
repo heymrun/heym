@@ -74,6 +74,8 @@ Ask for a document and Chat makes it with `create_file`, with no code: "turn the
 
 The file is saved to your Drive with the source **Chat** and comes back as a link. Turkish and other non-English characters are kept in every format. When a file needs computing first, such as totals across several spreadsheets, Chat works them out with `run_python` and then writes the file with `create_file`.
 
+Ask for a change and Chat writes the file again under the same name. The new version replaces the old one in Drive, so a link you already shared opens the current content; the old content is not kept. This covers only files Chat made in the same conversation. Files you uploaded and files a workflow run wrote are never replaced, and a different name makes a separate file.
+
 ### Reading web pages
 
 Give Chat an address and it reads the page with `load_url`: a browser opens the page, waits for it to load, and returns its title and all of its visible text, so pages built with JavaScript are read too. Chat sees the first 20,000 characters; the whole page is kept in the conversation's working folder, so "now turn that page into a PDF" makes the file from the full text without sending it through the model again. A link to a file, such as a PDF, is not read this way: download it and attach it instead.

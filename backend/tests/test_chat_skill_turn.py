@@ -339,9 +339,12 @@ class BuildSessionSkillTurnTests(unittest.IsolatedAsyncioTestCase):
         sentinel = RuntimeError("reached the save")
         with (
             patch("app.api.chat_build.load_credential_catalog", AsyncMock(side_effect=sentinel)),
+            patch.object(session, "_existing_workflow", AsyncMock(return_value=None)) as existing,
             self.assertRaises(RuntimeError) as raised,
         ):
             await session._save({"workflow": {"name": "Page loader", "nodes": _loader()}})
+        # The skill's own workflow is never offered as the loader to update.
+        self.assertFalse(existing.await_args.kwargs["from_conversation"])
         self.assertIs(raised.exception, sentinel)
 
     async def test_the_skill_turn_rules_reach_the_prompt(self) -> None:

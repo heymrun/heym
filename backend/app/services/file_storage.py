@@ -1,6 +1,7 @@
 """Service for storing, retrieving, and sharing generated files."""
 
 import mimetypes
+import os
 import secrets
 import shutil
 import uuid
@@ -175,6 +176,7 @@ def store_file_sync(
     source_node_id: str | None = None,
     source_node_label: str | None = None,
     context: str = "File",
+    metadata: dict | None = None,
 ) -> tuple[GeneratedFile, str]:
     """Write a new Drive file plus its default access token, synchronously.
 
@@ -209,7 +211,7 @@ def store_file_sync(
         size_bytes=len(file_bytes),
         source_node_id=source_node_id,
         source_node_label=source_node_label,
-        metadata_json={},
+        metadata_json=metadata or {},
     )
     token = secrets.token_urlsafe(32)
     try:
@@ -220,6 +222,32 @@ def store_file_sync(
         _discard_stored_file(absolute_path)
         raise
     return row, token
+
+
+def replace_file_sync(
+    db: object, row: GeneratedFile, *, file_bytes: bytes, mime_type: str, context: str = "File"
+) -> None:
+    """Put a new version in a Drive file's place: same id, links and shares, new content.
+
+    The bytes are swapped in whole, so a download never reads half a file, and a failed write
+    leaves the old version.
+    """
+    max_bytes = settings.file_max_size_mb * 1024 * 1024
+    if len(file_bytes) > max_bytes:
+        raise ValueError(f"{context}: file exceeds the size limit ({settings.file_max_size_mb} MB)")
+    path = get_file_path(row)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fresh = path.parent / f".{uuid.uuid4().hex}.tmp"
+    try:
+        fresh.write_bytes(file_bytes)
+        row.size_bytes = len(file_bytes)
+        row.mime_type = mime_type
+        # Drive sorts by this date, so the current version comes first.
+        row.created_at = datetime.now(timezone.utc)
+        db.flush()
+        os.replace(fresh, path)
+    finally:
+        fresh.unlink(missing_ok=True)
 
 
 async def delete_file(db: AsyncSession, generated_file: GeneratedFile) -> None:

@@ -19,6 +19,7 @@ You can also start a conversation from the chat box on the [Workflows tab](./wor
 - **Workspace template context** – Shared workflow and node templates in your workspace are included as context, so Chat can answer questions about available templates
 - **Long-running agent** – Chat keeps working on the backend even if the browser closes, so you can come back from another device and continue the same conversation
 - **Workflow creation** – Ask Chat to create or change a workflow, and it saves the workflow, test-runs it with sample inputs, fixes what failed, and finishes when a run passes. See [Creating Workflows](#creating-workflows)
+- **Cleaning up** – Chat changes the workflow or file it made before instead of adding another one, and deletes copies and test leftovers after you confirm. See [Cleaning Up Copies](#cleaning-up-copies)
 - **Kanban boards** – Ask naturally to add, assign, move, update or comment on a task, list your overdue tasks or what waits for a review, or create and arrange boards and columns. When you have multiple boards and do not name one, Chat presents a board picker before creating a card. See [Board › From Chat and MCP](./board-tab.md#from-chat-and-mcp)
 - **Queued follow-ups** – Send more messages while an answer is streaming. Queued messages are persisted, can be edited or deleted before they start, and run in order after the active response
 - **Send now** – Click **Send now** beside a queued message to stop the active reply and send that message immediately. The partial reply stays in the conversation, followed by your message and the new answer. The message keeps its files and chosen model; the other queued messages remain and resume in order afterward
@@ -90,7 +91,25 @@ Each step appears as a row in the conversation: **Saving the workflow**, **Testi
 
 Follow-up feedback in the same chat changes that workflow instead of creating another one. For example, after Chat creates a workflow you can say "add an approval step" or "change the output format", and Chat saves, tests and fixes it again. Chat can also change an existing workflow you name, as long as you can edit it.
 
+In a new conversation Chat looks for a workflow of yours with the same name before it creates one. When that workflow does the same job, Chat updates it and tells you, and Edit History keeps the version before. When it is not clear, Chat asks. To get a second workflow anyway, ask for a separate one.
+
 This is best for requests where you want the work done as a reusable automation, not just a one-off answer.
+
+## Cleaning Up Copies
+
+Ask Chat to remove workflows or [Drive](./drive-tab.md) files you no longer need, such as "delete the test copies of the weekly report". When a request is done and leaves a replaced version or a test file behind, Chat also offers to remove it.
+
+Chat always asks first, also when the deletion was your idea:
+
+1. Under its reply Chat lists what it would delete. Each workflow shows its last update, whether its trigger is on, where it is used (other workflows, dashboards, boards, alerts) and who it is shared with. Each file shows its size, date and shares.
+2. Pick what should go, or **Keep all of them**, and send your answer.
+3. Chat deletes only what you picked, says what it deleted, and continues with the version that stays.
+
+- Deletion is permanent, like **Delete** on the Workflows and Drive tabs. A workflow's run history and Edit History go with it.
+- You can delete only what you own. In a conversation shared with a team, the owner of an item has to confirm it.
+- A workflow with a run that is still going, queued or waiting for a review is not deleted. Chat says so and deletes the rest.
+- Your answer counts for the question right above it. If you write about something else first, Chat asks again.
+- The card of a deleted workflow stays in the conversation, but its link no longer opens.
 
 ## Working with Files
 

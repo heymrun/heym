@@ -125,7 +125,9 @@ Open a workflow in the editor and click **Share** to invite users by email or sh
 ## Editing and Deleting
 
 - **Edit** – Change workflow name and description from the row's edit action
-- **Delete** – Workflows are [scheduled for deletion](../reference/workflow-organization.md); they move to a trash area before permanent removal
+- **Delete** – Removes the workflow permanently after a confirmation, with its run history and Edit History
+- **Schedule for deletion** – Drag a workflow to the [Scheduled for Deletion](../reference/workflow-organization.md#scheduled-for-deletion) area to remove it later, or to restore it before then
+- **Ask Chat** – [Chat](./chat-tab.md#cleaning-up-copies) can delete copies and test workflows you own after you confirm
 
 ## Concurrent Edits
 

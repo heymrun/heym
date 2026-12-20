@@ -18,6 +18,32 @@ import type { ReleaseEntry } from "@/features/release-tour/releaseTour.types";
  */
 export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
+    releaseId: "2026.43",
+    publishedAt: new Date("2026-12-20T12:00:00Z"),
+    headline: "Chat updates what it already made and cleans up copies",
+    releaseTour: {
+      label: "New in Heym",
+      introTitle: "New in this release",
+      introDescription: "Chat changes the workflow or file it made before instead of adding another one, and deletes copies and test leftovers after you confirm.",
+      sectionOrder: ["chat-cleanup"],
+    },
+    sections: [{
+      id: "chat-cleanup",
+      title: "No more copies from Chat",
+      blocks: [{
+        type: "prose",
+        markdown: "Ask Chat to change a workflow and it updates the one it made, also when you come back in a new conversation and it finds a workflow of yours with the same name. A file made again under the same name replaces the old version and keeps its link. Chat can now delete workflows and Drive files too: it lists what it would delete, with the last change and where each one is used, and deletes only what you tick. When a request leaves a test version behind, Chat offers to remove it. This works in the Chat tab, Heym Work and its Spaces, and inside `heym_chat` over MCP.",
+      }],
+      tour: {
+        description: "Chat updates what it already made, and deletes copies and test leftovers after you confirm.",
+        useCases: ["Remove the test versions a build left behind", "Fix a report and keep the link you already shared", "Ask Chat to clean up workflows with the same name"],
+        tourVisual: "chat-cleanup",
+        docTarget: { categoryId: "tabs", slug: "chat-tab", title: "Chat" },
+      },
+    }],
+  },
+
+  {
     releaseId: "2026.42",
     publishedAt: new Date("2026-12-07T12:00:00Z"),
     headline: "Knowledge bases in clarification cards, regenerated replies, suggested prompts, and files and web pages in Chat",
@@ -90,32 +116,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Connect an agent to an MCP server that asks you to sign in", "Call one tool on that server from MCP Call", "Sign out by deleting the credential"],
         tourVisual: "mcp-oauth-login",
         docTarget: { categoryId: "nodes", slug: "mcp-call-node", title: "MCP Call" },
-      },
-    }],
-  },
-
-  {
-    releaseId: "2026.40",
-    publishedAt: new Date("2026-12-02T12:00:00Z"),
-    headline: "Canvas bulk pin and history re-run bar",
-    releaseTour: {
-      label: "New in Heym",
-      introTitle: "New in this release",
-      introDescription: "Bulk pin all nodes with one keypress and re-run past executions with or without their recorded outputs.",
-      sectionOrder: ["history-rerun-bar"],
-    },
-    sections: [{
-      id: "history-rerun-bar",
-      title: "Canvas bulk pin and history re-run bar",
-      blocks: [
-        { type: "prose", markdown: "Press **P** on an empty canvas (with no node selected) to pin every node that has successful output — or press **P** again to unpin all pinned nodes in one undoable step. Multi-selection supports **P** the same way." },
-        { type: "prose", markdown: "After bringing a run onto the canvas from **Execution History**, a dismissible bar at the bottom-center offers an orange **Re-run** button to replay the run's inputs and a **Re-run with Data** button that ephemerally pins recorded outputs for that single run without modifying your saved workflow. When the history run contains failed nodes, **Re-run with Data** lets you choose whether to re-run failed nodes or keep their recorded output." },
-      ],
-      tour: {
-        description: "Bulk toggle pinned data with P on empty canvas, and re-run history runs with ephemeral pinned outputs.",
-        useCases: ["Fix one failed node from Execution History and re-run only from the failure point", "Pin or clear all node outputs on the canvas with a single P keypress", "Replay a production run's inputs directly from the canvas without leaving stale pins behind"],
-        tourVisual: "history-rerun-bar",
-        docTarget: { categoryId: "reference", slug: "execution-history", title: "Execution History" },
       },
     }],
   },

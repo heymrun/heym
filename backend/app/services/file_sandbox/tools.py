@@ -12,8 +12,11 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.db.models import GeneratedFile
+from app.services.file_origin import CHAT_CONVERSATION_KEY
 from app.services.file_sandbox import docs_writer
 from app.services.file_sandbox.executor import build_payload, run_in_sandbox
 from app.services.file_sandbox.limits import (
@@ -33,6 +36,7 @@ from app.services.file_sandbox.manifest import (
 )
 from app.services.file_sandbox.scope import RunFileScope
 from app.services.file_sandbox.workspace import CollectedFile, FileWorkspace, WorkspaceQuotaError
+from app.services.file_storage import _normalize_storage_filename
 
 logger = logging.getLogger(__name__)
 
@@ -254,6 +258,7 @@ class FileToolbox:
         on_mount: Callable[[list[DriveFileRef]], None] | None = None,
         input_files: list[DriveFileRef] | None = None,
         scope: RunFileScope | None = None,
+        conversation_id: uuid.UUID | None = None,
     ) -> None:
         self.workspace = workspace
         self.actor_id = actor_id
@@ -266,6 +271,8 @@ class FileToolbox:
         self.input_files = list(input_files or [])
         # A workflow run's toolbox lists and opens only these files; Chat's has no scope.
         self.scope = scope
+        # Chat only: a file this conversation makes again under the same name replaces the old one.
+        self.conversation_id = conversation_id
 
     def call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Run one tool; errors are returned to the model, never raised."""
@@ -335,6 +342,21 @@ class FileToolbox:
             self.on_mount(mounted)
         return entries, pruned
 
+    def _store(self, collected: list[CollectedFile]) -> tuple[list[dict], list[str]]:
+        """Save a call's outputs; a replaced file's mounted copy is dropped."""
+        generated, rejected = store_outputs(
+            collected,
+            owner_id=self.actor_id,
+            workflow_id=self.workflow_id,
+            source_label=self.source_label,
+            conversation_id=self.conversation_id,
+        )
+        replaced = {uuid.UUID(item["id"]) for item in generated if item.get("replaced")}
+        if replaced:
+            with self.workspace.lock:
+                self.workspace.drop_inputs(replaced)
+        return generated, rejected
+
     def _inspect(self, args: dict[str, Any]) -> dict[str, Any]:
         target = str(args.get("file") or "").strip()
         if not target:
@@ -375,12 +397,7 @@ class FileToolbox:
             collected, rejected = self.workspace.collect_outputs()
             self.workspace.touch()
             used = self.workspace.usage_bytes()
-        generated, store_rejected = store_outputs(
-            collected,
-            owner_id=self.actor_id,
-            workflow_id=self.workflow_id,
-            source_label=self.source_label,
-        )
+        generated, store_rejected = self._store(collected)
         result: dict[str, Any] = {
             "untrusted_file_content": True,
             "ok": outcome.success,
@@ -415,12 +432,7 @@ class FileToolbox:
             outcome = run_in_sandbox(self.workspace, build_payload("create", spec=spec))
             collected, rejected = self.workspace.collect_outputs()
             self.workspace.touch()
-        generated, store_rejected = store_outputs(
-            collected,
-            owner_id=self.actor_id,
-            workflow_id=self.workflow_id,
-            source_label=self.source_label,
-        )
+        generated, store_rejected = self._store(collected)
         if not outcome.success:
             return {"ok": False, "error": outcome.error or "The file could not be made."}
         made = next(
@@ -446,39 +458,93 @@ def store_outputs(
     owner_id: uuid.UUID,
     workflow_id: uuid.UUID | None,
     source_label: str,
+    conversation_id: uuid.UUID | None = None,
 ) -> tuple[list[dict], list[str]]:
-    """Save collected outputs to the owner's Drive; the share token never leaves here."""
+    """Save collected outputs to the owner's Drive; the share token never leaves here.
+
+    With ``conversation_id`` a file that conversation already saved under the same name gets the
+    new content instead of a second file beside it.
+    """
     if not collected:
         return [], []
     from app.db.session import SessionLocal
-    from app.services.file_storage import store_file_sync
+    from app.services.file_storage import replace_file_sync, store_file_sync
 
     stored: list[dict] = []
     rejected: list[str] = []
+    # Two outputs of one call are two files, even when their names match.
+    this_call: set[uuid.UUID] = set()
     with SessionLocal() as db:
         for item in collected:
+            row = (
+                _earlier_version(db, owner_id, conversation_id, item.name, skip=this_call)
+                if conversation_id is not None
+                else None
+            )
+            replaced = row is not None
             try:
-                row, _token = store_file_sync(
-                    db,
-                    owner_id=owner_id,
-                    file_bytes=item.data,
-                    filename=item.name,
-                    mime_type=item.mime,
-                    workflow_id=workflow_id,
-                    source_node_label=source_label,
-                    context="File analysis",
-                )
+                if row is not None:
+                    replace_file_sync(
+                        db,
+                        row,
+                        file_bytes=item.data,
+                        mime_type=item.mime,
+                        context="File analysis",
+                    )
+                else:
+                    row, _token = store_file_sync(
+                        db,
+                        owner_id=owner_id,
+                        file_bytes=item.data,
+                        filename=item.name,
+                        mime_type=item.mime,
+                        workflow_id=workflow_id,
+                        source_node_label=source_label,
+                        context="File analysis",
+                        metadata=(
+                            {CHAT_CONVERSATION_KEY: str(conversation_id)}
+                            if conversation_id is not None
+                            else None
+                        ),
+                    )
             except ValueError as exc:
                 rejected.append(f"{item.name}: {exc}")
                 continue
-            stored.append(
-                {
-                    "id": str(row.id),
-                    "name": row.filename,
-                    "mime": row.mime_type,
-                    "size": row.size_bytes,
-                    "download_path": f"/api/files/{row.id}/download",
-                }
-            )
+            this_call.add(row.id)
+            entry: dict[str, Any] = {
+                "id": str(row.id),
+                "name": row.filename,
+                "mime": row.mime_type,
+                "size": row.size_bytes,
+                "download_path": f"/api/files/{row.id}/download",
+            }
+            if replaced:
+                entry["replaced"] = True
+            stored.append(entry)
         db.commit()
     return stored, rejected
+
+
+def _earlier_version(
+    db: Session,
+    owner_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    name: str,
+    *,
+    skip: set[uuid.UUID],
+) -> GeneratedFile | None:
+    """The newest file this conversation's own file tools saved under ``name``."""
+    try:
+        stored_name = _normalize_storage_filename(name)
+    except ValueError:
+        return None
+    rows = db.execute(
+        select(GeneratedFile)
+        .where(
+            GeneratedFile.owner_id == owner_id,
+            GeneratedFile.filename == stored_name,
+            GeneratedFile.metadata_json[CHAT_CONVERSATION_KEY].as_string() == str(conversation_id),
+        )
+        .order_by(GeneratedFile.created_at.desc())
+    ).scalars()
+    return next((row for row in rows if row.id not in skip), None)

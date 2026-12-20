@@ -15,6 +15,11 @@ from app.services.mcp_chat_service import format_chat_tool_text
 
 class MCPChatBuildTests(unittest.IsolatedAsyncioTestCase):
     async def test_heym_chat_turns_build_and_report_verification(self) -> None:
+        for source in ("mcp", "a2a", "workflow"):
+            with self.subTest(source):
+                await self._check_turn(source)
+
+    async def _check_turn(self, source: str) -> None:
         conversation = SimpleNamespace(
             id=uuid.uuid4(),
             is_running=False,
@@ -69,9 +74,12 @@ class MCPChatBuildTests(unittest.IsolatedAsyncioTestCase):
                 credential_id=uuid.uuid4(),
                 model="gpt-5.5",
                 public_base_url="http://localhost",
+                source=source,
             )
 
         self.assertEqual(turns[0].build, BuildRequest())
+        # An unasked question would leave a finished A2A task or workflow run waiting.
+        self.assertEqual(turns[0].offer_cleanup, source == "mcp")
         self.assertTrue(result.verified)
         self.assertEqual(result.text, "It saves leads.")
 

@@ -14,6 +14,7 @@ from dataclasses import replace
 from threading import Event
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.ai_assistant import (
@@ -31,6 +32,7 @@ from app.api.ai_assistant import (
     run_execute_workflow_tool,
 )
 from app.api.chat_agent_memory import INSERT_AGENT_MEMORY_TOOL_SCHEMA, ChatAgentMemoryTool
+from app.api.chat_cleanup import ChatCleanupTools
 from app.api.chat_evals import ChatEvalTools
 from app.api.workflows import extract_input_fields_from_workflow, get_workflow_for_user
 from app.db.models import Credential, User, Workflow
@@ -53,6 +55,7 @@ from app.services.chat_build_mode import (
     build_run_report,
     tool_error,
 )
+from app.services.chat_cleanup import AskedReply, normalized_name
 from app.services.chat_eval_mode import eval_instructions
 from app.services.chat_image_input import image_input
 from app.services.chat_progress import ToolProgress
@@ -112,6 +115,14 @@ from app.services.workflow_save import (
     sync_dashboard_widget,
 )
 
+_SEPARATE_WORKFLOW_SCHEMA: dict[str, Any] = {
+    "type": "boolean",
+    "description": (
+        "True only to create a workflow beside an existing one the last result named, because it "
+        "does a different job or the user asked for a separate one."
+    ),
+}
+
 SAVE_WORKFLOW_TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
     "function": {
@@ -143,6 +154,7 @@ SAVE_WORKFLOW_TOOL_SCHEMA: dict[str, Any] = {
                 },
                 "credential_choices": _CREDENTIAL_CHOICES_SCHEMA,
                 "data_table_choices": _DATA_TABLE_CHOICES_SCHEMA,
+                "separate_workflow": _SEPARATE_WORKFLOW_SCHEMA,
             },
             "required": ["workflow"],
         },
@@ -224,6 +236,7 @@ APPLY_SKILL_TOOL_SCHEMA: dict[str, Any] = {
                         "required": ["path", "content"],
                     },
                 },
+                "separate_workflow": _SEPARATE_WORKFLOW_SCHEMA,
             },
         },
     },
@@ -249,6 +262,27 @@ FINISH_TOOL_SCHEMA: dict[str, Any] = {
         },
     },
 }
+
+
+MAX_EXISTING_MATCHES = 10
+
+EXISTING_WORKFLOW = (
+    "Nothing was saved, because these workflows already exist. A change, fix or new version of one "
+    "from this conversation: call again with its workflow_id. The same name from elsewhere: read it "
+    "with get_workflow_definition; when it does the same job, update it with its workflow_id and "
+    "tell the user, and when that is unclear, ask them. A different job, or a separate workflow the "
+    "user asked for: call again with separate_workflow true and a name of its own."
+)
+
+
+def _existing_match(workflow: Any, found_in: str) -> dict[str, Any]:
+    updated = workflow.updated_at
+    return {
+        "workflow_id": str(workflow.id),
+        "name": workflow.name,
+        "updated_at": updated.isoformat() if updated is not None else None,
+        "found_in": found_in,
+    }
 
 
 def _resolve_sample_file(user_id: uuid.UUID, ref: str) -> uuid.UUID:
@@ -282,6 +316,9 @@ class ChatBuildSession:
         conversation_id: uuid.UUID | None = None,
         earlier_skill_names: Sequence[str] = (),
         team_id: uuid.UUID | None = None,
+        saved_workflow_ids: Sequence[str] = (),
+        asked: AskedReply | None = None,
+        offer_cleanup: bool = True,
     ) -> None:
         self.db = db
         self.user = user
@@ -304,6 +341,20 @@ class ChatBuildSession:
         # ones earlier messages attached, so the skill rules hold for every later message.
         self.earlier_skill_names = list(earlier_skill_names)
         self._skill_names: list[str] | None = None
+        # Workflows earlier replies of this conversation saved, newest first.
+        self.saved_workflow_ids = list(saved_workflow_ids)
+        self.cleanup = (
+            None
+            if request.skill_only
+            else ChatCleanupTools(
+                db=db,
+                user=user,
+                conversation_id=conversation_id,
+                asked=asked,
+                target_workflow_id=request.target_workflow_id,
+                offers=offer_cleanup,
+            )
+        )
         # Eval suites are part of every build turn; a skill-only turn writes skills only.
         self.evals = (
             None
@@ -411,7 +462,20 @@ class ChatBuildSession:
         )
         skills = self.skill_names()
         use_block = skill_use_instructions(skills) if skills else ""
-        return f"{instructions}\n{eval_instructions()}\n{skill_block}{use_block}{user_context}"
+        cleanup = self.cleanup.instructions() if self.cleanup is not None else ""
+        return f"{instructions}\n{eval_instructions()}\n{cleanup}{skill_block}{use_block}{user_context}"
+
+    async def context_block(self) -> str:
+        """What this conversation made and asked about, for the changing end of the prompt."""
+        if self.cleanup is None:
+            return ""
+        return await self.cleanup.context_block(self.saved_workflow_ids)
+
+    async def closing_question(self, reply_text: str) -> str:
+        """The cleanup question that ends the reply, when the turn proposed a deletion."""
+        if self.cleanup is None:
+            return ""
+        return await self.cleanup.closing_question(reply_text)
 
     def tools(self, base_tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The chat's own tools without the AI Builder, plus what build mode allows now."""
@@ -424,6 +488,8 @@ class ChatBuildSession:
             tools += self.evals.schemas()
         if self.memory is not None:
             tools.append(INSERT_AGENT_MEMORY_TOOL_SCHEMA)
+        if self.cleanup is not None:
+            tools += self.cleanup.schemas()
         if not self.progress.budget_spent:
             return tools + [
                 APPLY_SKILL_TOOL_SCHEMA,
@@ -442,6 +508,8 @@ class ChatBuildSession:
             return name == APPLY_SKILL_TOOL
         if self.evals is not None and self.evals.handles(name):
             return True
+        if self.cleanup is not None and self.cleanup.handles(name):
+            return True
         if name == INSERT_AGENT_MEMORY_TOOL:
             return self.memory is not None
         return name in BUILD_TOOL_NAMES or name == APPLY_SKILL_TOOL
@@ -450,6 +518,8 @@ class ChatBuildSession:
         """Arguments for the step row, the stored message and the trace, without the whole DSL."""
         if self.evals is not None and self.evals.handles(name):
             return self.evals.display_args(name, args)
+        if self.cleanup is not None and self.cleanup.handles(name):
+            return self.cleanup.display_args(name, args)
         if name == INSERT_AGENT_MEMORY_TOOL:
             return ChatAgentMemoryTool.display_args(args)
         if name == APPLY_SKILL_TOOL:
@@ -472,9 +542,11 @@ class ChatBuildSession:
             "edges": len(edges) if isinstance(edges, list) else 0,
         }
 
-    def step_label(self, name: str, _args: dict[str, Any] | None = None) -> str:
+    def step_label(self, name: str, args: dict[str, Any] | None = None) -> str:
         if self.evals is not None and self.evals.handles(name):
             return self.evals.step_label(name)
+        if self.cleanup is not None and self.cleanup.handles(name):
+            return self.cleanup.step_label(name, args)
         if name == REQUEST_CREDENTIAL_FORM_TOOL:
             return "Opening the credential form..."
         if name == INSERT_AGENT_MEMORY_TOOL:
@@ -501,6 +573,13 @@ class ChatBuildSession:
             return tool_error("This chat writes skills. It does not build other workflows.")
         if self.evals is not None and self.evals.handles(name):
             return await self.evals.call(name, args)
+        if self.cleanup is not None and self.cleanup.handles(name):
+            outcome = await self.cleanup.call(name, args)
+            if self.progress.workflow_id in self.cleanup.deleted_workflow_ids:
+                self.progress = BuildProgress(
+                    runs_used=self.progress.runs_used, run_statuses=self.progress.run_statuses
+                )
+            return outcome
         if name == INSERT_AGENT_MEMORY_TOOL:
             return await self._insert_agent_memory(args)
         if name == SAVE_WORKFLOW_TOOL:
@@ -551,6 +630,14 @@ class ChatBuildSession:
             )
             if problem is not None:
                 return tool_error(problem)
+
+        if workflow_id is None and args.get("separate_workflow") is not True:
+            # A skill chat's new workflow is a page loader, never a version of the skill's own.
+            found = await self._existing_workflow(
+                config["name"], from_conversation=not self.skill_names()
+            )
+            if found is not None:
+                return found
 
         catalog = await load_credential_catalog(self.db, self.user.id)
         table_catalog = await load_data_table_catalog(self.db, self.user.id)
@@ -674,6 +761,56 @@ class ChatBuildSession:
         }
         return BuildToolOutcome(result=result, summary=summary, status="success", events=[event])
 
+    async def _existing_workflow(
+        self, name: str, *, from_conversation: bool
+    ) -> BuildToolOutcome | None:
+        """The workflows a save should change instead of making another one, if there are any.
+
+        They are the ones this conversation saved, and the user's own with the same name, which
+        is how a new MCP conversation finds what an earlier one built.
+        """
+        matches: list[dict[str, Any]] = []
+        if from_conversation:
+            for raw_id in self.saved_workflow_ids[:MAX_EXISTING_MATCHES]:
+                workflow = await get_workflow_for_user(self.db, uuid.UUID(raw_id), self.user.id)
+                if (
+                    workflow is None
+                    or workflow.kind != "workflow"
+                    or workflow.scheduled_for_deletion is not None
+                    or not await user_can_write_workflow(self.db, workflow, self.user.id)
+                ):
+                    continue
+                matches.append(_existing_match(workflow, "this conversation"))
+        wanted = normalized_name(name)
+        owned = await self.db.execute(
+            select(Workflow.id, Workflow.name, Workflow.updated_at)
+            .where(
+                Workflow.owner_id == self.user.id,
+                Workflow.kind == "workflow",
+                Workflow.scheduled_for_deletion.is_(None),
+            )
+            .order_by(Workflow.updated_at.desc())
+        )
+        listed = {match["workflow_id"] for match in matches}
+        same_name = [
+            row
+            for row in owned.all()
+            if normalized_name(row.name) == wanted and str(row.id) not in listed
+        ]
+        matches += [
+            _existing_match(row, "another conversation or the editor, same name")
+            for row in same_name[:MAX_EXISTING_MATCHES]
+        ]
+        if not matches:
+            return None
+        return BuildToolOutcome(
+            result=json.dumps(
+                {"status": "existing_workflow", "workflows": matches, "message": EXISTING_WORKFLOW}
+            ),
+            summary=f'Found existing "{matches[0]["name"]}"',
+            status="success",
+        )
+
     def _attached_bundle(self, skill_name: str | None) -> SkillBundle | BuildToolOutcome | None:
         """The skill in this turn's zips, or None when the zips are ordinary context."""
         zips = [attachment for attachment in self.attachments if attachment.kind == "zip"]
@@ -753,6 +890,10 @@ class ChatBuildSession:
             title, nodes, edges = new_skill_workflow(
                 bundle, str(self.selected_credential.id), self.model
             )
+            if args.get("separate_workflow") is not True:
+                found = await self._existing_workflow(title, from_conversation=False)
+                if found is not None:
+                    return found
             if edits:
                 placed = place_skill(nodes, bundle, skill_name=bundle.name, edits=edits)
                 if placed.status != "saved" or placed.nodes is None:
