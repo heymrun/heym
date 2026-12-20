@@ -849,7 +849,7 @@ class TestDashboardToolDispatch(unittest.IsolatedAsyncioTestCase):
             ]
 
         call_tool.assert_awaited_once_with(
-            db, user, "list_dashboards", {}, BASE_URL, can_build=False
+            db, user, "list_dashboards", {}, BASE_URL, can_build=False, team_id=None
         )
         joined = "".join(chunks)
         self.assertIn("Reading dashboards...", joined)
