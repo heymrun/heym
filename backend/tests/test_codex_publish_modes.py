@@ -278,20 +278,15 @@ class TestPushBranch(unittest.TestCase):
 
         self.runner._push_branch(self.workspace, self.request, "codex/run")
 
-        commands = [call.args[0] for call in self.runner._run_command.call_args_list]
+        calls = self.runner._run_command.call_args_list
         self.assertEqual(
-            commands,
+            [call.args[0] for call in calls],
             [
-                [
-                    "git",
-                    "remote",
-                    "set-url",
-                    "origin",
-                    "https://x-access-token:ghp@github.com/acme/app",
-                ],
+                ["git", "remote", "set-url", "origin", "https://github.com/acme/app"],
                 ["git", "push", "-u", "origin", "codex/run"],
             ],
         )
+        self.assertEqual(calls[1].kwargs["env"]["HEYM_GIT_TOKEN"], "ghp")
 
     def test_pull_conflict_aborts_rebase_and_does_not_push(self) -> None:
         self.runner._git_output = MagicMock(  # type: ignore[method-assign]

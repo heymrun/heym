@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from urllib.parse import quote, urlparse, urlunparse
+from urllib.parse import urlparse
 
 from app.services.github_service import GitHubService
 
@@ -66,19 +66,101 @@ _HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 # Below this length a paragraph is too generic for a verbatim prompt match to mean anything.
 _MIN_PROMPT_ECHO_CHARS = 24
 
+# Second layer behind the sandbox's read-only ``.git``: no hook or fsmonitor runs on the backend.
+_HOST_GIT_OVERRIDES: tuple[str, ...] = (
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+)
+_HOST_GIT_DIFF_FLAGS: tuple[str, ...] = ("--no-ext-diff", "--no-textconv")
+# Proxy, CA and the operator's GIT_* settings reach host-side git; backend secrets do not.
+_HOST_GIT_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LANGUAGE",
+        "TZ",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "XDG_CONFIG_HOME",
+        "SSH_AUTH_SOCK",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "all_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "CURL_CA_BUNDLE",
+        "REQUESTS_CA_BUNDLE",
+    }
+)
+_HOST_GIT_ENV_PREFIXES: tuple[str, ...] = ("GIT_", "LC_")
+_GIT_TOKEN_ENV = "HEYM_GIT_TOKEN"
+# Answers only ``get``: after a successful push git offers the credential to every helper to store.
+_GIT_CREDENTIAL_HELPER = (
+    '!f() { if [ "$1" = get ]; then echo username=x-access-token; '
+    f'echo "password=${_GIT_TOKEN_ENV}"; fi; }}; f'
+)
 
-def clone_url_with_token(repository_url: str, github_config: dict) -> str:
-    """Embed a GitHub token into an https clone URL (as ``x-access-token``)."""
+
+def host_git_command(cmd: list[str]) -> list[str]:
+    """``cmd`` with the host-side git overrides applied; any other command is returned as is."""
+    if not cmd or cmd[0] != "git":
+        return cmd
+    rest = list(cmd[1:])
+    if rest and rest[0] == "diff":
+        rest[1:1] = _HOST_GIT_DIFF_FLAGS
+    return ["git", *_HOST_GIT_OVERRIDES, *rest]
+
+
+def host_git_env(environ: Mapping[str, str]) -> dict[str, str]:
+    """The part of ``environ`` a host-side git process needs, without the backend's secrets."""
+    return {
+        name: value
+        for name, value in environ.items()
+        if name in _HOST_GIT_ENV_NAMES or name.startswith(_HOST_GIT_ENV_PREFIXES)
+    }
+
+
+def git_auth_env(
+    env: Mapping[str, str], repository_url: str, github_config: dict
+) -> dict[str, str]:
+    """``env`` plus a credential helper, for this git process only, that answers with the token.
+
+    The token stays out of the clone URL, so it never lands in ``.git/config``, which the sandboxed
+    agent can read. Git asks the helper only when the server requests credentials, as it did when
+    the token was in the URL.
+    """
+    result = dict(env)
     token = str(github_config.get("api_key") or "").strip()
-    if not token:
-        return repository_url
     parsed = urlparse(repository_url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return repository_url
+    if not token or parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return result
     if "@" in parsed.netloc:
-        return repository_url
-    netloc = f"x-access-token:{quote(token, safe='')}@{parsed.netloc}"
-    return urlunparse(parsed._replace(netloc=netloc))
+        return result
+    try:
+        index = int(result.get("GIT_CONFIG_COUNT") or 0)
+    except ValueError:
+        index = 0
+    for key, value in (
+        ("credential.helper", ""),
+        (f"credential.{parsed.scheme}://{parsed.netloc}.helper", _GIT_CREDENTIAL_HELPER),
+    ):
+        result[f"GIT_CONFIG_KEY_{index}"] = key
+        result[f"GIT_CONFIG_VALUE_{index}"] = value
+        index += 1
+    result["GIT_CONFIG_COUNT"] = str(index)
+    result[_GIT_TOKEN_ENV] = token
+    return result
 
 
 def parse_github_owner_repo(repository_url: str) -> tuple[str, str]:

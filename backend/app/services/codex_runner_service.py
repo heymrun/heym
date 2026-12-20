@@ -342,6 +342,11 @@ class CodexRunnerService:
         # Defense for workspaces created before CODEX_HOME moved out of the repo: keep any stale
         # in-repo scaffolding out of git so a resume never stages/pushes a leftover auth.json.
         self._exclude_runner_files(workspace)
+        # Clones made before the token moved out of the URL still carry it in ``.git/config``.
+        if request.repository_url:
+            self._git_output(
+                ["git", "remote", "set-url", "origin", request.repository_url], workspace
+            )
         self._authenticate(
             workspace, request.codex_auth, request.codex_access_token, request.timeout_seconds
         )
@@ -405,7 +410,6 @@ class CodexRunnerService:
         return workspace
 
     def _clone_branch(self, workspace: Path, request: CodexRunRequest, branch: str) -> None:
-        clone_url = self._clone_url_with_token(request.repository_url, request.github_config)
         self._run_command(
             [
                 "git",
@@ -413,12 +417,19 @@ class CodexRunnerService:
                 "--branch",
                 branch,
                 "--single-branch",
-                clone_url,
+                request.repository_url,
                 str(workspace),
             ],
             cwd=self.workspace_root,
             timeout_seconds=request.timeout_seconds,
+            env=self._git_auth_env(request),
             sensitive_values=[request.github_config.get("api_key", "")],
+        )
+
+    @staticmethod
+    def _git_auth_env(request: CodexRunRequest) -> dict[str, str]:
+        return pr_publish.git_auth_env(
+            pr_publish.host_git_env(os.environ), request.repository_url, request.github_config
         )
 
     @staticmethod
@@ -755,11 +766,15 @@ class CodexRunnerService:
         self._run_command(commit_cmd, cwd=workspace)
 
     def _push_branch(self, workspace: Path, request: CodexRunRequest, branch: str) -> None:
-        remote_url = self._clone_url_with_token(request.repository_url, request.github_config)
+        auth_env = self._git_auth_env(request)
         sensitive_values = [request.github_config.get("api_key", "")]
-        self._run_command(["git", "remote", "set-url", "origin", remote_url], cwd=workspace)
+        self._run_command(
+            ["git", "remote", "set-url", "origin", request.repository_url], cwd=workspace
+        )
         remote_branch = self._git_output(
-            ["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}"], workspace
+            ["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}"],
+            workspace,
+            env=auth_env,
         )
         if remote_branch.strip():
             try:
@@ -779,6 +794,7 @@ class CodexRunnerService:
                         branch,
                     ],
                     cwd=workspace,
+                    env=auth_env,
                     sensitive_values=sensitive_values,
                 )
             except ValueError as exc:
@@ -794,6 +810,7 @@ class CodexRunnerService:
         self._run_command(
             ["git", "push", "-u", "origin", branch],
             cwd=workspace,
+            env=auth_env,
             sensitive_values=sensitive_values,
         )
 
@@ -937,11 +954,13 @@ class CodexRunnerService:
         env: dict[str, str] | None = None,
         sensitive_values: list[object] | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        if env is None:
+            env = pr_publish.host_git_env(os.environ) if cmd[:1] == ["git"] else self._safe_env()
         try:
             return subprocess.run(
-                cmd,
+                pr_publish.host_git_command(cmd),
                 cwd=cwd,
-                env=env if env is not None else self._safe_env(),
+                env=env,
                 # `codex exec` appends piped stdin to the prompt; give it EOF so it never blocks
                 # reading the server's stdin (git commands don't need stdin either).
                 stdin=subprocess.DEVNULL,
@@ -997,12 +1016,14 @@ class CodexRunnerService:
             env["CODEX_ACCESS_TOKEN"] = access_token
         return env
 
-    def _git_output(self, cmd: list[str], workspace: Path) -> str:
+    def _git_output(
+        self, cmd: list[str], workspace: Path, env: dict[str, str] | None = None
+    ) -> str:
         try:
             completed = subprocess.run(
-                cmd,
+                pr_publish.host_git_command(cmd),
                 cwd=workspace,
-                env=self._safe_env(),
+                env=env if env is not None else pr_publish.host_git_env(os.environ),
                 capture_output=True,
                 text=True,
                 timeout=60,
@@ -1091,10 +1112,6 @@ class CodexRunnerService:
     @staticmethod
     def _commit_body(result: CodexRunResult) -> str:
         return pr_publish.commit_body(result.publish_summary, result.validation)
-
-    @staticmethod
-    def _clone_url_with_token(repository_url: str, github_config: dict) -> str:
-        return pr_publish.clone_url_with_token(repository_url, github_config)
 
     @staticmethod
     def _parse_github_owner_repo(repository_url: str) -> tuple[str, str]:

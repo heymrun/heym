@@ -28,6 +28,8 @@ The hardened runner container drops all Linux capabilities, sets `no-new-privile
 
 OpenCode only edits files on disk; Heym owns every git/GitHub action.
 
+The clone's `.git` directory is mounted read-only in the container and the pod, so OpenCode can change the working tree but not the repository's configuration or hooks. The git commands Heym runs on the host afterwards also skip hooks, `core.fsmonitor` and external diff tools, and run without the backend's secrets in their environment. Each clone, pull and push gets the GitHub token from a credential helper in that command's own environment, so the token never lands in the clone's `.git/config`.
+
 ## Models
 
 OpenCode Go's model roster changes often, so the **Model** field is populated live from the gateway's model list (`GET https://opencode.ai/zen/go/v1/models`) and shown as a searchable dropdown. If the live list is unavailable, a built-in fallback list is used. Model ids use the `opencode-go/<model>` form (for example `opencode-go/kimi-k3`, `opencode-go/deepseek-v4-pro`, `opencode-go/qwen3.7-max`) — `opencode-go` is the OpenCode CLI's provider id for the Go gateway. Leave the field empty to use the runner default (`opencode-go/kimi-k3`). Model ids saved in the older `opencode/<model>` form are rewritten automatically at run time.

@@ -190,3 +190,6 @@ vulnerabilities in Heym:
   loading its credential by id alone, so a signed-in user who saw another user's
   credential id in a shared workflow, even a read-only one, could spend that
   user's Decision Model key from a workflow of their own (GHSA-hxj5-pg96-qxcv).
+- [@0xluk3](https://github.com/0xluk3) (Lukasz Mikula, Monethic) for coding
+  agent sandboxes that could write the clone's `.git`, so a setting the agent
+  planted ran when Heym ran git on the backend (GHSA-ccv5-pm5h-v86p).

@@ -41,6 +41,8 @@ In Docker deployments, Heym runs Codex inside a sibling container from the same 
 
 On [Kubernetes](../getting-started/kubernetes.md), each Codex run is a restricted pod that mounts the same two directories. Bubblewrap cannot run there, so Codex runs with `danger-full-access` and the pod is the sandbox.
 
+On both backends the clone's `.git` directory is mounted read-only, so Codex can change the working tree but not the repository's configuration or hooks. The git commands Heym runs on the host afterwards also skip hooks, `core.fsmonitor` and external diff tools, and run without the backend's secrets in their environment. Each clone, pull and push gets the GitHub token from a credential helper in that command's own environment, so the token never lands in the clone's `.git/config` and never reaches the sandbox.
+
 OpenAI references:
 
 - [Codex authentication](https://developers.openai.com/codex/auth)

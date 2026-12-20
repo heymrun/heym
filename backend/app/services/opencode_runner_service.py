@@ -396,11 +396,13 @@ class OpenCodeRunnerService:
         env: dict[str, str] | None = None,
         sensitive_values: list[object] | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        if env is None:
+            env = pr_publish.host_git_env(os.environ) if cmd[:1] == ["git"] else self._safe_env()
         try:
             return subprocess.run(
-                cmd,
+                pr_publish.host_git_command(cmd),
                 cwd=cwd,
-                env=env if env is not None else self._safe_env(),
+                env=env,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
@@ -417,12 +419,14 @@ class OpenCodeRunnerService:
             detail = pr_publish.mask_sensitive(exc.stderr or exc.stdout or str(exc), values)
             raise ValueError(detail or "Command failed") from exc
 
-    def _git_output(self, cmd: list[str], workspace: Path) -> str:
+    def _git_output(
+        self, cmd: list[str], workspace: Path, env: dict[str, str] | None = None
+    ) -> str:
         try:
             completed = subprocess.run(
-                cmd,
+                pr_publish.host_git_command(cmd),
                 cwd=workspace,
-                env=self._safe_env(),
+                env=env if env is not None else pr_publish.host_git_env(os.environ),
                 capture_output=True,
                 text=True,
                 timeout=60,
@@ -436,13 +440,27 @@ class OpenCodeRunnerService:
         output = self._git_output(["git", "status", "--short"], workspace)
         return [line[3:].strip() for line in output.splitlines() if line.strip()]
 
+    @staticmethod
+    def _git_auth_env(request: OpenCodeRunRequest) -> dict[str, str]:
+        return pr_publish.git_auth_env(
+            pr_publish.host_git_env(os.environ), request.repository_url, request.github_config
+        )
+
     def _clone_branch(self, workspace: Path, request: OpenCodeRunRequest, branch: str) -> None:
-        clone_url = pr_publish.clone_url_with_token(request.repository_url, request.github_config)
         self.workspace_root.mkdir(parents=True, exist_ok=True)
         self._run_command(
-            ["git", "clone", "--branch", branch, "--single-branch", clone_url, str(workspace)],
+            [
+                "git",
+                "clone",
+                "--branch",
+                branch,
+                "--single-branch",
+                request.repository_url,
+                str(workspace),
+            ],
             cwd=self.workspace_root,
             timeout_seconds=request.timeout_seconds,
+            env=self._git_auth_env(request),
             sensitive_values=[request.github_config.get("api_key", "")],
         )
 
@@ -1050,11 +1068,15 @@ class OpenCodeRunnerService:
         self._run_command(commit_cmd, cwd=workspace)
 
     def _push_branch(self, workspace: Path, request: OpenCodeRunRequest, branch: str) -> None:
-        remote_url = pr_publish.clone_url_with_token(request.repository_url, request.github_config)
+        auth_env = self._git_auth_env(request)
         sensitive_values = [request.github_config.get("api_key", "")]
-        self._run_command(["git", "remote", "set-url", "origin", remote_url], cwd=workspace)
+        self._run_command(
+            ["git", "remote", "set-url", "origin", request.repository_url], cwd=workspace
+        )
         remote_branch = self._git_output(
-            ["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}"], workspace
+            ["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}"],
+            workspace,
+            env=auth_env,
         )
         if remote_branch.strip():
             try:
@@ -1072,6 +1094,7 @@ class OpenCodeRunnerService:
                         branch,
                     ],
                     cwd=workspace,
+                    env=auth_env,
                     sensitive_values=sensitive_values,
                 )
             except ValueError as exc:
@@ -1085,6 +1108,7 @@ class OpenCodeRunnerService:
         self._run_command(
             ["git", "push", "-u", "origin", branch],
             cwd=workspace,
+            env=auth_env,
             sensitive_values=sensitive_values,
         )
 

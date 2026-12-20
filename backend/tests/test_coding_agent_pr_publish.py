@@ -7,23 +7,40 @@ from app.services.coding_agent import pr_publish
 
 
 class TestPrPublishHelpers(unittest.TestCase):
-    def test_clone_url_injects_token(self):
-        self.assertEqual(
-            pr_publish.clone_url_with_token(
-                "https://github.com/acme/repo.git", {"api_key": "ghp_secret"}
-            ),
-            "https://x-access-token:ghp_secret@github.com/acme/repo.git",
+    def test_git_auth_env_adds_a_helper_for_the_repository_host(self):
+        env = pr_publish.git_auth_env(
+            {"PATH": "/usr/bin"}, "https://github.com/acme/repo.git", {"api_key": "ghp_secret"}
         )
-
-    def test_clone_url_no_token_unchanged(self):
+        self.assertEqual(env["PATH"], "/usr/bin")
+        self.assertEqual(env["HEYM_GIT_TOKEN"], "ghp_secret")
+        self.assertEqual(env["GIT_CONFIG_COUNT"], "2")
         self.assertEqual(
-            pr_publish.clone_url_with_token("https://github.com/acme/repo.git", {}),
-            "https://github.com/acme/repo.git",
+            (env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_VALUE_0"]), ("credential.helper", "")
         )
+        self.assertEqual(env["GIT_CONFIG_KEY_1"], "credential.https://github.com.helper")
+        self.assertNotIn("ghp_secret", env["GIT_CONFIG_VALUE_1"])
 
-    def test_clone_url_skips_when_userinfo_present(self):
-        original = "https://user@github.com/acme/repo.git"
-        self.assertEqual(pr_publish.clone_url_with_token(original, {"api_key": "x"}), original)
+    def test_git_auth_env_keeps_operator_git_config_entries(self):
+        operator = {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "http.sslCAInfo",
+            "GIT_CONFIG_VALUE_0": "/etc/ssl/corp.pem",
+        }
+        env = pr_publish.git_auth_env(operator, "https://github.com/acme/repo", {"api_key": "t"})
+        self.assertEqual(env["GIT_CONFIG_COUNT"], "3")
+        self.assertEqual(env["GIT_CONFIG_KEY_0"], "http.sslCAInfo")
+        self.assertEqual(env["GIT_CONFIG_KEY_1"], "credential.helper")
+
+    def test_git_auth_env_unchanged_without_token_or_for_userinfo_and_other_schemes(self):
+        for url, config in (
+            ("https://github.com/acme/repo.git", {}),
+            ("https://user@github.com/acme/repo.git", {"api_key": "x"}),
+            ("git@github.com:acme/repo.git", {"api_key": "x"}),
+        ):
+            with self.subTest(url):
+                self.assertEqual(
+                    pr_publish.git_auth_env({"PATH": "/bin"}, url, config), {"PATH": "/bin"}
+                )
 
     def test_parse_owner_repo(self):
         self.assertEqual(

@@ -186,6 +186,20 @@ def _deadline(env: Mapping[str, str]) -> float | None:
     return value if value and value > 0 else None
 
 
+def _workspace_mounts(scope: RunScope, source: DockerVolumeSource) -> tuple[WorkspaceMount, ...]:
+    """The run's workspace and home, with the clone's ``.git`` read-only on top.
+
+    Heym runs git on the backend after the agent exits, so the agent must not be able to change
+    the repository's configuration or hooks: git would execute them outside the sandbox.
+    """
+    mounts = [WorkspaceMount(scope.workspace, str(scope.workspace), False, source)]
+    git_dir = scope.workspace / ".git"
+    if git_dir.is_dir() and not git_dir.is_symlink():
+        mounts.append(WorkspaceMount(git_dir, str(git_dir), True, source))
+    mounts.append(WorkspaceMount(scope.home, str(scope.home), False, source))
+    return tuple(mounts)
+
+
 def agent_spec(
     profile: AgentProfile,
     scope: RunScope,
@@ -224,10 +238,7 @@ def agent_spec(
         no_new_privileges=not codex,
         env=tuple(items),
         workdir=str(cwd.resolve()),
-        workspace_mounts=(
-            WorkspaceMount(scope.workspace, str(scope.workspace), False, source),
-            WorkspaceMount(scope.home, str(scope.home), False, source),
-        ),
+        workspace_mounts=_workspace_mounts(scope, source),
         docker_extra_args=(_CODEX_DOCKER_PRIVILEGES if codex else ()) + extra,
         deadline_seconds=_deadline(env),
         start_gate=kubernetes,
