@@ -77,7 +77,7 @@ Heym's [Chat tab](../tabs/chat-tab.md#asking-about-heym-work), [`heym_chat` over
 
 Heym Work's Spaces give a team one shared conversation with one AI agent. The conversation is a Heym Chat conversation shared with the Space's Heym team.
 
-- **Team members open it.** Members of the team read the conversation, send messages, stop a reply and manage the queue. Only the person who created it deletes it or moves it to another team. Space conversations do not appear in the [Chat tab](../tabs/chat-tab.md).
+- **Team members open it.** Members of the team read the conversation, send messages, stop a reply and manage the queue. Only the Space's owner moves it to another team. The owner can delete any of the Space's conversations, and a member can delete one they started by forking. Space conversations do not appear in the [Chat tab](../tabs/chat-tab.md).
 - **Each message runs as its author.** A message, sent at once or queued, runs with the access of the person who wrote it: their credentials, workflows, tables and files. Stopping a reply keeps everyone's queued messages and pauses the queue until someone sends again.
 - **Editing continues in a copy.** Editing an earlier message copies the conversation up to that message and continues there. Forking from an agent reply copies it up to that reply the same way. The original conversation stays as it was.
 - **Agent memory opens from the Space.** Heym Work shows an agent's memory graph with the same dialog as Heym's editor, over Heym's memory API, so Heym checks access to the workflow and writes each change to the [audit log](./audit.md).
