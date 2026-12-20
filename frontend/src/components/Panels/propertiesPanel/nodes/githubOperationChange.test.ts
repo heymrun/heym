@@ -14,7 +14,11 @@ vi.mock("@/services/api", () => ({
 
 import { workflowApi } from "@/services/api";
 import { useWorkflowStore } from "@/stores/workflow";
-import { githubOperationChangePatch, githubSortForOperation } from "./githubOperationChange";
+import {
+  githubOperationChangePatch,
+  githubSortForOperation,
+  githubStateForOperation,
+} from "./githubOperationChange";
 
 const ISSUE_LIST_OPS: NodeData["githubOperation"][] = [
   "listIssues",
@@ -27,7 +31,7 @@ const PR_LIST_OPS: NodeData["githubOperation"][] = [
 ];
 const ALL_LIST_OPS: NodeData["githubOperation"][] = [...ISSUE_LIST_OPS, ...PR_LIST_OPS];
 
-function makeGitHubWorkflow(): Workflow {
+function makeGitHubWorkflow(dataOverrides: Partial<NodeData> = {}): Workflow {
   return {
     id: "wf-github-sort",
     name: "GitHub sort undo",
@@ -45,6 +49,7 @@ function makeGitHubWorkflow(): Workflow {
           githubRepo: "demo",
           githubSort: "comments",
           githubDirection: "asc",
+          ...dataOverrides,
         },
       },
     ],
@@ -171,6 +176,128 @@ describe("GitHub operation switch undo history", () => {
     expect(store.nodes[0]?.data).not.toMatchObject({
       githubOperation: "listPullRequests",
       githubSort: "comments",
+    });
+  });
+
+  it("restores both githubOperation and githubState in a single undo step", async () => {
+    vi.mocked(workflowApi.get).mockResolvedValue(
+      makeGitHubWorkflow({ githubOperation: "listIssues", githubState: "closed" }),
+    );
+    const store = useWorkflowStore();
+    await store.loadWorkflow("wf-github-sort");
+
+    const patch = githubOperationChangePatch("updateIssue", "comments", "closed", "listIssues");
+    store.updateNode("gh-1", patch);
+
+    expect(store.nodes[0]?.data.githubOperation).toBe("updateIssue");
+    expect(store.nodes[0]?.data.githubState).toBe("");
+    expect(store.canUndo).toBe(true);
+
+    store.undo();
+    expect(store.nodes[0]?.data.githubOperation).toBe("listIssues");
+    expect(store.nodes[0]?.data.githubState).toBe("closed");
+    expect(store.canUndo).toBe(false);
+
+    // Ensure redo never pairs Edit Issue with the carried list state.
+    store.redo();
+    expect(store.nodes[0]?.data).not.toMatchObject({
+      githubOperation: "updateIssue",
+      githubState: "closed",
+    });
+  });
+});
+
+describe("githubStateForOperation", () => {
+  it.each(ALL_LIST_OPS)(
+    "resets every literal state when switching from %s to updateIssue",
+    (fromOperation) => {
+      for (const state of ["open", "closed", "all", "unknown"]) {
+        expect(githubStateForOperation("updateIssue", state, fromOperation)).toBe("");
+        expect(githubOperationChangePatch("updateIssue", undefined, state, fromOperation)).toEqual({
+          githubOperation: "updateIssue",
+          githubState: "",
+        });
+      }
+    },
+  );
+
+  it.each(ALL_LIST_OPS)(
+    "keeps dynamic $ expressions when switching from %s to updateIssue",
+    (fromOperation) => {
+      for (const state of ["$input.state", "  $input.state  "]) {
+        expect(githubStateForOperation("updateIssue", state, fromOperation)).toBe(state);
+        expect(githubOperationChangePatch("updateIssue", undefined, state, fromOperation)).toEqual({
+          githubOperation: "updateIssue",
+        });
+      }
+    },
+  );
+
+  it("preserves open and closed across Edit Issue -> Create Comment -> Edit Issue", () => {
+    for (const state of ["open", "closed"]) {
+      const toComment = githubOperationChangePatch("createComment", undefined, state, "updateIssue");
+      expect(toComment).toEqual({ githubOperation: "createComment" });
+
+      const backToEdit = githubOperationChangePatch("updateIssue", undefined, state, "createComment");
+      expect(backToEdit).toEqual({ githubOperation: "updateIssue" });
+      expect(githubStateForOperation("updateIssue", state, "createComment")).toBe(state);
+    }
+  });
+
+  it("preserves all across List Issues -> Get Repository -> List Issues", () => {
+    const toGetRepo = githubOperationChangePatch("getRepository", undefined, "all", "listIssues");
+    expect(toGetRepo).toEqual({ githubOperation: "getRepository" });
+
+    const backToList = githubOperationChangePatch("listIssues", undefined, "all", "getRepository");
+    expect(backToList).toEqual({ githubOperation: "listIssues" });
+    expect(githubStateForOperation("listIssues", "all", "getRepository")).toBe("all");
+  });
+
+  it("always clears literal all when entering updateIssue regardless of previous operation", () => {
+    for (const fromOperation of [
+      "createComment",
+      "getRepository",
+      "getIssue",
+      "updateIssue",
+      undefined,
+    ] as const) {
+      expect(githubStateForOperation("updateIssue", "all", fromOperation)).toBe("");
+      expect(githubOperationChangePatch("updateIssue", undefined, "all", fromOperation)).toEqual({
+        githubOperation: "updateIssue",
+        githubState: "",
+      });
+    }
+  });
+
+  it("preserves valid states and expressions across all five list operations", () => {
+    for (const operation of ALL_LIST_OPS) {
+      for (const state of ["open", "closed", "all", "$input.state"]) {
+        expect(githubStateForOperation(operation, state, "listIssues")).toBe(state);
+        expect(githubOperationChangePatch(operation, undefined, state, "listIssues")).toEqual({
+          githubOperation: operation,
+        });
+      }
+    }
+  });
+
+  it("leaves empty, undefined, and whitespace-only state untouched", () => {
+    for (const operation of ["updateIssue", "listPullRequests"] as const) {
+      expect(githubOperationChangePatch(operation, undefined, "", "listIssues")).toEqual({
+        githubOperation: operation,
+      });
+      expect(githubOperationChangePatch(operation, undefined, undefined, "listIssues")).toEqual({
+        githubOperation: operation,
+      });
+      expect(githubOperationChangePatch(operation, undefined, "   ", "listIssues")).toEqual({
+        githubOperation: operation,
+      });
+    }
+  });
+
+  it("clears unrecognized literal values on list operations", () => {
+    expect(githubOperationChangePatch("listIssues", undefined, "unknown", "getRepository")).toEqual({
+      githubOperation: "listIssues",
+      githubState: "",
     });
   });
 });

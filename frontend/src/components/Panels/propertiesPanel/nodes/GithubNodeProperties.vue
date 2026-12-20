@@ -70,11 +70,15 @@ function onOperationChange(value: string | undefined): void {
   const patch = githubOperationChangePatch(
     value as NodeData["githubOperation"],
     node.data.githubSort,
+    node.data.githubState,
+    node.data.githubOperation,
   );
   const unchangedOperation = Object.is(node.data.githubOperation, patch.githubOperation);
   const unchangedSort =
     !("githubSort" in patch) || Object.is(node.data.githubSort, patch.githubSort);
-  if (unchangedOperation && unchangedSort) return;
+  const unchangedState =
+    !("githubState" in patch) || Object.is(node.data.githubState, patch.githubState);
+  if (unchangedOperation && unchangedSort && unchangedState) return;
   workflowStore.updateNode(node.id, patch);
 }
 </script>
@@ -238,8 +242,10 @@ function onOperationChange(value: string | undefined): void {
             />
           </div>
           <Select
+            data-testid="github-state"
             :model-value="selectedNode.data.githubOperation === 'updateIssue' ? (selectedNode.data.githubState ?? '') : (selectedNode.data.githubState || 'open')"
             :options="selectedNode.data.githubOperation === 'updateIssue' ? githubUpdateIssueStateOptions : githubStateOptions"
+            placeholder=""
             @update:model-value="updateNodeData('githubState', $event)"
           />
         </div>
