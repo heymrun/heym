@@ -78,6 +78,7 @@ class ChatFileTools:
             include_clear=True,
             include_create=True,
             on_mount=self._audit_mounts,
+            conversation_id=conversation_id,
         )
 
     @staticmethod
@@ -288,7 +289,7 @@ def _summary(name: str, result: dict[str, Any]) -> str:
         return f"{label} · {int(result.get('total_chars') or 0):,} characters"
     if name == CREATE_FILE_TOOL:
         file = result.get("file") or {}
-        return f"{file.get('name')} saved to Drive"
+        return f"{file.get('name')} {'updated in' if file.get('replaced') else 'saved to'} Drive"
     if name == LIST_FILES_TOOL:
         return f"{result.get('total', 0)} Drive files"
     if name == INSPECT_FILE_TOOL:

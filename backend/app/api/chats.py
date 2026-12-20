@@ -86,6 +86,7 @@ from app.services.chat_access import (
 )
 from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS, stored_attachments
 from app.services.chat_build_mode import BuildRequest
+from app.services.chat_cleanup import AskedReply, saved_workflow_ids
 from app.services.chat_eval_mode import EVAL_SUITE_SAVED_EVENT
 from app.services.chat_history import INTERRUPTED_TURN_INSTRUCTIONS, messages_for_chat_turn
 from app.services.chat_history_search import (
@@ -203,6 +204,9 @@ class ChatTurn:
     author_id: uuid.UUID | None = None
     # Regenerate: the latest reply this turn answers again, as a new version of it.
     regenerate_of: uuid.UUID | None = None
+    # Off for A2A and the Heym node: an unasked cleanup question would leave a finished task
+    # waiting for an answer.
+    offer_cleanup: bool = True
 
 
 @dataclass(frozen=True)
@@ -304,6 +308,17 @@ def _queued_message_response(item: DashboardChatQueueItem) -> QueuedMessageRespo
 
 def _message_response(message: DashboardMessage) -> MessageResponse:
     return MessageResponse.model_validate(message)
+
+
+def _asked_before(messages: Sequence[DashboardMessage]) -> AskedReply:
+    """What the reply right before the latest user message asked to delete, if anything."""
+    for index in range(len(messages) - 1, 0, -1):
+        if messages[index].role == "user":
+            before = messages[index - 1]
+            if before.role == "assistant":
+                return AskedReply.of(before.content, before.tool_calls)
+            break
+    return AskedReply()
 
 
 def _has_clarify_block(content: str) -> bool:
@@ -813,6 +828,11 @@ async def _run_chat_turn(
                         message.content for message in all_messages if message.role == "user"
                     ),
                     team_id=conversation_row.team_id if conversation_row is not None else None,
+                    saved_workflow_ids=saved_workflow_ids(
+                        message.content for message in all_messages if message.role == "assistant"
+                    ),
+                    asked=_asked_before(all_messages),
+                    offer_cleanup=turn.offer_cleanup,
                 )
             files = ChatFileTools(
                 user=user,
@@ -845,6 +865,11 @@ async def _run_chat_turn(
             if workspace_block:
                 parts = replace(
                     parts, full_system_prompt=parts.full_system_prompt + workspace_block
+                )
+            if build is not None:
+                parts = replace(
+                    parts,
+                    full_system_prompt=parts.full_system_prompt + await build.context_block(),
                 )
             work = await ChatWorkTools.load(db, user, conversation_id=conv_uuid)
             if work is not None:
@@ -1516,6 +1541,7 @@ async def run_agent_chat_turn(
         credential_form=credential_form,
         on_event=on_event,
         a2a_task_id=a2a_task_id,
+        offer_cleanup=source == MCP_CONVERSATION_SOURCE,
     )
     await registry.create_task(conv_id)
     if provisional != DEFAULT_CONVERSATION_TITLE:

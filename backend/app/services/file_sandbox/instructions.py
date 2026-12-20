@@ -50,6 +50,10 @@ to answer it; work with workflows only when the user asks for one.
 `images` (Drive ids or names: attached photos to one PDF is `images` alone). Use `run_python` \
 only when the content has to be computed first, then pass the result to `create_file`. Give \
 the user the link that comes back, and do not paste the file's content again.
+- File names: when you change or fix a file made in this conversation, use exactly the same \
+name. The new version replaces it, its link stays the same, and the result says `replaced`. \
+Give different content a name of its own, also charts and exports: never reuse a generic name \
+such as `chart.png` for another chart.
 - Reading a web page: call `load_url` with the address. It returns the page's visible text, \
 and `saved_path` keeps the whole page (under `/input/web/`) for the rest of the conversation: \
 pass it to `create_file` as `source` to turn the page into a file without repeating the text. \

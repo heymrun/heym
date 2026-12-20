@@ -239,6 +239,9 @@ class RunChatTurnBuildTests(unittest.IsolatedAsyncioTestCase):
                 sessions[-1]["workflows"] = workflows
                 return "\n## Build mode\n"
 
+            async def context_block(self) -> str:
+                return "\n## Made in this conversation\n"
+
         stream_kwargs: dict[str, Any] = {}
 
         async def fake_stream(*args: Any, **kwargs: Any) -> Any:
@@ -279,7 +282,13 @@ class RunChatTurnBuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sessions[0]["llm_session_id"], conv_id)
         self.assertEqual(sessions[0]["request"], BuildRequest())
         self.assertIsInstance(stream_kwargs["build"], FakeSession)
-        self.assertTrue(stream_kwargs["system_prompt"].endswith("## Build mode\n"))
+        # What changes during a conversation goes last, after the cached build instructions.
+        self.assertTrue(
+            stream_kwargs["system_prompt"].endswith(
+                "## Build mode\n\n## Made in this conversation\n"
+            )
+        )
+        self.assertTrue(sessions[0]["offer_cleanup"])
         self.assertEqual(stream_kwargs["system_prompt_parts"].build_block, "\n## Build mode\n")
         assemble.assert_awaited_once()
         self.assertEqual(

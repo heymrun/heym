@@ -75,6 +75,7 @@ When it is on, `heym_chat` appears in `tools/list` alongside your workflow tools
 
 - Build a workflow, test-run it with sample inputs, fix it, and finish when a run passes (see [Build mode](#build-mode))
 - Inspect and run your existing workflows
+- Delete workflows and Drive files you own, after you confirm (see [Cleaning up](#cleaning-up))
 - Report analytics, recent executions, and upcoming cron schedules
 - Explain where workflows fail and why they are slow: the workflows that ran most, failed most and are slowest, and the node types with the most time, errors and calls, over the last 1, 3 or 6 hours, 24 hours, 7 or 30 days, or all time
 - Report the run history of one workflow: how many times it ran, status counts, when it ran, and on request the inputs, outputs, and per-node errors of a single run
@@ -91,7 +92,7 @@ When it is on, `heym_chat` appears in `tools/list` alongside your workflow tools
 
 Capabilities added to the Chat tab later become available through `heym_chat` automatically — there is no per-capability toggle to keep in sync.
 
-These capabilities run inside `heym_chat`: `tools/list` shows `heym_chat` and your workflow tools, never the chat's internal tools such as the eval suite ones. The [memory tools](#memory-tools-get_user_memory-and-set_user_memory) are the one exception: `heym_chat` uses them too, and the default server also lists them on their own.
+These capabilities run inside `heym_chat`: `tools/list` shows `heym_chat` and your workflow tools, never the chat's internal tools such as the eval suite or delete ones. The [memory tools](#memory-tools-get_user_memory-and-set_user_memory) are the one exception: `heym_chat` uses them too, and the default server also lists them on their own.
 
 ### Build mode
 
@@ -101,7 +102,7 @@ When a call creates or edits a workflow, the reply lists each one with its full 
 
 - Test runs are real runs. Their side effects happen, and they appear in the workflow's run history like any other run.
 - Saves take the editor's path: a change to the graph keeps the previous graph in the workflow's Edit History.
-- To change a workflow it built earlier, continue the thread with the same `conversation_id`. The assistant updates that workflow instead of creating a new one, and it only changes workflows you can edit.
+- To change a workflow it built earlier, continue the thread with the same `conversation_id`. The assistant updates that workflow instead of creating a new one, and it only changes workflows you can edit. Without a `conversation_id` it looks for a workflow of yours with the same name first, and updates it when it does the same job.
 - When the five test runs are used up, the assistant stops and explains what still fails.
 
 `heym_chat` can inspect your tables and rows, create tables, add or remove columns, and insert, update or delete rows. Give it a table name, UUID or DataTable link, for example: “Add two string columns, name and surname, to `https://heym.example/?tab=datatable/<table-id>`.” It changes the table directly and preserves existing columns and values when adding columns.
@@ -122,6 +123,12 @@ How the page reaches you depends on the client:
 | Anything else | The result carries the link and asks the client to call `heym_chat` again with `wait_for_credential_form`. That call waits up to five minutes while you fill in the form, then continues the conversation. If the client does not wait, save the form and reply with the same `conversation_id`; the next call knows the form was saved and which credential it created. |
 
 The page only opens for the Heym account that started the request, so a forwarded link is useless to anyone else. A form stays open for 24 hours, and you can decline it from the page. Once you save or decline it, the step in the Chat tab conversation shows the result.
+
+### Cleaning up
+
+Ask `heym_chat` to delete copies, test workflows or Drive files you no longer need. It also offers this when a build leaves a test version behind. Nothing is deleted in that call: the result lists the items as a question. Reply with your choice and the same `conversation_id`, and the assistant deletes only those. See [Chat › Cleaning Up Copies](./chat-tab.md#cleaning-up-copies) for what the question shows and what cannot be deleted.
+
+The answer comes from your MCP client. Check that it shows you the question instead of answering for you. Tasks sent over [A2A](../reference/a2a.md) and messages from the [Heym node](../nodes/heym-node.md) can ask for a deletion, but the assistant never offers one there, so a finished task does not wait for an answer.
 
 ### Agent memory
 

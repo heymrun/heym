@@ -1641,6 +1641,11 @@ async def get_workflows_for_user_with_inputs(
                 "description": w.description,
                 "input_fields": [f.model_dump(by_alias=True) for f in input_fields],
                 "output_node": output_node.model_dump() if output_node else None,
+                # Which copy is the user's own and current; the prompt's list leaves these out.
+                "kind": w.kind,
+                "owned": w.owner_id == user_id,
+                "created_at": w.created_at.isoformat() if w.created_at else None,
+                "updated_at": w.updated_at.isoformat() if w.updated_at else None,
             }
         )
     return out
@@ -4022,6 +4027,11 @@ async def stream_dashboard_chat(
                 if msg.content:
                     response_parts.append(msg.content)
                     yield f"data: {json.dumps({'type': 'content', 'text': msg.content})}\n\n"
+                if build is not None:
+                    question = await build.closing_question("".join(response_parts))
+                    if question:
+                        response_parts.append(question)
+                        yield f"data: {json.dumps({'type': 'content', 'text': question})}\n\n"
                 final_text = "".join(response_parts)
                 total_elapsed_ms = (time.time() - start_time) * 1000
                 tool_steps_ms = sum(s.get("execution_time_ms", 0) for s in run_steps)
@@ -5696,6 +5706,8 @@ async def stream_dashboard_chat(
                 return
             if finished_summary is not None:
                 # finish ends the turn: its summary is the reply, the Verified card shows it.
+                if build is not None:
+                    finished_summary += await build.closing_question(finished_summary)
                 response_parts.append(finished_summary)
                 yield f"data: {json.dumps({'type': 'content', 'text': finished_summary})}\n\n"
                 elapsed_ms = (time.time() - start_time) * 1000

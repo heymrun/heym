@@ -15,6 +15,9 @@ from sqlalchemy import event
 from app.db.models import GeneratedFile
 
 SESSION_KEY = "session_id"
+# A file Chat's own file tools saved. Not `session_id`: Heym Work shares every file that carries a
+# Space conversation there with the Space's team.
+CHAT_CONVERSATION_KEY = "chat_conversation_id"
 _session: ContextVar[str | None] = ContextVar("generated_file_session", default=None)
 
 
