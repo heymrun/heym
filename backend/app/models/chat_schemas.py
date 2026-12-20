@@ -45,7 +45,9 @@ class ConversationUpdate(BaseModel):
 
 
 class ConversationFork(BaseModel):
-    through_message_id: uuid.UUID
+    # The last message to copy. Null copies none: an empty conversation with the source's
+    # owner, team and instructions. It has no default, so leaving it out stays an error.
+    through_message_id: uuid.UUID | None
 
 
 class InstructionsDraftRequest(BaseModel):
@@ -102,8 +104,9 @@ class ConversationListResponse(BaseModel):
 
 class ConversationForkResponse(BaseModel):
     conversation: ConversationResponse
-    # The copy of the message the fork went through, for the edit that follows.
-    edited_message_id: uuid.UUID
+    # The copy of the message the fork went through, for the edit that follows; null for an
+    # empty fork.
+    edited_message_id: uuid.UUID | None
 
 
 ToolCallStatus = Literal[

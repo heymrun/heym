@@ -5,7 +5,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from threading import Event
@@ -79,7 +79,11 @@ from app.models.chat_schemas import (
 )
 from app.services import chat_task_registry as registry
 from app.services.board_access import reachable_board_ids
-from app.services.chat_access import SPACE_CONVERSATION_SOURCE, conversation_access_clause
+from app.services.chat_access import (
+    SPACE_CONVERSATION_SOURCE,
+    conversation_access_clause,
+    conversation_delete_clause,
+)
 from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS, stored_attachments
 from app.services.chat_build_mode import BuildRequest
 from app.services.chat_eval_mode import EVAL_SUITE_SAVED_EVENT
@@ -439,14 +443,12 @@ async def _get_conversation_or_404(
     db: AsyncSession,
     *,
     for_update: bool = False,
-    owner_only: bool = False,
+    for_delete: bool = False,
 ) -> DashboardConversation:
-    """A conversation the user may open; `owner_only` for deleting it."""
+    """A conversation the user may open; with `for_delete`, one they may delete."""
     query = select(DashboardConversation).where(
         DashboardConversation.id == conversation_id,
-        DashboardConversation.user_id == user_id
-        if owner_only
-        else conversation_access_clause(user_id),
+        conversation_delete_clause(user_id) if for_delete else conversation_access_clause(user_id),
     )
     if for_update:
         query = query.with_for_update()
@@ -1970,7 +1972,8 @@ async def fork_conversation(
 
     The copy keeps the owner, team, source, title and instructions, so an edit of a user
     message can continue there with `edit_message_id`, or the conversation can go on from a
-    reply, while the original stays as it was.
+    reply, while the original stays as it was. Without a message the copy starts empty. It
+    also keeps who forked it, who may delete it like its owner.
     """
     source = await _get_conversation_or_404(conversation_id, current_user.id, db)
     rows = (
@@ -1984,14 +1987,18 @@ async def fork_conversation(
         .scalars()
         .all()
     )
-    through = next(
-        (index for index, row in enumerate(rows) if row.id == body.through_message_id), None
-    )
-    if through is None or rows[through].role not in FORK_POINT_ROLES:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=EDIT_NOT_FOUND)
+    copied: Sequence[DashboardMessage] = []
+    if body.through_message_id is not None:
+        through = next(
+            (index for index, row in enumerate(rows) if row.id == body.through_message_id), None
+        )
+        if through is None or rows[through].role not in FORK_POINT_ROLES:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=EDIT_NOT_FOUND)
+        copied = rows[: through + 1]
     fork = DashboardConversation(
         id=uuid.uuid4(),
         user_id=source.user_id,
+        started_by_user_id=current_user.id,
         title=source.title,
         source=source.source,
         team_id=source.team_id,
@@ -2001,8 +2008,8 @@ async def fork_conversation(
     )
     db.add(fork)
     await db.flush()
-    edited_copy_id = uuid.uuid4()
-    for row in rows[: through + 1]:
+    edited_copy_id = uuid.uuid4() if copied else None
+    for row in copied:
         db.add(
             DashboardMessage(
                 id=edited_copy_id if row.id == body.through_message_id else uuid.uuid4(),
@@ -2029,11 +2036,13 @@ async def delete_conversation(
 ) -> None:
     """Delete a conversation, its messages and the chat workspace of everyone who wrote in it.
 
+    Its owner may, and so may the person who forked it while they can still open it.
+
     A running reply stops first, with the workflow test run it started. Workflows, eval
     suites, pages and Drive files it saved stay, and so does run history.
     """
     conversation = await _get_conversation_or_404(
-        conversation_id, current_user.id, db, owner_only=True
+        conversation_id, current_user.id, db, for_delete=True
     )
     await _stop_turn_before_delete(str(conversation_id))
     authors = await db.execute(

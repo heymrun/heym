@@ -1,4 +1,7 @@
-"""A team conversation: members chat in it, only the owner manages it, outsiders get 404."""
+"""A team conversation: members chat in it, only the owner manages it, outsiders get 404.
+
+A member deletes only the fork they started, and only while they are on the team.
+"""
 
 import unittest
 import uuid
@@ -11,7 +14,7 @@ from sqlalchemy.pool import NullPool
 from app.api import chats
 from app.config import settings
 from app.db.models import DashboardConversation, Team, TeamMember, User
-from app.models.chat_schemas import ConversationCreate, ConversationUpdate
+from app.models.chat_schemas import ConversationCreate, ConversationFork, ConversationUpdate
 
 
 class TeamConversationAccessTests(unittest.IsolatedAsyncioTestCase):
@@ -107,6 +110,53 @@ class TeamConversationAccessTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as raised:
                 await call
             self.assertEqual(raised.exception.status_code, 404)
+
+    async def _fork(self, user: User) -> uuid.UUID:
+        fork = await chats.fork_conversation(
+            self.conversation_id, ConversationFork(through_message_id=None), user, self.db
+        )
+        return fork.conversation.id
+
+    async def _assert_not_deletable(self, conversation_id: uuid.UUID, user: User) -> None:
+        with self.assertRaises(HTTPException) as raised:
+            await chats.delete_conversation(conversation_id, user, self.db)
+        self.assertEqual(raised.exception.status_code, 404)
+        kept = await self.db.scalar(
+            select(DashboardConversation.id).where(DashboardConversation.id == conversation_id)
+        )
+        self.assertEqual(kept, conversation_id)
+
+    async def test_a_member_deletes_the_fork_they_started_and_not_its_source(self) -> None:
+        fork_id = await self._fork(self.member)
+        await chats.delete_conversation(fork_id, self.member, self.db)
+        left = await self.db.execute(
+            select(DashboardConversation.id).where(
+                DashboardConversation.id.in_([fork_id, self.conversation_id])
+            )
+        )
+        self.assertEqual(left.scalars().all(), [self.conversation_id])
+        await self._assert_not_deletable(self.conversation_id, self.member)
+
+    async def test_a_fork_someone_else_started_is_not_a_members_to_delete(self) -> None:
+        await self._assert_not_deletable(await self._fork(self.owner), self.member)
+        await self._assert_not_deletable(await self._fork(self.member), self.outsider)
+
+    async def test_the_owner_deletes_a_members_fork(self) -> None:
+        fork_id = await self._fork(self.member)
+        await chats.delete_conversation(fork_id, self.owner, self.db)
+        self.assertIsNone(
+            await self.db.scalar(
+                select(DashboardConversation.id).where(DashboardConversation.id == fork_id)
+            )
+        )
+
+    async def test_a_starter_who_left_the_team_cannot_delete_their_fork(self) -> None:
+        fork_id = await self._fork(self.member)
+        await self.db.execute(
+            TeamMember.__table__.delete().where(TeamMember.user_id == self.member.id)
+        )
+        await self.db.commit()
+        await self._assert_not_deletable(fork_id, self.member)
 
     async def test_member_changes_title_and_instructions(self) -> None:
         await chats.update_conversation(

@@ -2425,6 +2425,13 @@ class DashboardConversation(Base):
     # tool), "a2a" (an A2A client), "workflow" (a Heym node's Send Chat Message) or
     # "workflow_temp" (the same without chat history: never listed, deleted after its turn).
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="chat")
+    # Who forked it. A fork keeps its source's owner, so a team member's fork belongs to
+    # someone else; its starter may still delete it. Null for a conversation nobody forked.
+    started_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_dashboard_conversations_started_by"),
+        nullable=True,
+    )
     # The app or MCP client that started it: "work" (Heym Work), "claude" or "chatgpt".
     # Null for Heym's own Chat tab, other clients and conversations from before it was kept.
     client: Mapped[str | None] = mapped_column(String(32), nullable=True)

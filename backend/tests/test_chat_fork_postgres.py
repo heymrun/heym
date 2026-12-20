@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -141,6 +142,25 @@ class ForkTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(copied[1].id, result.edited_message_id)
         self.assertIsNone(messages_from_edit(copied, result.edited_message_id))
+
+    async def test_a_fork_through_no_message_starts_empty_with_the_same_owner(self) -> None:
+        result = await chats.fork_conversation(
+            self.conversation.id, ConversationFork(through_message_id=None), self.member, self.db
+        )
+        self.assertIsNone(result.edited_message_id)
+        fork = await self.db.get(DashboardConversation, result.conversation.id)
+        self.assertEqual(
+            (fork.user_id, fork.started_by_user_id, fork.team_id, fork.source, fork.instructions),
+            (self.owner.id, self.member.id, self.team.id, "space", "Space rules"),
+        )
+        copied = await self.db.execute(
+            select(DashboardMessage.id).where(DashboardMessage.conversation_id == fork.id)
+        )
+        self.assertEqual(copied.scalars().all(), [])
+
+    def test_leaving_the_message_out_is_refused(self) -> None:
+        with self.assertRaises(ValidationError):
+            ConversationFork()
 
     async def test_an_unknown_message_is_no_fork_point(self) -> None:
         with self.assertRaises(HTTPException) as raised:
