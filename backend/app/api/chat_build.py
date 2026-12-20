@@ -281,6 +281,7 @@ class ChatBuildSession:
         credential_form: CredentialFormTool | None = None,
         conversation_id: uuid.UUID | None = None,
         earlier_skill_names: Sequence[str] = (),
+        team_id: uuid.UUID | None = None,
     ) -> None:
         self.db = db
         self.user = user
@@ -294,6 +295,8 @@ class ChatBuildSession:
         self.llm_session_id = llm_session_id or str(uuid.uuid4())
         self.attachments = list(attachments)
         self.conversation_id = conversation_id
+        # The team the conversation is shared with; a dashboard the turn creates is shared too.
+        self.team_id = team_id
         # MCP turns: credentials are created on a Heym page, never in the chat.
         self.credential_form = credential_form
         self.progress = BuildProgress(workflow_id=request.target_workflow_id)

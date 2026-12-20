@@ -5543,6 +5543,7 @@ async def stream_dashboard_chat(
                         args,
                         public_base_url,
                         can_build=_can_build_dashboards(build),
+                        team_id=build.team_id if build is not None else None,
                     )
                     result = json.dumps(dashboard_result)
                     step_ms = round((time.time() - step_start) * 1000, 2)

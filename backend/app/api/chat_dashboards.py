@@ -30,7 +30,15 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.workflows import get_workflow_for_user
-from app.db.models import Dashboard, DashboardWidget, User, Workflow
+from app.db.models import (
+    Dashboard,
+    DashboardTeamShare,
+    DashboardWidget,
+    Team,
+    TeamMember,
+    User,
+    Workflow,
+)
 from app.models.dashboard_schemas import (
     WIDGET_TITLE_MAX_LENGTH,
     DashboardCreateRequest,
@@ -493,16 +501,38 @@ async def create_dashboard_for_chat(
     public_base_url: str,
     *,
     can_build: bool,
+    team_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    """Create an empty dashboard the user owns, as the Dashboard tab's New dashboard does."""
+    """Create an empty dashboard the user owns, as the Dashboard tab's New dashboard does.
+
+    One made in a team's conversation (``team_id``, Heym Work's Spaces) starts shared with that
+    team to view. Write access would let the team change what runs with the owner's
+    credentials, so only the owner gives it, in the dashboard's Share settings.
+    """
     if not can_build:
         return {"error": CREATE_NEEDS_BUILD_ERROR}
     try:
         name = DashboardCreateRequest(name=_text_arg(args.get("name"))).name
     except ValidationError:
         return {"error": "name must be a short, non-empty dashboard name (at most 255 characters)"}
+    team = (
+        await db.scalar(
+            select(Team)
+            .join(TeamMember, TeamMember.team_id == Team.id)
+            .where(Team.id == team_id, TeamMember.user_id == user.id)
+        )
+        if team_id is not None
+        else None
+    )
     dashboard = Dashboard(owner_id=user.id, name=name)
     db.add(dashboard)
+    if team is not None:
+        await db.flush()
+        db.add(
+            DashboardTeamShare(
+                dashboard_id=dashboard.id, team_id=team.id, permission=PERMISSION_READ
+            )
+        )
     await db.commit()
     await db.refresh(dashboard)
     audit(
@@ -513,7 +543,7 @@ async def create_dashboard_for_chat(
         target_name=dashboard.name,
         source="chat",
     )
-    return {
+    result: dict[str, Any] = {
         "created": True,
         "dashboard": _dashboard_ref(dashboard, public_base_url),
         "next_step": (
@@ -521,6 +551,24 @@ async def create_dashboard_for_chat(
             "at once) or add_dashboard_widget with an existing workflow_id, then link its url."
         ),
     }
+    if team is not None:
+        audit(
+            action="dashboard.team_share_add",
+            actor=user,
+            target_type="dashboard",
+            target_id=dashboard.id,
+            target_name=dashboard.name,
+            team_id=team.id,
+            team_name=team.name,
+            permission=PERMISSION_READ,
+            source="chat",
+        )
+        result["shared_with_team"] = {"name": team.name, "permission": PERMISSION_READ}
+        result["next_step"] += (
+            " Tell the user that their team can view it, and that they can change that in its "
+            "Share settings."
+        )
+    return result
 
 
 async def add_dashboard_widget_for_chat(
@@ -751,16 +799,19 @@ async def call_dashboard_tool(
     public_base_url: str,
     *,
     can_build: bool,
+    team_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """Run one dashboard tool and return its result.
 
     ``can_build`` says whether the turn can save workflows, which filling an empty widget and
-    creating a dashboard need.
+    creating a dashboard need. ``team_id`` is the team the conversation is shared with.
     """
     if name == LIST_DASHBOARDS_TOOL:
         return await list_dashboards_for_chat(db, user, args, public_base_url)
     if name == CREATE_DASHBOARD_TOOL:
-        return await create_dashboard_for_chat(db, user, args, public_base_url, can_build=can_build)
+        return await create_dashboard_for_chat(
+            db, user, args, public_base_url, can_build=can_build, team_id=team_id
+        )
     if name == RENAME_DASHBOARD_WIDGET_TOOL:
         return await rename_dashboard_widget_for_chat(db, user, args, public_base_url)
     if name == DELETE_DASHBOARD_WIDGET_TOOL:

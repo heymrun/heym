@@ -812,6 +812,7 @@ async def _run_chat_turn(
                     earlier_skill_names=conversation_skill_names(
                         message.content for message in all_messages if message.role == "user"
                     ),
+                    team_id=conversation_row.team_id if conversation_row is not None else None,
                 )
             files = ChatFileTools(
                 user=user,

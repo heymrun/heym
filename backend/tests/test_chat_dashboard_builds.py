@@ -901,9 +901,19 @@ class TestBuildToolDispatch(unittest.IsolatedAsyncioTestCase):
             MagicMock(choices=[MagicMock(message=final_message)], usage=usage),
         ]
         result = {"created": True, "dashboard": {"id": "d7", "name": "Ops", "url": "u"}}
+        team_id = uuid.uuid4()
+        build = SimpleNamespace(
+            request=SimpleNamespace(skill_only=False, target_workflow_id=None),
+            llm_session_id="conv-9",
+            team_id=team_id,
+            handles=lambda _name: False,
+            tools=lambda tools: tools,
+        )
         with (
             patch.object(ai_assistant, "record_run_history"),
-            patch.object(ai_assistant, "call_dashboard_tool", AsyncMock(return_value=result)),
+            patch.object(
+                ai_assistant, "call_dashboard_tool", AsyncMock(return_value=result)
+            ) as call_tool,
         ):
             chunks = [
                 chunk
@@ -916,8 +926,14 @@ class TestBuildToolDispatch(unittest.IsolatedAsyncioTestCase):
                     user,
                     "OpenAI",
                     BASE_URL,
+                    build=build,
                 )
             ]
+        # The page is shared with the team the conversation belongs to.
+        self.assertEqual(
+            (call_tool.await_args.kwargs["can_build"], call_tool.await_args.kwargs["team_id"]),
+            (True, team_id),
+        )
         events = [
             json.loads(c[6:]) for c in chunks if c.startswith("data: ") and '"dashboard"' in c
         ]

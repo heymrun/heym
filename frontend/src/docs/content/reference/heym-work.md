@@ -83,6 +83,7 @@ Heym Work's Spaces give a team one shared conversation with one AI agent. The co
 - **Agent memory opens from the Space.** Heym Work shows an agent's memory graph with the same dialog as Heym's editor, over Heym's memory API, so Heym checks access to the workflow and writes each change to the [audit log](./audit.md).
 - **The model can write the instructions.** While a Space is set up, the chosen model writes its instructions from the Space's name, description and team. The call shows in [Traces](../tabs/traces-tab.md) like any other model call.
 - **Spend is counted per conversation.** Every model call stores its chat session, so Heym Work adds up a Space's spend from its conversation and the runs it started.
+- **Pages are shared with the team.** A page someone asks for in a Space is theirs, and the Space's team can view it from the start. Only its owner changes that, in the page's sharing settings: give **Write** only to people you would let edit your workflows, since widgets run with the owner's credentials. See [Dashboard](../tabs/dashboard-tab.md#sharing).
 - **Files remember their conversation.** A file a workflow saves during a run a chat turn started stores that conversation, so a Space lists the files its conversation made.
 
 ## Security Model
