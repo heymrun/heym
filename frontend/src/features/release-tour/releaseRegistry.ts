@@ -32,10 +32,10 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
       title: "Turn past runs into test cases",
       blocks: [{
         type: "prose",
-        markdown: "In a Prompt Suite, choose **Import from History** to review recorded inputs and replies from an LLM or Agent node. Select examples and edit the expected answers before comparing models.",
+        markdown: "In a Prompt Suite, choose **Import from History** to review recorded inputs and replies from an LLM or Agent node. Select examples and edit the expected answers before comparing models. To start a new suite, use the **+** button at the bottom right of Evals.",
       }],
       tour: {
-        description: "Build a Prompt Suite from workflow examples you already have.",
+        description: "Build a Prompt Suite from workflow examples you already have. The + button at the bottom right starts a new suite.",
         useCases: ["Save a tricky support question", "Check a prompt change against past replies", "Review cases that used tools"],
         tourVisual: "prompt-history",
         docTarget: { categoryId: "tabs", slug: "evals-tab", title: "Evals" },
