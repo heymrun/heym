@@ -5,6 +5,7 @@ import WorkspaceShell from "@/components/Layout/WorkspaceShell.vue";
 import ExecutionHistoryAllDialog from "@/components/Panels/ExecutionHistoryAllDialog.vue";
 import AgentSuitePanel from "@/components/Evals/AgentSuite/AgentSuitePanel.vue";
 import EvalsLeftPanel from "@/components/Evals/EvalsLeftPanel.vue";
+import EvalsNewSuiteFab from "@/components/Evals/EvalsNewSuiteFab.vue";
 import EvalsResultsPanel from "@/components/Evals/EvalsResultsPanel.vue";
 import EvalsSuiteBar from "@/components/Evals/EvalsSuiteBar.vue";
 import EvalsTestCasesPanel from "@/components/Evals/EvalsTestCasesPanel.vue";
@@ -442,7 +443,6 @@ onUnmounted(() => {
             @select="selectSuite"
             @delete="deleteSuite"
             @edit="switchToEditor"
-            @create="createSuiteOfType"
           />
           <div
             v-if="loading"
@@ -556,6 +556,11 @@ onUnmounted(() => {
           </div>
         </div>
       </main>
+
+      <EvalsNewSuiteFab
+        v-if="suites.length > 0 && !agentDraft"
+        @create="createSuiteOfType"
+      />
 
       <ExecutionHistoryAllDialog
         :open="historyOpen"
