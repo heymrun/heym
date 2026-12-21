@@ -886,7 +886,7 @@ wheels = [
 
 [[package]]
 name = "heym-backend"
-version = "0.0.190"
+version = "0.0.191"
 source = { editable = "." }
 dependencies = [
     { name = "aio-pika" },
