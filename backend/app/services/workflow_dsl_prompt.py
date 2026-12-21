@@ -5954,8 +5954,7 @@ Rules:
   from the latest log before requesting the next run, then summarize them after the last run.
 - Never answer `done` when the latest run failed or returned the wrong output, unless
   that failure is exactly what the user asked for.
-- To fix the workflow, change only what the log shows is wrong, and return the complete
-  workflow JSON (all nodes and edges).
+- To fix the workflow, change only what the log shows is wrong.
 - When you cannot continue without the user (missing information, a credential to create
   or update, a data table to pick or create, a knowledge base, a decision), use a `heym-clarify` block. The
   loop resumes after the answers.

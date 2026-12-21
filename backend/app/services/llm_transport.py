@@ -592,8 +592,25 @@ class ResponsesTransport:
         opts: RequestOpts,
     ) -> TurnResult:
         kwargs = self.build_kwargs(model=model, history=history, tools=tools, opts=opts)
+        return self.to_turn(self._send(client, kwargs))
+
+    def stream(
+        self,
+        *,
+        client: Any,
+        model: str,
+        history: ResponsesHistory,
+        tools: list[dict[str, Any]] | None,
+        opts: RequestOpts,
+    ) -> Any:
+        """The same request, answered as the API's event stream."""
+        kwargs = self.build_kwargs(model=model, history=history, tools=tools, opts=opts)
+        return self._send(client, {**kwargs, "stream": True})
+
+    @staticmethod
+    def _send(client: Any, kwargs: dict[str, Any]) -> Any:
         try:
-            response = client.responses.create(**kwargs)
+            return client.responses.create(**kwargs)
         except Exception as exc:
             status = getattr(exc, "status_code", None)
             if (
@@ -607,7 +624,6 @@ class ResponsesTransport:
                     f'Responses API" on this node, or switch to a credential that supports it.'
                 ) from exc
             raise
-        return self.to_turn(response)
 
     @staticmethod
     def _item_get(item: Any, key: str, default: Any = None) -> Any:

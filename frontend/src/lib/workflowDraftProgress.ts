@@ -4,6 +4,8 @@
  * `workflow_draft_message` (backend/app/services/chat_progress.py) so Chat and the canvas agree.
  */
 
+import { WORKFLOW_PATCH_FENCE } from "@/lib/workflowPatch";
+
 const SHOWN_NODE_LABELS = 3;
 const NAME_PATTERN = /"name"\s*:\s*"((?:[^"\\]|\\.)*)"/;
 
@@ -89,8 +91,18 @@ export function workflowDraftMessage(text: string): string {
   return `Writing ${subject} · ${count} (${shown})`;
 }
 
-/** The line for a streaming assistant reply, once it has started a workflow JSON block. */
+/** `Writing the changes · 3 so far` once a reply has started a change block. */
+function patchDraftMessage(content: string): string | null {
+  const start = content.indexOf(WORKFLOW_PATCH_FENCE);
+  if (start < 0) return null;
+  const count = content.slice(start).match(/"op"\s*:\s*"/g)?.length ?? 0;
+  return count > 0 ? `Writing the changes · ${count} so far` : "Writing the changes";
+}
+
+/** The line for a streaming assistant reply, once it has started a workflow JSON or change block. */
 export function streamingWorkflowProgress(content: string): string | null {
+  const patch = patchDraftMessage(content);
+  if (patch) return patch;
   const fence = content.indexOf("```json");
   if (fence < 0) return null;
   return workflowDraftMessage(content.slice(fence));

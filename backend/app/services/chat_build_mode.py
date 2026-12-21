@@ -1,7 +1,8 @@
 """Chat build mode: the rules of one build turn, without database or model access.
 
-In build mode the dashboard chat saves a workflow with `save_workflow`, runs it with
-`run_workflow_test`, fixes it and ends with `finish` (Spec 2, 8.1). This module holds what
+In build mode the dashboard chat saves a workflow with `save_workflow`, changes parts of it
+with `patch_workflow`, runs it with `run_workflow_test`, fixes it and ends with `finish`
+(Spec 2, 8.1). This module holds what
 those tools share: the test budget, the progress of the turn, the bounded run report and
 the instructions added to the system prompt. `app/api/chat_build.py` runs the tools.
 """
@@ -15,10 +16,13 @@ from typing import Any
 MAX_BUILD_TEST_RUNS = 5
 
 SAVE_WORKFLOW_TOOL = "save_workflow"
+PATCH_WORKFLOW_TOOL = "patch_workflow"
 RUN_WORKFLOW_TEST_TOOL = "run_workflow_test"
 FINISH_TOOL = "finish"
 INSERT_AGENT_MEMORY_TOOL = "insert_agent_memory"
-BUILD_TOOL_NAMES = frozenset({SAVE_WORKFLOW_TOOL, RUN_WORKFLOW_TEST_TOOL, FINISH_TOOL})
+BUILD_TOOL_NAMES = frozenset(
+    {SAVE_WORKFLOW_TOOL, PATCH_WORKFLOW_TOOL, RUN_WORKFLOW_TEST_TOOL, FINISH_TOOL}
+)
 
 # The AI Builder tools build with a second model call; build mode builds with the DSL itself.
 AI_BUILDER_TOOL_NAMES = frozenset({"create_workflow", "edit_workflow"})
@@ -180,12 +184,19 @@ def build_mode_instructions(target_name: str | None, target_id: uuid.UUID | None
         "",
         "Tools:",
         "- save_workflow: pass the complete workflow (name, description, every node and edge) "
-        "in the format of the Workflow DSL reference. It creates a workflow, or updates "
+        "in the format of the Workflow DSL reference. Use it for a new workflow, or when most of "
+        "an existing one changes. It creates a workflow, or updates "
         "the target workflow when the turn has one. That format is the tool's `workflow` "
         "argument: never paste workflow JSON in your reply. Update first: to change, fix or "
         "improve a workflow saved earlier in this conversation, also when testing another "
         "version, pass its workflow_id instead of creating a second one. When the result is "
         "existing_workflow, nothing was saved: follow its message.",
+        "- patch_workflow: change parts of a saved workflow with change blocks and keep the rest "
+        "as it is. This is the way to edit an existing workflow, above all a large one: writing "
+        "every node again takes minutes and can fail. One call may carry several change blocks, "
+        "and a turn may call it several times. Without a target, read the workflow first with "
+        "get_workflow_definition; when it is too large to return at once, that tool lists its "
+        "nodes and you read only the ones you need with node_ids.",
         "- run_workflow_test: run the saved workflow with realistic sample inputs keyed by its "
         "input field keys, and one `expect` sentence describing a successful run. Runs are "
         "real, so their side effects happen. The result is a run report with the status, each "
@@ -197,8 +208,7 @@ def build_mode_instructions(target_name: str | None, target_id: uuid.UUID | None
         "Rules:",
         "- Compare every run report with the user's request. Never finish after a failed or "
         "wrong run, unless that outcome is exactly what the user asked for.",
-        "- To fix the workflow, change only what the report shows is wrong and save the "
-        "complete workflow again.",
+        "- To fix the workflow, change only what the report shows is wrong with patch_workflow.",
         "- When you need the user (missing information, a credential to create or pick, a data "
         "table to pick or create, a knowledge base, a decision), ask with a heym-clarify block and stop. The "
         "turn resumes after the answers.",
@@ -219,7 +229,8 @@ def build_mode_instructions(target_name: str | None, target_id: uuid.UUID | None
         lines += [
             "",
             f'The target workflow for this turn is "{target_name or "Untitled"}" ({target_id}). '
-            "save_workflow updates it; never create a second workflow for this request. Its "
+            "patch_workflow and save_workflow update it; never create a second workflow for this "
+            "request. Its "
             "current definition is under Current Workflow Context below.",
         ]
     return "\n".join(lines) + "\n"

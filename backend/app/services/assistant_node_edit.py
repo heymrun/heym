@@ -84,9 +84,11 @@ The user opened the assistant from the node `{label}` (type `{node_type}`, id `{
 This turn changes that node only. These rules override any instruction above to return the
 complete workflow, in YOLO mode too.
 
-- Return exactly one fenced ```json block holding `{{"nodes": [<the node>], "edges": []}}`:
+- Return exactly one fenced block, by default a ```json block holding `{{"nodes": [<the node>], "edges": []}}`:
   the node with the same `id`, `type` and `data.label`, and its complete `data` after the
   change. Keep every field the request does not touch.
+- When only part of a long node changes, such as one passage of its prompt or code, return a
+  ```heym-patch block instead, with `update_node` and `replace_text` changes for this node's id.
 - Never add, remove, rename or reconnect nodes. The editor applies only this node; anything
   else in the block is ignored.
 - Reference other nodes' outputs with the usual `$label` expressions; their labels do not

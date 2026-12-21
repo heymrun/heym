@@ -1,8 +1,10 @@
-import { onBeforeUnmount, ref, type Ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch, type ComputedRef, type Ref } from "vue";
 import { useResizeObserver } from "@vueuse/core";
 
 /** The input area (message box, YOLO line and buttons) may take this share of the panel. */
 export const ASSISTANT_INPUT_MAX_PANEL_SHARE = 0.6;
+/** Without dragging, the message box grows with its text up to this many times its default height. */
+export const ASSISTANT_INPUT_GROWTH = 5;
 
 /**
  * Keep a dragged message-box height between its default and the height at which the whole
@@ -22,23 +24,35 @@ export function clampAssistantInputHeight(
   return Math.min(Math.max(height, minHeight), maxHeight);
 }
 
+/** The height the text asks for, at most five times the default; null when the default is enough. */
+export function assistantInputHeightForText(neededHeight: number, minHeight: number): number | null {
+  if (neededHeight <= minHeight) return null;
+  return Math.min(neededHeight, minHeight * ASSISTANT_INPUT_GROWTH);
+}
+
 export interface AssistantInputResize {
-  /** The dragged height in px, or null for the default two-row height. */
-  height: Ref<number | null>;
+  /** The dragged height in px, else the one the text needs, or null for the default two rows. */
+  height: ComputedRef<number | null>;
   resizing: Ref<boolean>;
   onHandlePointerDown: (event: PointerEvent) => void;
+  /** Forget the dragged height and follow the text again. */
+  resetHeight: () => void;
 }
 
 /**
- * Drag the top edge of the AI Assistant's input area to make the message box taller.
- * The height lasts for the session only.
+ * The AI Assistant's message box grows with its text, such as a long pasted one, and the top
+ * edge of its input area drags it taller. A dragged height wins over the text and lasts for
+ * the session only.
  */
 export function useAssistantInputResize(
   textarea: Ref<HTMLTextAreaElement | null>,
   inputArea: Ref<HTMLElement | null>,
   panel: Ref<HTMLElement | null>,
+  text: Ref<string>,
 ): AssistantInputResize {
-  const height = ref<number | null>(null);
+  const dragged = ref<number | null>(null);
+  const fitted = ref<number | null>(null);
+  const height = computed(() => dragged.value ?? fitted.value);
   const resizing = ref(false);
   let minHeight = 0;
   let startY = 0;
@@ -52,9 +66,29 @@ export function useAssistantInputResize(
     return clampAssistantInputHeight(next, minHeight, panelHeight, chromeHeight);
   }
 
+  /** Measure the box at its own two rows: that is its default height, and the text's need. */
+  function fit(): void {
+    const box = textarea.value;
+    if (!box) return;
+    const shown = box.style.height;
+    box.style.height = "auto";
+    minHeight = box.offsetHeight;
+    const needed = box.scrollHeight + box.offsetHeight - box.clientHeight;
+    // Vue sets the height again only when it changes.
+    box.style.height = shown;
+    if (minHeight === 0) return;
+    const wanted = assistantInputHeightForText(needed, minHeight);
+    fitted.value = wanted === null ? null : clamp(wanted);
+  }
+
+  function resetHeight(): void {
+    dragged.value = null;
+    fit();
+  }
+
   function onPointerMove(event: PointerEvent): void {
     // Dragging up (a smaller clientY) makes the box taller.
-    height.value = clamp(startHeight + (startY - event.clientY));
+    dragged.value = clamp(startHeight + (startY - event.clientY));
   }
 
   function stop(): void {
@@ -68,8 +102,8 @@ export function useAssistantInputResize(
     const box = textarea.value;
     if (!box) return;
     event.preventDefault();
-    // The default two-row height, measured before the first drag changes it, is the floor.
-    if (minHeight === 0) minHeight = box.offsetHeight;
+    // The default two-row height is the floor.
+    if (minHeight === 0) fit();
     startY = event.clientY;
     startHeight = box.offsetHeight;
     resizing.value = true;
@@ -78,12 +112,14 @@ export function useAssistantInputResize(
     window.addEventListener("pointercancel", stop);
   }
 
-  // A smaller panel lowers the ceiling, so a dragged height is clamped again.
+  watch([text, textarea], () => void nextTick(fit), { flush: "post" });
+  // A smaller panel lowers the ceiling, and a narrower one wraps the text into more lines.
   useResizeObserver(panel, () => {
-    if (height.value !== null) height.value = clamp(height.value);
+    if (dragged.value !== null) dragged.value = clamp(dragged.value);
+    fit();
   });
 
   onBeforeUnmount(stop);
 
-  return { height, resizing, onHandlePointerDown };
+  return { height, resizing, onHandlePointerDown, resetHeight };
 }

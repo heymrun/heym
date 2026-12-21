@@ -23,6 +23,7 @@ _DRAFTING_MESSAGES = {
     "apply_skill": "Writing the skill",
     "create_workflow": "Planning a new workflow",
     "edit_workflow": "Planning the workflow changes",
+    "patch_workflow": "Writing the workflow changes",
     "run_workflow_test": "Preparing a test run",
     "execute_workflow": "Preparing the run",
     "save_prompt_suite": "Writing the eval suite",

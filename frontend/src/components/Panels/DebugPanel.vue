@@ -6,7 +6,7 @@ import axios from "axios";
 import DOMPurify from "dompurify";
 import { jsonrepair } from "jsonrepair";
 import { marked } from "marked";
-import { AlertCircle, Bot, CheckCircle2, ChevronDown, ChevronUp, ChevronsUp, Clock, Copy, Download, ExternalLink, GripHorizontal, LayoutGrid, Loader2, Maximize2, Mic, MicOff, Minimize2, Pencil, RefreshCcw, RotateCcw, Send, Sparkles, Square, Terminal, Timer, Trash2, Upload, X } from "lucide-vue-next";
+import { AlertCircle, Bot, CheckCircle2, ChevronDown, ChevronUp, ChevronsUp, Clock, Copy, Download, ExternalLink, GripHorizontal, LayoutGrid, Loader2, LocateFixed, Maximize2, Mic, MicOff, Minimize2, Pencil, RefreshCcw, RotateCcw, Send, Sparkles, Square, Terminal, Timer, Trash2, Upload, X } from "lucide-vue-next";
 
 import type { CredentialListItem, LLMModel } from "@/types/credential";
 import type { DataTable, DataTableListItem } from "@/types/dataTable";
@@ -60,8 +60,10 @@ import {
   type YoloMessageFields,
 } from "@/features/assistant-yolo/useAssistantYoloLoop";
 import {
+  MAX_YOLO_PATCH_RETRIES,
   applyYoloToolEnd,
   applyYoloToolStart,
+  buildYoloPatchReport,
   extractYoloDirective,
   stripYoloBlock,
   visibleYoloDraft,
@@ -102,6 +104,13 @@ import {
 import { useAiDefaults } from "@/composables/useAiDefaults";
 import { useThinkingWord } from "@/composables/useThinkingWord";
 import { streamingWorkflowProgress } from "@/lib/workflowDraftProgress";
+import {
+  describeWorkflowPatch,
+  holdsWorkflow,
+  readPatchReply,
+  stripWorkflowPatch,
+  type WorkflowPatchResult,
+} from "@/lib/workflowPatch";
 import { useAuthStore } from "@/stores/auth";
 import { useWorkflowStore } from "@/stores/workflow";
 import { playSuccessSound } from "@/utils/audio";
@@ -1470,7 +1479,11 @@ interface ChatMessage extends YoloMessageFields {
     nodes: WorkflowNode[];
     edges: WorkflowEdge[];
   };
+  /** Set when the reply changed parts of the workflow; `workflowJson` is the canvas with them. */
+  workflowPatch?: WorkflowPatchResult;
   hasParseError?: boolean;
+  /** Why the reply's changes did not fit the canvas. */
+  patchError?: string;
   clarify?: ClarifyQuestion[];
   clarifyAnswered?: boolean;
   /** Set on replies to a node-focused Agent turn: only this node is updated. */
@@ -1622,7 +1635,8 @@ const {
   height: aiInputHeight,
   resizing: aiInputResizing,
   onHandlePointerDown: onAiInputResizePointerDown,
-} = useAssistantInputResize(aiTextareaRef, aiInputAreaRef, aiPanelRef);
+  resetHeight: resetAiInputHeight,
+} = useAssistantInputResize(aiTextareaRef, aiInputAreaRef, aiPanelRef, aiInputMessage);
 const availableWorkflows = ref<WorkflowWithInputs[]>([]);
 const speechRecognition = ref<SpeechRecognition | null>(null);
 const isSpeechSupported = ref(false);
@@ -1956,21 +1970,29 @@ function applyNodeEditQuickAction(action: NodeEditQuickAction): void {
   });
 }
 
-function askAiAboutError(result: {
+/** Send a failed node to the assistant in Agent mode, which changes the workflow to fix it. */
+function fixErrorWithAi(result: {
   node_label: string;
   node_type: string;
   error: string | null;
 }): void {
   aiPanelOpen.value = true;
-  canvasMode.value = "ask";
+  canvasMode.value = "agent";
+  // The cause may sit in another node, so an earlier focus on one node must not limit the fix.
+  workflowStore.focusAssistantOnNode(null);
   if (aiCredentials.value.length === 0) {
     void loadAiCredentials();
   }
   void loadAllCredentialsForSanitize();
-  aiInputMessage.value = `Help me fix this error:\n\nNode: ${result.node_label} (${result.node_type})\nError: ${result.error}`;
+  aiInputMessage.value = `Fix this error in the workflow:\n\nNode: ${result.node_label} (${result.node_type})\nError: ${result.error}`;
   nextTick(() => {
     void sendAiMessage();
   });
+}
+
+/** A sub-workflow's nodes run too, but only this workflow's are on the canvas. */
+function isOnCanvas(nodeId: string): boolean {
+  return workflowStore.nodes.some((node) => node.id === nodeId);
 }
 
 function normalizeAgentToolParameters(nodes: WorkflowNode[]): void {
@@ -2244,30 +2266,65 @@ function handleBuilderResponse(msg: ChatMessage, isAskMode: boolean): void {
     setTimeout(() => {
       applyWorkflowChanges(true);
     }, 300);
-  } else if (msg.content.trim().length > 0 && !isNodeEditExplanation(msg)) {
-    msg.hasParseError = true;
+  } else {
+    // An answer in words, to a question about the workflow, is not a failed build.
+    msg.hasParseError = msg.nodeEditTargetId
+      ? msg.content.trim().length > 0 && !isNodeEditExplanation(msg)
+      : holdsWorkflow(msg.content);
   }
 }
 
-/** A reply's workflow JSON, or null when a node-edit reply does not edit its node. */
+/** The canvas with a reply's change blocks; null when it has none or they do not fit. */
+function applyReplyPatch(msg: ChatMessage): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } | null {
+  const context = currentWorkflowContext.value;
+  // The blocks refer to the workflow as the assistant was shown it.
+  const reply = readPatchReply(msg.content, {
+    name: context?.name ?? "",
+    description: context?.description ?? "",
+    nodes: context?.nodes ?? [],
+    edges: context?.edges ?? [],
+  });
+  msg.workflowPatch = reply?.result ?? undefined;
+  msg.patchError = reply?.error ?? undefined;
+  if (!reply?.result) return null;
+  const { nodes, edges } = reply.result;
+  normalizeAgentToolParameters(nodes);
+  return { nodes, edges };
+}
+
+/** A reply's workflow, or null when a node-edit reply does not edit its node. */
 function extractReplyWorkflowJson(msg: ChatMessage): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } | null {
-  const workflowJson = extractWorkflowJson(msg.content);
+  const patched = applyReplyPatch(msg);
+  if (msg.patchError) return null;
+  const workflowJson = patched ?? extractWorkflowJson(msg.content);
   if (!workflowJson || !msg.nodeEditTargetId) return workflowJson;
+  if (msg.workflowPatch && !msg.workflowPatch.changedNodeIds.has(msg.nodeEditTargetId)) return null;
   const target = workflowStore.nodes.find((node) => node.id === msg.nodeEditTargetId);
   return target && pickEditedNode(workflowJson.nodes, target) ? workflowJson : null;
 }
 
 /** A node-edit reply without JSON explains why the change does not fit in the node. */
 function isNodeEditExplanation(msg: ChatMessage): boolean {
-  return Boolean(msg.nodeEditTargetId) && !msg.content.includes("```json");
+  return Boolean(msg.nodeEditTargetId) && !msg.patchError && !msg.content.includes("```json");
 }
+
+let yoloPatchRetries = 0;
 
 function handleYoloResponse(msg: ChatMessage): void {
   const clarify = extractClarifyBlock(msg.content);
   if (clarify) msg.clarify = clarify;
   const workflowJson = clarify ? null : extractReplyWorkflowJson(msg);
   if (workflowJson) msg.workflowJson = workflowJson;
-  const directive = extractYoloDirective(msg.content);
+  if (msg.patchError && yoloPatchRetries < MAX_YOLO_PATCH_RETRIES) {
+    yoloPatchRetries += 1;
+    void sendAiMessage(buildYoloPatchReport(msg.patchError), {
+      report: { label: "The changes did not fit the workflow · asked for a correction" },
+    });
+    return;
+  }
+  yoloPatchRetries = 0;
+  // A run block next to changes that did not fit would test the workflow without them.
+  const directive = msg.patchError ? null : extractYoloDirective(msg.content);
   msg.hasParseError =
     !clarify && !workflowJson && !directive && msg.content.trim().length > 0
     && !isNodeEditExplanation(msg);
@@ -2817,16 +2874,19 @@ function applyWorkflowChanges(showMessage = true): void {
     }
     return;
   }
-  applyWorkflowJson(lastWorkflowJson.value);
+  const patch = aiMessages.value[aiMessages.value.length - 1]?.workflowPatch;
+  applyWorkflowJson(lastWorkflowJson.value, patch);
 
   if (showMessage) {
     aiMessages.value.push({
       id: `msg_${Date.now()}_system`,
       role: "assistant",
-      content: "Workflow applied and tidied up!",
+      content: patch ? describeWorkflowPatch(patch) : "Workflow applied and tidied up!",
     });
   }
 
+  // Edits inside nodes keep the layout the user made.
+  if (patch && !patch.structureChanged) return;
   setTimeout(() => {
     tidyUpNodes();
   }, 100);
@@ -2884,14 +2944,21 @@ function applyNodeEdit(
   return target.data.label;
 }
 
-function applyWorkflowJson(workflowJson: { nodes: WorkflowNode[]; edges: WorkflowEdge[] }): void {
+/** Put an assistant's workflow on the canvas; with `patch`, nodes it did not touch stay as they are. */
+function applyWorkflowJson(
+  workflowJson: { nodes: WorkflowNode[]; edges: WorkflowEdge[] },
+  patch?: WorkflowPatchResult,
+): void {
   const { nodes: newNodes, edges: newEdges } = workflowJson;
   const newNodeIds = new Set(newNodes.map((n) => n.id));
 
-  const sanitizedNodes = newNodes.map(sanitizeGeneratedNode);
+  const current = new Map(workflowStore.nodes.map((node) => [node.id, node]));
+  const sanitizedNodes = newNodes.map((node) =>
+    (patch && !patch.changedNodeIds.has(node.id) && current.get(node.id)) || sanitizeGeneratedNode(node),
+  );
 
   let edgesToApply = newEdges;
-  if (newEdges.length === 0 && workflowStore.edges.length > 0) {
+  if (!patch && newEdges.length === 0 && workflowStore.edges.length > 0) {
     edgesToApply = workflowStore.edges.filter(
       (e) => newNodeIds.has(e.source) && newNodeIds.has(e.target)
     );
@@ -2914,7 +2981,8 @@ async function applyYoloWorkflow(message: ChatMessage): Promise<void> {
     applyNodeEdit(message.nodeEditTargetId, message.workflowJson);
     return;
   }
-  applyWorkflowJson(message.workflowJson);
+  applyWorkflowJson(message.workflowJson, message.workflowPatch);
+  if (message.workflowPatch && !message.workflowPatch.structureChanged) return;
   await new Promise<void>((resolve) => {
     window.setTimeout(resolve, 100);
   });
@@ -2947,7 +3015,7 @@ function visibleMessageText(msg: ChatMessage): string {
     return streamingYoloText.value;
   }
   if (msg.role === "user") return extractChatAnnotations(msg.content).text;
-  return stripYoloBlock(msg.clarify ? stripClarifyBlock(msg.content) : msg.content);
+  return stripWorkflowPatch(stripYoloBlock(msg.clarify ? stripClarifyBlock(msg.content) : msg.content));
 }
 
 function messageAnnotations(msg: ChatMessage): ChatAnnotation[] {
@@ -3315,15 +3383,27 @@ function renderContent(content: string): string {
                 </div>
                 {{ result.error }}
               </div>
-              <div class="flex justify-end mt-3">
+              <div class="flex justify-end gap-2 mt-3">
+                <Button
+                  v-if="isOnCanvas(result.node_id)"
+                  variant="outline"
+                  size="sm"
+                  class="min-h-[12px]"
+                  data-testid="execution-log-go-to-node"
+                  @click="workflowStore.goToNode(result.node_id)"
+                >
+                  <LocateFixed class="w-3 h-3" />
+                  Go to Node
+                </Button>
                 <Button
                   variant="default"
                   size="sm"
                   class="min-h-[12px]"
-                  @click="askAiAboutError(result)"
+                  data-testid="execution-log-ai-fix"
+                  @click="fixErrorWithAi(result)"
                 >
                   <Sparkles class="w-3 h-3" />
-                  Ask AI
+                  AI Fix
                 </Button>
               </div>
             </div>
@@ -4227,7 +4307,7 @@ function renderContent(content: string): string {
                     class="workflow-detected"
                   >
                     <LayoutGrid class="w-3 h-3" />
-                    <span>{{ msg.nodeEditTargetId ? "Applying changes to this node..." : "Auto-applying workflow..." }}</span>
+                    <span>{{ msg.nodeEditTargetId ? "Applying changes to this node..." : msg.workflowPatch ? "Applying the changes..." : "Auto-applying workflow..." }}</span>
                   </div>
                   <div
                     v-if="msg.hasParseError && !aiStreaming && canvasMode === 'agent'"
@@ -4235,7 +4315,7 @@ function renderContent(content: string): string {
                   >
                     <div class="parse-error-message">
                       <AlertCircle class="w-3 h-3" />
-                      <span>Could not extract workflow from response</span>
+                      <span>{{ msg.patchError ? `The changes were not applied. ${msg.patchError}` : "Could not extract workflow from response" }}</span>
                     </div>
                     <button
                       class="retry-btn"
@@ -4324,9 +4404,10 @@ function renderContent(content: string): string {
             role="separator"
             aria-orientation="horizontal"
             aria-label="Drag to resize the message box"
-            title="Drag to resize"
+            title="Drag to resize, double-click to reset"
             data-testid="ai-assistant-input-resize"
             @pointerdown="onAiInputResizePointerDown"
+            @dblclick="resetAiInputHeight"
           />
           <ChatAnnotationTray
             v-if="!mirroredAssistant"

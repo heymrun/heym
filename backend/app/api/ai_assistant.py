@@ -226,6 +226,16 @@ from app.services.workflow_executor import (
     _to_json_compatible,
     execute_workflow,
 )
+from app.services.workflow_patch import (
+    CHANGE_BLOCK_RULES,
+    WorkflowPatchResult,
+    apply_workflow_patch,
+    canvas_patch_prompt,
+    changes_in,
+    with_checked_nodes,
+    written_nodes,
+)
+from app.services.workflow_read import read_workflow
 from app.services.workflow_run_history_tool import get_workflow_run_history
 from app.services.workflow_save import WorkflowSnapshot, add_workflow_version
 
@@ -922,6 +932,11 @@ DASHBOARD_CHAT_TOOLS = [
                         "type": "boolean",
                         "description": "If true, returns full DSL (all node data: crawlerUrl, crawlerSelectors, llm userMessage, agent tools, etc.). Use when user asks for specific details (URL, selectors, parameters, prompts). Default false returns summary only.",
                         "default": False,
+                    },
+                    "node_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Ids or exact labels of the nodes to read in full. Use it when the result says the workflow is too large to return at once, or when only a few nodes matter.",
                     },
                 },
                 "required": ["workflow_id"],
@@ -2017,10 +2032,11 @@ def _build_workflow_editor_user_message(
     parts = [
         "Edit the existing Heym workflow below according to the user's feedback.",
         "Use only Heym DSL capabilities and the AI Builder DSL generator; do not propose alternative platforms, external app/server setups, or custom scripts outside Heym.",
-        "Return exactly one fenced ```json code block with the complete updated workflow object containing name, description, nodes, and edges.",
+        'Return one fenced ```json code block holding {"changes": [...]}, a list of change blocks. This overrides the rule above to return the complete workflow. Only when most of the workflow changes, return the complete workflow object with name, description, nodes and edges instead.',
+        CHANGE_BLOCK_RULES,
         "Update the workflow name, description, and node labels so they match the revised workflow behavior.",
         "Preserve node ids, credentials, models, skills, and settings unless the user explicitly asks to change them.",
-        "Do not create a separate workflow. The returned JSON will replace this same saved workflow.",
+        "Do not create a separate workflow. The change applies to this same saved workflow.",
         "",
         "Current workflow:",
         json.dumps(current_workflow, ensure_ascii=False, default=str),
@@ -2361,12 +2377,29 @@ async def edit_and_run_generated_workflow_tool(
             return json.dumps({"status": "cancelled", "error": "Execution cancelled"})
         builder_choice = builder_response.choices[0] if builder_response.choices else None
         builder_content = builder_choice.message.content if builder_choice else ""
-        workflow_config = _extract_generated_workflow_config(
-            builder_content or "", f"{workflow.name}: {instructions}"
-        )
+        patched: WorkflowPatchResult | None = None
+        changes = changes_in(_embedded_json_objects(builder_content or ""))
+        if changes:
+            patched = apply_workflow_patch(
+                name=workflow.name,
+                description=workflow.description or "",
+                nodes=old_nodes,
+                edges=old_edges,
+                changes=changes,
+            )
+            workflow_config = {
+                "name": patched.name,
+                "description": patched.description or None,
+                "nodes": patched.nodes,
+                "edges": patched.edges,
+            }
+        else:
+            workflow_config = _extract_generated_workflow_config(
+                builder_content or "", f"{workflow.name}: {instructions}"
+            )
 
         nodes = _sanitize_generated_workflow_nodes(
-            workflow_config["nodes"],
+            written_nodes(workflow_config["nodes"], patched),
             accessible_credential_ids=await load_accessible_credential_ids(db, user.id),
             selected_credential=selected_credential,
             selected_model=selected_model,
@@ -2386,7 +2419,12 @@ async def edit_and_run_generated_workflow_tool(
         if table_pass.needs:
             return json.dumps(requires_data_table_payload(table_pass.needs))
         # Per-record checklists are written only by the dashboards' markdown-task endpoints.
-        nodes = keep_stored_record_data(table_pass.nodes, old_nodes)
+        checked_nodes = (
+            table_pass.nodes
+            if patched is None
+            else with_checked_nodes(workflow_config["nodes"], table_pass.nodes)
+        )
+        nodes = keep_stored_record_data(checked_nodes, old_nodes)
         edges = workflow_config["edges"]
         workflow.name = workflow_config["name"]
         workflow.description = workflow_config["description"]
@@ -2997,6 +3035,7 @@ async def get_workflow_definition_tool(
     user_id: uuid.UUID,
     workflow_id_str: str,
     full_details: bool = False,
+    node_ids: object = None,
 ) -> str:
     """Return workflow content as JSON string for dashboard chat tool. No execution."""
     try:
@@ -3006,8 +3045,9 @@ async def get_workflow_definition_tool(
     workflow = await get_workflow_for_user(db, wid, user_id)
     if workflow is None:
         return json.dumps({"error": "Workflow not found or no access"})
-    if full_details:
-        content = _build_workflow_full_dsl(workflow)
+    wanted = [str(ref) for ref in node_ids if ref] if isinstance(node_ids, list) else []
+    if wanted or full_details:
+        content = read_workflow(_build_workflow_full_dsl(workflow), wanted, MAX_TOOL_RESULT_CHARS)
     else:
         content = _build_workflow_content_summary(workflow)
     return json.dumps(content, default=str)
@@ -3208,6 +3248,10 @@ def _extract_pending_review_from_execution_data(
     return None
 
 
+# About 24k tokens, which leaves room for the system prompt and the history.
+MAX_TOOL_RESULT_CHARS = 96_000
+
+
 def _sanitize_tool_result_for_llm(result_json: str, tool_name: str) -> str:
     """Sanitize tool result before sending to LLM: strip base64 images, cap size."""
     try:
@@ -3234,9 +3278,7 @@ def _sanitize_tool_result_for_llm(result_json: str, tool_name: str) -> str:
     sanitized = _sanitize_for_llm_context(data)
     out = json.dumps(sanitized, default=str)
 
-    # Cap at ~24k tokens (~96k chars) to leave room for system prompt + history
-    max_chars = 96_000
-    if len(out) > max_chars:
+    if len(out) > MAX_TOOL_RESULT_CHARS:
         summary = _summarize_tool_result(tool_name, result_json)
         out = json.dumps({"truncated": True, "summary": summary, "original_length": len(out)})
     return out
@@ -3394,6 +3436,8 @@ def _summarize_tool_result(tool_name: str, result_json: str) -> str:
         name = data.get("name", "")
         nodes = data.get("nodes") or []
         n = len(nodes) if isinstance(nodes, list) else 0
+        if data.get("too_large"):
+            return f"Workflow outline retrieved: {name!r} ({n} node(s))"
         return f"Workflow content retrieved: {name!r} ({n} node(s))"
     if tool_name == "get_analytics_stats":
         if not isinstance(data, dict):
@@ -4856,7 +4900,11 @@ async def stream_dashboard_chat(
                     )
                     step_start = time.time()
                     result = await get_workflow_definition_tool(
-                        db, user_id, workflow_id_str, full_details=full_details
+                        db,
+                        user_id,
+                        workflow_id_str,
+                        full_details=full_details,
+                        node_ids=args.get("node_ids"),
                     )
                     step_ms = round((time.time() - step_start) * 1000, 2)
                     run_steps.append(
@@ -6105,6 +6153,9 @@ async def workflow_assistant_stream(
 
     if use_yolo:
         system_prompt += YOLO_PROTOCOL_PROMPT
+
+    if not request.ask_mode:
+        system_prompt += canvas_patch_prompt(request.current_workflow)
 
     node_edit_prompt = build_node_edit_prompt(
         request.current_workflow,

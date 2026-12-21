@@ -20,12 +20,14 @@ from app.services.llm_chat_bridge import (
     forget_openai_responses_routes,
     forget_remembered_turns,
     gateway_protocol,
+    is_completion,
     is_native_openai,
     needs_responses_api,
+    open_chat_round,
 )
 from app.services.llm_service import LLMService
 from app.services.llm_trace import LLMTraceContext
-from app.services.llm_transport import RequestOpts
+from app.services.llm_transport import RequestOpts, is_truncated_turn
 from app.services.openai_client import create_openai_client
 
 OPENAI = "https://api.openai.com/v1"
@@ -121,9 +123,48 @@ def _responses_payload(output: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _event_stream(events: list[dict[str, Any]]) -> httpx.Response:
+    text = "".join(
+        f"event: {event['type']}\ndata: {json.dumps({**event, 'sequence_number': index})}\n\n"
+        for index, event in enumerate(events)
+    )
+    return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
+
+
+def _responses_events(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """A Responses answer as the events OpenAI sends, its text and arguments in two pieces."""
+    opening = {**payload, "status": "in_progress", "output": [], "usage": None}
+    events: list[dict[str, Any]] = [{"type": "response.created", "response": opening}]
+    for index, item in enumerate(payload["output"]):
+        place = {"output_index": index, "item_id": item["id"]}
+        blank = {**item, "arguments": ""} if item["type"] == "function_call" else item
+        events.append({"type": "response.output_item.added", "output_index": index, "item": blank})
+        if item["type"] == "function_call":
+            for piece in (item["arguments"][:4], item["arguments"][4:]):
+                events.append(
+                    {"type": "response.function_call_arguments.delta", **place, "delta": piece}
+                )
+        if item["type"] == "message":
+            text = item["content"][0]["text"]
+            for piece in (text[:4], text[4:]):
+                events.append(
+                    {
+                        "type": "response.output_text.delta",
+                        **place,
+                        "content_index": 0,
+                        "delta": piece,
+                        "logprobs": [],
+                    }
+                )
+        events.append({"type": "response.output_item.done", "output_index": index, "item": item})
+    return [*events, {"type": f"response.{payload['status']}", "response": payload}]
+
+
 def _as_sse(response: httpx.Response) -> httpx.Response:
-    """A Chat Completions answer as the event stream OpenAI sends for `stream: true`."""
+    """An answer as the event stream OpenAI sends for `stream: true`."""
     payload = json.loads(response.content)
+    if response.status_code == 200 and payload.get("object") == "response":
+        return _event_stream(_responses_events(payload))
     if response.status_code != 200 or payload.get("object") != "chat.completion":
         return response
     message = payload["choices"][0]["message"]
@@ -144,9 +185,16 @@ def _as_sse(response: httpx.Response) -> httpx.Response:
 class _Recorder:
     """A fake api.openai.com that answers Chat Completions and Responses separately."""
 
-    def __init__(self, chat: list[httpx.Response], responses: list[httpx.Response]) -> None:
+    def __init__(
+        self,
+        chat: list[httpx.Response],
+        responses: list[httpx.Response],
+        *,
+        ignores_stream: bool = False,
+    ) -> None:
         self.chat = chat
         self.responses = responses
+        self.ignores_stream = ignores_stream
         self.paths: list[str] = []
         self.bodies: list[dict[str, Any]] = []
 
@@ -156,7 +204,11 @@ class _Recorder:
         self.bodies.append(body)
         queue = self.chat if request.url.path.endswith("/chat/completions") else self.responses
         response = queue.pop(0) if len(queue) > 1 else queue[0]
-        return _as_sse(response) if body.get("stream") else response
+        if not body.get("stream") or self.ignores_stream:
+            return response
+        if response.headers.get("content-type", "").startswith("text/event-stream"):
+            return response
+        return _as_sse(response)
 
     def client(self, base_url: str = OPENAI) -> Any:
         http_client = httpx.Client(transport=httpx.MockTransport(self))
@@ -265,12 +317,12 @@ class TestOpenAIChatCompletionsFallback(_CleanRoutes, unittest.TestCase):
         self.assertEqual(recorder.paths, [CHAT_PATH, RESPONSES_PATH, CHAT_PATH])
         self.assertEqual(response.choices[0].message.content, "summary")
 
-    def test_a_responses_only_model_streams_its_answer_as_one_chunk(self) -> None:
+    def _streamed_canvas_answer(self, *, ignores_stream: bool) -> tuple[_Recorder, list[Any]]:
         recorder = _Recorder(
             [_error(404, RESPONSES_ONLY)],
             [httpx.Response(200, json=_responses_payload([_text_item("hello")]))],
+            ignores_stream=ignores_stream,
         )
-
         chunks = list(
             completion_caller(recorder.client(), "gpt-5.3-codex")(
                 model="gpt-5.3-codex",
@@ -279,8 +331,20 @@ class TestOpenAIChatCompletionsFallback(_CleanRoutes, unittest.TestCase):
                 stream_options={"include_usage": True},
             )
         )
+        return recorder, chunks
+
+    def test_a_responses_only_model_streams_its_answer_in_pieces(self) -> None:
+        recorder, chunks = self._streamed_canvas_answer(ignores_stream=False)
 
         self.assertEqual(recorder.paths, [CHAT_PATH, RESPONSES_PATH])
+        written = [choice.delta.content for chunk in chunks for choice in chunk.choices]
+        self.assertEqual(written[:2], ["hell", "o"])
+        self.assertEqual(chunks[-1].usage.total_tokens, 7)
+
+    def test_a_gateway_that_ignores_stream_still_gives_its_answer(self) -> None:
+        recorder, chunks = self._streamed_canvas_answer(ignores_stream=True)
+
+        self.assertEqual(recorder.paths, [CHAT_PATH, RESPONSES_PATH, RESPONSES_PATH])
         self.assertEqual(chunks[0].choices[0].delta.content, "hello")
         self.assertEqual(chunks[-1].usage.total_tokens, 7)
 
@@ -297,6 +361,97 @@ class TestOpenAIChatCompletionsFallback(_CleanRoutes, unittest.TestCase):
                     )
                 self.assertEqual(recorder.paths, [CHAT_PATH])
                 self.assertEqual(llm_chat_bridge._openai_responses_routes, set())
+
+
+def _joined_call(chunks: list[Any]) -> tuple[str, str, str]:
+    """The id, name and arguments of the one tool call a stream carries."""
+    parts = [
+        part
+        for chunk in chunks
+        for choice in chunk.choices
+        for part in choice.delta.tool_calls or []
+    ]
+    return (
+        next(part.id for part in parts if part.id),
+        "".join(part.function.name for part in parts),
+        "".join(part.function.arguments for part in parts),
+    )
+
+
+class TestResponsesStreaming(_CleanRoutes, unittest.TestCase):
+    """A chat round on Responses streams, so writing a whole workflow never goes silent."""
+
+    def _round(self, recorder: _Recorder) -> Any:
+        return open_chat_round(
+            recorder.client(), model="gpt-6.1-sol", messages=MESSAGES, tools=[TOOL], stream=False
+        )
+
+    def _refused(self, *responses: httpx.Response, **options: Any) -> _Recorder:
+        return _Recorder([_error(400, TOOLS_REFUSAL)], list(responses), **options)
+
+    def test_tool_arguments_arrive_in_pieces_and_reasoning_is_remembered(self) -> None:
+        payload = _responses_payload([REASONING, FUNCTION_CALL])
+        recorder = self._refused(httpx.Response(200, json=payload))
+
+        chunks = list(self._round(recorder))
+
+        self.assertIs(recorder.bodies[-1]["stream"], True)
+        self.assertGreater(len(chunks), 3)
+        self.assertEqual(_joined_call(chunks), ("call_1", "list_workflows", '{"limit": 5}'))
+        self.assertEqual(chunks[-1].choices[0].finish_reason, "completed")
+        self.assertEqual(chunks[-1].usage.total_tokens, 7)
+        remembered = llm_chat_bridge._recall("responses", ["call_1"])
+        self.assertEqual(remembered[0].encrypted_content, "enc-1")
+
+    def test_items_missing_from_the_closing_event_are_kept_from_the_stream(self) -> None:
+        payload = _responses_payload([REASONING, FUNCTION_CALL])
+        events = _responses_events(payload)
+        events[-1]["response"] = {**payload, "output": []}
+        recorder = self._refused(_event_stream(events))
+
+        list(self._round(recorder))
+
+        self.assertEqual(len(llm_chat_bridge._recall("responses", ["call_1"])), 2)
+
+    def test_an_answer_cut_at_the_output_limit_says_so(self) -> None:
+        payload = {**_responses_payload([FUNCTION_CALL]), "status": "incomplete"}
+
+        chunks = list(self._round(self._refused(httpx.Response(200, json=payload))))
+
+        self.assertTrue(is_truncated_turn(chunks[-1].choices[0].finish_reason))
+
+    def test_a_refused_stream_asks_for_the_whole_answer(self) -> None:
+        recorder = self._refused(
+            _error(400, "Your organization must be verified to stream this model."),
+            httpx.Response(200, json=_responses_payload([FUNCTION_CALL])),
+        )
+
+        answer = self._round(recorder)
+
+        self.assertTrue(is_completion(answer))
+        self.assertNotIn("stream", recorder.bodies[-1])
+        self.assertEqual(answer.choices[0].message.tool_calls[0].id, "call_1")
+
+    def test_a_gateway_that_ignores_stream_leaves_an_empty_stream(self) -> None:
+        payload = _responses_payload([_text_item("Hello there")])
+        recorder = self._refused(httpx.Response(200, json=payload), ignores_stream=True)
+
+        self.assertEqual(list(self._round(recorder)), [])
+
+    def test_a_failed_or_broken_stream_raises_what_the_provider_said(self) -> None:
+        payload = _responses_payload([])
+        failed = {**payload, "status": "failed", "error": {"code": "x", "message": "Overloaded"}}
+        for events, expected in (
+            ([{"type": "response.failed", "response": failed}], "Overloaded"),
+            ([{"type": "error", "code": "x", "message": "Broken", "param": None}], "Broken"),
+            (_responses_events(payload)[:1], "ended before"),
+        ):
+            with (
+                self.subTest(expected),
+                self.assertRaisesRegex(RuntimeError, f"Streaming response failed.*{expected}"),
+            ):
+                forget_openai_responses_routes()
+                list(self._round(self._refused(_event_stream(events))))
 
 
 async def _drain_chat(client: Any, model: str, compressor: AsyncMock) -> list[dict[str, Any]]:

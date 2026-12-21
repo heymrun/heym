@@ -20,14 +20,27 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
     releaseId: "2026.42",
     publishedAt: new Date("2026-12-07T12:00:00Z"),
-    headline: "Prompt Suite imports, knowledge bases in clarification cards, regenerated replies, suggested prompts, and files and web pages in Chat",
+    headline: "Partial workflow edits and AI Fix, Prompt Suite imports, knowledge bases in clarification cards, regenerated replies, suggested prompts, and files and web pages in Chat",
     releaseTour: {
       label: "New in Heym",
       introTitle: "New in this release",
-      introDescription: "Import past runs into Prompt Suites, choose or create a vector store while planning a RAG request, regenerate a reply, take the suggested next message, and have Chat make files and read web pages.",
-      sectionOrder: ["prompt-history", "clarify-knowledge-bases", "chat-regenerate-next-prompt", "chat-files-and-pages"],
+      introDescription: "Fix a failed run with one click, change parts of a large workflow without rewriting it, import past runs into Prompt Suites, choose or create a vector store while planning a RAG request, regenerate a reply, take the suggested next message, and have Chat make files and read web pages.",
+      sectionOrder: ["assistant-changes", "prompt-history", "clarify-knowledge-bases", "chat-regenerate-next-prompt", "chat-files-and-pages"],
     },
     sections: [{
+      id: "assistant-changes",
+      title: "Fix and edit only what needs to change",
+      blocks: [{
+        type: "prose",
+        markdown: "The AI Assistant, Chat and MCP `heym_chat` now edit an existing workflow in parts: they send only the fields, nodes and connections that change, often several at once, and leave everything else exactly as it was. A small change to a very large workflow takes seconds. In the execution log, a failed node has **AI Fix**, which opens the assistant in Agent mode with the error, and **Go to Node**, which centers and zooms the canvas on that node. The message boxes also grow further with a long or pasted text.",
+      }],
+      tour: {
+        description: "Let the assistant fix a failed node, and change a large workflow without writing it again.",
+        useCases: ["Fix a failed node from the execution log", "Change one rule in a very long prompt", "Find a failed node on a crowded canvas"],
+        tourVisual: "assistant-changes",
+        docTarget: { categoryId: "reference", slug: "ai-assistant", title: "AI Assistant" },
+      },
+    }, {
       id: "prompt-history",
       title: "Turn past runs into test cases",
       blocks: [{
@@ -78,31 +91,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Combine photos of receipts into one PDF", "Put a table from the conversation into Excel", "Turn a web article into a Word document"],
         tourVisual: "chat-files-and-pages",
         docTarget: { categoryId: "reference", slug: "file-analysis", title: "File Analysis" },
-      },
-    }],
-  },
-
-  {
-    releaseId: "2026.41",
-    publishedAt: new Date("2026-12-03T12:00:00Z"),
-    headline: "OAuth Login for remote MCP servers",
-    releaseTour: {
-      label: "New in Heym",
-      introTitle: "New in this release",
-      introDescription: "Sign in to a remote MCP server from the Agent and MCP Call connections.",
-      sectionOrder: ["mcp-oauth-login"],
-    },
-    sections: [{
-      id: "mcp-oauth-login",
-      title: "OAuth Login for remote MCP",
-      blocks: [
-        { type: "prose", markdown: "SSE and Streamable HTTP connections on an **Agent** and on **MCP Call** now have **OAuth Login** next to **Fetch tools**. The sign-in opens in a popup and is saved as a credential: `{agent name} - {MCP name}` for an agent, and `{MCP name} - login` otherwise. Share that credential the same way as any other. The workflow stores only the credential id." },
-      ],
-      tour: {
-        description: "Sign in to a remote MCP server without pasting a token into headers.",
-        useCases: ["Connect an agent to an MCP server that asks you to sign in", "Call one tool on that server from MCP Call", "Sign out by deleting the credential"],
-        tourVisual: "mcp-oauth-login",
-        docTarget: { categoryId: "nodes", slug: "mcp-call-node", title: "MCP Call" },
       },
     }],
   },

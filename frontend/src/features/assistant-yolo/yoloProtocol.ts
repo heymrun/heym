@@ -9,11 +9,14 @@ import type {
 import type { ExecutionResult, NodeResult } from "@/types/workflow";
 
 import { parseWebhookJson, stringifyWebhookJson } from "@/lib/webhookBody";
+import { WORKFLOW_PATCH_FENCE } from "@/lib/workflowPatch";
 
 /** Fence tag of the block the assistant ends every YOLO-mode response with. */
 export const YOLO_FENCE = "```heym-yolo";
 /** Canvas runs one loop may start before it stops. */
 export const MAX_YOLO_ATTEMPTS = 5;
+/** Replies in a row whose changes did not fit before the loop stops asking for them again. */
+export const MAX_YOLO_PATCH_RETRIES = 2;
 /** Node rows shown under one run step before the rest collapse into "+N more nodes". */
 export const MAX_YOLO_NODE_ROWS = 25;
 export const YOLO_REPORT_INPUTS_MAX_CHARS = 2000;
@@ -180,7 +183,7 @@ export function stripYoloBlock(content: string): string {
 
 /** Keep control blocks out of the live reply even when their opening tag spans chunks. */
 export function visibleYoloDraft(content: string): string {
-  const tags = [YOLO_FENCE, "```heym-clarify"];
+  const tags = [YOLO_FENCE, "```heym-clarify", WORKFLOW_PATCH_FENCE];
   for (const tag of tags) {
     const start = content.indexOf(tag);
     if (start >= 0) return content.slice(0, start).trimEnd();
@@ -242,6 +245,11 @@ export function buildYoloRunReport(input: YoloRunReportInput): string {
   ];
   if (input.expect) lines.push(`Expected: ${input.expect}`);
   return lines.join("\n");
+}
+
+/** The user-role message the panel sends when a reply's change blocks do not fit the canvas. */
+export function buildYoloPatchReport(error: string): string {
+  return `[Change block error] Nothing was applied to the canvas. ${error} Read the node in Current Workflow Context and send corrected change blocks.`;
 }
 
 /** The compact line the chat shows for a report instead of a message bubble. */

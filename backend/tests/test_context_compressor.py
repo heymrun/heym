@@ -52,6 +52,46 @@ class TestEstimateTokens(unittest.TestCase):
                 self.assertLess(tokens, 3_000)
 
 
+class TestWorthwhileCompression(unittest.IsolatedAsyncioTestCase):
+    """A system prompt that fills the threshold alone must not cost a model call every round."""
+
+    async def _compress(self, system_chars: int, tool_chars: int) -> tuple[Any, MagicMock]:
+        from app.services.context_compressor import maybe_compress_messages
+
+        messages = [
+            {"role": "system", "content": "s" * system_chars},
+            {"role": "user", "content": "Edit it."},
+            *(
+                {"role": "tool", "content": "r" * tool_chars, "tool_call_id": f"c{index}"}
+                for index in range(3)
+            ),
+            {"role": "user", "content": "Go on."},
+        ]
+        client = MagicMock()
+        answer = client.chat.completions.create.return_value
+        answer.choices[0].message.content = "Summary"
+        _, info = await maybe_compress_messages(
+            messages, model="gpt-4o", client=client, context_limit_tokens=128_000
+        )
+        return info, client.chat.completions.create
+
+    async def test_a_few_short_results_behind_a_long_prompt_stay(self) -> None:
+        info, model_call = await self._compress(system_chars=420_000, tool_chars=2_000)
+
+        self.assertIsNone(info)
+        model_call.assert_not_called()
+
+    async def test_large_results_are_compressed(self) -> None:
+        info, _ = await self._compress(system_chars=420_000, tool_chars=12_000)
+
+        self.assertEqual(info["messages_compressed"], 3)
+
+    async def test_a_full_window_is_compressed_whatever_it_frees(self) -> None:
+        info, _ = await self._compress(system_chars=520_000, tool_chars=2_000)
+
+        self.assertIsNotNone(info)
+
+
 class TestGetContextLimit(unittest.TestCase):
     def test_minimax_m4_uses_million_token_window_without_provider_lookup(self) -> None:
         from app.services.context_compressor import get_context_limit

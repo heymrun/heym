@@ -976,6 +976,89 @@ Here is the workflow:
         builder_kwargs = client.chat.completions.create.call_args.kwargs
         self.assertEqual(builder_kwargs["temperature"], 0.0)
 
+    async def _edit_with_reply(self, workflow: MagicMock, reply: str) -> dict:
+        response = MagicMock()
+        response.choices = [MagicMock(message=MagicMock(content=reply))]
+        client = MagicMock()
+        client.chat.completions.create.return_value = response
+        db = MagicMock()
+        db.execute = AsyncMock(return_value=MagicMock(scalar=MagicMock(return_value=3)))
+        db.flush = AsyncMock()
+        with (
+            patch("app.api.ai_assistant.get_workflow_for_user", AsyncMock(return_value=workflow)),
+            patch(
+                "app.api.ai_assistant.template_service.list_node_templates",
+                AsyncMock(return_value=[]),
+            ),
+        ):
+            raw = await edit_and_run_generated_workflow_tool(
+                db=db,
+                user=MagicMock(id=workflow.owner_id, user_rules=None),
+                client=client,
+                model="gpt-4o-mini",
+                selected_credential=MagicMock(id=uuid.uuid4(), owner_id=workflow.owner_id),
+                selected_model="gpt-4o-mini",
+                workflow_id=str(workflow.id),
+                instructions="Shorter",
+                inputs={},
+                available_workflows=[],
+                public_base_url="http://localhost",
+            )
+        return json.loads(raw)
+
+    def _two_node_workflow(self) -> MagicMock:
+        workflow = MagicMock()
+        workflow.id, workflow.owner_id = uuid.uuid4(), uuid.uuid4()
+        workflow.name, workflow.description = "Echo", "Echoes text."
+        workflow.nodes = [
+            {
+                "id": "input",
+                "type": "textInput",
+                "position": {"x": 0, "y": 0},
+                "data": {"label": "request", "inputFields": [{"key": "text"}]},
+            },
+            {
+                "id": "output",
+                "type": "output",
+                "position": {"x": 260, "y": 0},
+                "data": {"label": "done", "message": "$request.text and more"},
+            },
+        ]
+        workflow.edges = [{"id": "e1", "source": "input", "target": "output"}]
+        return workflow
+
+    async def test_edit_applies_every_change_block_of_the_builders_reply(self) -> None:
+        workflow = self._two_node_workflow()
+        blocks = [
+            {
+                "op": "replace_text",
+                "id": "output",
+                "field": "message",
+                "old_text": " and more",
+                "new_text": "",
+            },
+            {"op": "update_workflow", "name": "Short echo"},
+        ]
+        reply = "\n".join(f"```json\n{json.dumps({'changes': [b]})}\n```" for b in blocks)
+
+        result = await self._edit_with_reply(workflow, reply)
+
+        self.assertEqual(result["status"], "edited")
+        self.assertEqual(workflow.nodes[1]["data"]["message"], "$request.text")
+        self.assertEqual(workflow.name, "Short echo")
+        self.assertEqual(workflow.edges[0]["id"], "e1")
+
+    async def test_an_edit_whose_change_does_not_fit_leaves_the_workflow_alone(self) -> None:
+        workflow = self._two_node_workflow()
+        reply = json.dumps({"changes": [{"op": "remove_node", "id": "ghost"}]})
+
+        result = await self._edit_with_reply(workflow, reply)
+
+        self.assertEqual(result["status"], "error")
+        self.assertIn("there is no node", result["error"])
+        self.assertEqual(workflow.name, "Echo")
+        self.assertEqual(len(workflow.nodes), 2)
+
     async def test_create_generated_workflow_builder_gets_the_catalog_without_asking(
         self,
     ) -> None:
