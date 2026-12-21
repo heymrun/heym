@@ -787,8 +787,9 @@ async def _run_chat_turn(
                 # The model answers the request again, without the reply it replaces.
                 all_messages = [m for m in all_messages if m.id != reply.id]
             conversation_row = await db.get(DashboardConversation, conv_uuid)
+            team_id = conversation_row.team_id if conversation_row is not None else None
             author_names: dict[uuid.UUID, str] | None = None
-            if conversation_row is not None and conversation_row.team_id is not None:
+            if team_id is not None:
                 author_ids = {m.author_user_id for m in all_messages if m.author_user_id}
                 if author_ids:
                     named = await db.execute(
@@ -835,7 +836,7 @@ async def _run_chat_turn(
                     earlier_skill_names=conversation_skill_names(
                         message.content for message in all_messages if message.role == "user"
                     ),
-                    team_id=conversation_row.team_id if conversation_row is not None else None,
+                    team_id=team_id,
                     saved_workflow_ids=saved_workflow_ids(
                         message.content for message in all_messages if message.role == "assistant"
                     ),
@@ -926,6 +927,7 @@ async def _run_chat_turn(
                 files=files,
                 work=work,
                 repeat_guard=earlier,
+                team_id=team_id,
             ):
                 if chunk.startswith("data: "):
                     try:

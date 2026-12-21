@@ -73,6 +73,7 @@ from app.api.chat_memory import (
     summarize_user_memory_tool,
     user_memory_tool_label,
 )
+from app.api.chat_team_share import report_workflow_share, share_new_workflow
 from app.api.chat_work import ChatWorkTools
 from app.api.data_tables import create_data_table as create_data_table_route
 from app.api.deps import get_current_user
@@ -2154,8 +2155,12 @@ async def create_and_run_generated_workflow_tool(
     credential_mode: CredentialPromptMode = CredentialPromptMode.ASK_AND_CREATE,
     data_table_choices: list[DataTableChoice] | None = None,
     progress: ToolProgress | None = None,
+    team_id: uuid.UUID | None = None,
 ) -> str:
-    """Generate a workflow with the AI Builder prompt and save it (no execution)."""
+    """Generate a workflow with the AI Builder prompt and save it (no execution).
+
+    With `team_id`, the team of the conversation, the workflow starts shared with that team.
+    """
     if cancel_event is not None and cancel_event.is_set():
         return json.dumps({"status": "cancelled", "error": "Execution cancelled"})
 
@@ -2248,6 +2253,7 @@ async def create_and_run_generated_workflow_tool(
         )
         db.add(workflow)
         await db.flush()
+        team = await share_new_workflow(db, user, workflow, team_id)
 
         run_inputs = dict(inputs or {})
         input_fields = extract_input_fields_from_workflow(workflow)
@@ -2267,7 +2273,10 @@ async def create_and_run_generated_workflow_tool(
             run_inputs,
             None,
             status_value="created",
-            extra=_saved_workflow_extra(credential_pass, builder_mode, table_pass),
+            extra={
+                **(_saved_workflow_extra(credential_pass, builder_mode, table_pass) or {}),
+                **report_workflow_share(user, workflow, team),
+            },
         )
     except Exception as exc:
         logger.exception("Dashboard chat create_workflow failed")
@@ -3715,6 +3724,7 @@ async def stream_dashboard_chat(
     files: "ChatFileTools | None" = None,
     work: "ChatWorkTools | None" = None,
     repeat_guard: EarlierReply | None = None,
+    team_id: uuid.UUID | None = None,
 ) -> AsyncGenerator[str, None]:
     """Run dashboard chat with tool use: loop non-streaming calls with tools until no tool_calls, then yield final content.
 
@@ -3723,6 +3733,8 @@ async def stream_dashboard_chat(
     With `work`, it may ask the linked Heym Work.
     With `repeat_guard`, a regenerated reply whose earlier version took actions is offered
     read-only tools only, and any other call it makes is refused without running.
+    With `team_id`, the conversation is that team's, and a workflow the turn creates starts
+    shared with it.
     """
     user_id = user.id
     is_reasoning = is_reasoning_model(model)
@@ -4515,6 +4527,7 @@ async def stream_dashboard_chat(
                                 credential_mode=credential_mode,
                                 data_table_choices=table_choices,
                                 progress=tool_progress,
+                                team_id=team_id,
                             )
                         )
                         async for event in follow_tool(builder_task, tc.id, tool_progress):
