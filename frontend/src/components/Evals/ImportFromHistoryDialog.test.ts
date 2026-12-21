@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from "pinia";
-import { createSSRApp, defineComponent, h, type Component } from "vue";
+import { createSSRApp, h, type Component, type FunctionalComponent } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -40,22 +40,17 @@ vi.mock("@/composables/useOverlayBackHandler", () => ({
   onDismissOverlays: vi.fn(() => () => {}),
 }));
 
-vi.mock("@/components/ui/Dialog.vue", () => ({
-  default: defineComponent({
-    name: "DialogStub",
-    props: {
-      open: { type: Boolean, default: false },
-      title: { type: String, default: "" },
-      size: { type: String, default: "md" },
-    },
-    setup(props, { slots }) {
-      return () =>
-        props.open
-          ? h("div", { "data-testid": "dialog", "data-title": props.title }, slots.default?.())
-          : null;
-    },
-  }),
-}));
+vi.mock("@/components/ui/Dialog.vue", () => {
+  const DialogStub: FunctionalComponent<{ open?: boolean; title?: string; size?: string }> = (
+    props,
+    { slots },
+  ) =>
+    props.open
+      ? h("div", { "data-testid": "dialog", "data-title": props.title ?? "" }, slots.default?.())
+      : null;
+  DialogStub.props = ["open", "title", "size"];
+  return { default: DialogStub };
+});
 
 vi.mock("@/stores/theme", () => ({
   useThemeStore: () => ({
@@ -87,13 +82,10 @@ const baseSuite: EvalSuite = {
 };
 
 function stubComponent(name: string): Component {
-  return defineComponent({
-    name,
-    inheritAttrs: false,
-    setup(_props, { slots, attrs }) {
-      return () => h("div", { "data-stub": name, ...attrs }, slots.default?.());
-    },
-  });
+  const Stub: FunctionalComponent = (_props, { slots, attrs }) =>
+    h("div", { "data-stub": name, ...attrs }, slots.default?.());
+  Stub.inheritAttrs = false;
+  return Stub;
 }
 
 describe("ImportFromHistoryDialog", () => {
@@ -123,7 +115,7 @@ describe("ImportFromHistoryDialog", () => {
       render: () => h(EvalsTestCasesPanel, { suite: baseSuite, credentialId: "cred-1" }),
     });
     app.use(createPinia());
-    app.component("apexchart", stubComponent("ApexChartStub"));
+    app.component("Apexchart", stubComponent("ApexChartStub"));
 
     const html = await renderToString(app);
     expect(html).toContain("Import from History");
@@ -168,7 +160,7 @@ describe("ImportFromHistoryDialog", () => {
         }),
     });
     app.use(createPinia());
-    app.component("apexchart", stubComponent("ApexChartStub"));
+    app.component("Apexchart", stubComponent("ApexChartStub"));
 
     const html = await renderToString(app);
     expect(html).not.toContain("import-from-history-btn");

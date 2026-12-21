@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 from sqlalchemy.dialects import postgresql
 
 from app.services.eval_common import EvalNotFoundError
+from app.services.json_output import repair_instruction
 from app.services.prompt_suite_history import (
     MAX_HISTORY_PREVIEW_LIMIT,
     HistoryCasePreview,
@@ -25,6 +26,55 @@ def _rows_result(rows: list[object]) -> SimpleNamespace:
 
 
 class TraceToCaseTests(unittest.TestCase):
+    def test_latest_user_turn_survives_internal_followups(self) -> None:
+        review = (
+            "Human review decision received for a previous approval checkpoint.\nDecision: approved"
+        )
+        repair = repair_instruction("invalid JSON")
+        for followups in ([repair], [review], [review, repair, repair]):
+            turns = ["old question", "current question", *followups]
+            messages = [{"role": "user", "content": text} for text in turns]
+            contents = [{"role": "user", "parts": [{"text": text}]} for text in turns]
+            for kind, request in (
+                ("chat.completions", {"messages": messages}),
+                ("messages", {"messages": messages}),
+                ("responses", {"input": messages}),
+                ("generateContent", {"contents": contents}),
+            ):
+                with self.subTest(kind=kind, followups=followups):
+                    self.assertEqual(
+                        trace_to_case(request, {"text": "final"}, request_type=kind),
+                        HistoryCasePreview("current question", "final", False),
+                    )
+        self.assertIsNone(trace_to_case({"messages": messages[2:]}, {"text": "final"}))
+
+        fallback_resume = {
+            "messages": [
+                {"role": "user", "content": "old question"},
+                {"role": "assistant", "content": "draft plan"},
+                {
+                    "role": "user",
+                    "content": (
+                        "This plan has been reviewed by a human. Continue from it and execute it "
+                        "now."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        "Continue the original task after human review.\n\n"
+                        "Original task:\ncurrent question\n\n"
+                        "Human-approved Markdown plan:\ndraft plan\n\n"
+                        "Execute the approved plan now."
+                    ),
+                },
+            ]
+        }
+        self.assertEqual(
+            trace_to_case(fallback_resume, {"text": "final"}),
+            HistoryCasePreview("current question", "final", False),
+        )
+
     def test_preserves_recorded_text_and_unicode(self) -> None:
         request = {
             "messages": [
@@ -214,6 +264,35 @@ class HistoryRetrievalTests(unittest.IsolatedAsyncioTestCase):
                     workflow_id=uuid.uuid4(),
                     node_id="set-1",
                 )
+
+    async def test_preview_ignores_drafts_and_nodes_that_did_not_run(self) -> None:
+        wf = SimpleNamespace(nodes=[{"id": "bot", "type": "agent"}])
+        entries = [
+            {"node_id": "bot", "status": "skipped"},
+            {"node_id": "bot", "status": "success", "metadata": {"hitl_wait": True}},
+            {
+                "node_id": "bot",
+                "status": "success",
+                "metadata": {"hitl_phase": "pre_review", "trace_id": str(uuid.uuid4())},
+            },
+            {
+                "node_id": "bot",
+                "status": "success",
+                "output": {"hitlPhase": "pre_review"},
+                "metadata": {"trace_id": str(uuid.uuid4())},
+            },
+        ]
+        db = AsyncMock()
+        db.execute.return_value = _rows_result(
+            [(uuid.uuid4(), datetime.now(timezone.utc), entries)]
+        )
+        with patch("app.services.prompt_suite_history.get_accessible_workflow", return_value=wf):
+            page = await preview_history_cases(
+                db, user_id=uuid.uuid4(), workflow_id=uuid.uuid4(), node_id="bot"
+            )
+        db.execute.assert_awaited_once()
+        self.assertEqual(page.items, [])
+        self.assertEqual(page.skipped_count, 0)
 
     async def test_preview_batches_traces_enforces_filters_and_handles_retries(self) -> None:
         user_id = uuid.uuid4()

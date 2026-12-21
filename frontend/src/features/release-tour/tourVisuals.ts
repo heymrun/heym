@@ -4,7 +4,7 @@ import ChatFilesAndPagesTourVisual from "@/features/release-tour/components/visu
 import ChatRegenerateNextPromptTourVisual from "@/features/release-tour/components/visuals/ChatRegenerateNextPromptTourVisual.vue";
 import ClarifyKnowledgeBasesTourVisual from "@/features/release-tour/components/visuals/ClarifyKnowledgeBasesTourVisual.vue";
 import FallbackTourVisual from "@/features/release-tour/components/visuals/FallbackTourVisual.vue";
-import HistoryRerunBarTourVisual from "@/features/release-tour/components/visuals/HistoryRerunBarTourVisual.vue";
+import PromptHistoryTourVisual from "@/features/release-tour/components/visuals/PromptHistoryTourVisual.vue";
 import McpOAuthLoginTourVisual from "@/features/release-tour/components/visuals/McpOAuthLoginTourVisual.vue";
 
 /** Maps a section's `tourVisual` key to the mock UI that demonstrates it. */
@@ -12,7 +12,7 @@ export const TOUR_VISUALS: Record<string, Component> = {
   "chat-files-and-pages": ChatFilesAndPagesTourVisual,
   "chat-regenerate-next-prompt": ChatRegenerateNextPromptTourVisual,
   "clarify-knowledge-bases": ClarifyKnowledgeBasesTourVisual,
-  "history-rerun-bar": HistoryRerunBarTourVisual,
+  "prompt-history": PromptHistoryTourVisual,
   "mcp-oauth-login": McpOAuthLoginTourVisual,
 };
 

@@ -85,6 +85,32 @@ def _extract_strict_text(content: Any) -> str | None:
     return "\n".join(parts) if parts else None
 
 
+_HITL_TASK_PREFIX = "Continue the original task after human review.\n\nOriginal task:\n"
+_HITL_TASK_MARKER = "\n\nHuman-approved Markdown plan:\n"
+_HITL_HISTORY_NOTE = "This plan has been reviewed by a human. Continue from it and execute it now."
+
+
+def _user_turn(previous: str | None, text: str | None) -> str | None:
+    # Transports record repair_instruction and human-review resume prompts as user turns.
+    # Match the generated templates without discarding ordinary chat history.
+    if text:
+        if (
+            (
+                text.startswith("Your previous reply could not be used: ")
+                and "Reply again with only the corrected JSON object." in text
+            )
+            or text.startswith(
+                "Human review decision received for a previous approval checkpoint.\nDecision: "
+            )
+            or text == _HITL_HISTORY_NOTE
+        ):
+            return previous
+        if text.startswith(_HITL_TASK_PREFIX) and _HITL_TASK_MARKER in text:
+            original = text[len(_HITL_TASK_PREFIX) :].split(_HITL_TASK_MARKER, 1)[0]
+            return original or previous
+    return text
+
+
 def _extract_anthropic_user_and_tools(messages: list[Any]) -> tuple[str | None, bool]:
     used_tools = False
     last_user_text: str | None = None
@@ -119,9 +145,11 @@ def _extract_anthropic_user_and_tools(messages: list[Any]) -> tuple[str | None, 
                 if has_unsupported:
                     last_user_text = None
                 elif texts:
-                    last_user_text = "\n".join(texts)
+                    last_user_text = _user_turn(last_user_text, "\n".join(texts))
         elif role == "user":
-            last_user_text = content if isinstance(content, str) else None
+            last_user_text = _user_turn(
+                last_user_text, content if isinstance(content, str) else None
+            )
     return last_user_text, used_tools
 
 
@@ -158,7 +186,7 @@ def _extract_gemini_user_and_tools(contents: list[Any]) -> tuple[str | None, boo
             if has_unsupported:
                 last_user_text = None
             elif texts:
-                last_user_text = "\n".join(texts)
+                last_user_text = _user_turn(last_user_text, "\n".join(texts))
     return last_user_text, used_tools
 
 
@@ -173,7 +201,7 @@ def _extract_responses_user_and_tools(items: list[Any]) -> tuple[str | None, boo
             used_tools = True
             continue
         if item.get("role") == "user":
-            last_user_text = _extract_strict_text(item.get("content"))
+            last_user_text = _user_turn(last_user_text, _extract_strict_text(item.get("content")))
     return last_user_text, used_tools
 
 
@@ -186,7 +214,7 @@ def _extract_chat_user_and_tools(messages: list[Any]) -> tuple[str | None, bool]
         if msg.get("role") == "tool" or msg.get("tool_calls"):
             used_tools = True
         if msg.get("role") == "user":
-            last_user_text = _extract_strict_text(msg.get("content"))
+            last_user_text = _user_turn(last_user_text, _extract_strict_text(msg.get("content")))
     return last_user_text, used_tools
 
 
@@ -383,10 +411,18 @@ async def preview_history_cases(
         for entry in node_results:
             if not isinstance(entry, dict) or entry.get("node_id") != node_id:
                 continue
+            metadata = entry.get("metadata")
+            output = entry.get("output")
+            if (
+                entry.get("status") == "skipped"
+                or (isinstance(metadata, dict) and metadata.get("hitl_wait") is True)
+                or (isinstance(metadata, dict) and metadata.get("hitl_phase") == "pre_review")
+                or (isinstance(output, dict) and output.get("hitlPhase") == "pre_review")
+            ):
+                continue
             if entry.get("status") != "success":
                 skipped_count += 1
                 continue
-            metadata = entry.get("metadata")
             raw_trace_id = metadata.get("trace_id") if isinstance(metadata, dict) else None
             trace_uuid = _parse_uuid(raw_trace_id)
             if trace_uuid is None:
