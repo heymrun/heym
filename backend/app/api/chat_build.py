@@ -35,8 +35,9 @@ from app.api.ai_assistant import (
 from app.api.chat_agent_memory import INSERT_AGENT_MEMORY_TOOL_SCHEMA, ChatAgentMemoryTool
 from app.api.chat_cleanup import ChatCleanupTools
 from app.api.chat_evals import ChatEvalTools
+from app.api.chat_team_share import report_workflow_share, share_new_workflow
 from app.api.workflows import extract_input_fields_from_workflow, get_workflow_for_user
-from app.db.models import Credential, User, Workflow
+from app.db.models import Credential, Team, User, Workflow
 from app.services import file_intake_service, template_service
 from app.services.audit_log import audit
 from app.services.chat_attachments import run_attachment
@@ -406,7 +407,8 @@ class ChatBuildSession:
         self.llm_session_id = llm_session_id or str(uuid.uuid4())
         self.attachments = list(attachments)
         self.conversation_id = conversation_id
-        # The team the conversation is shared with; a dashboard the turn creates is shared too.
+        # The team the conversation is shared with; a workflow or dashboard the turn creates
+        # is shared too.
         self.team_id = team_id
         # MCP turns: credentials are created on a Heym page, never in the chat.
         self.credential_form = credential_form
@@ -832,6 +834,7 @@ class ChatBuildSession:
         edges = config["edges"]
 
         version_number: int | None = None
+        team: Team | None = None
         if existing is not None:
             if getattr(existing, "kind", "workflow") == "dashboard_widget":
                 blocked = dashboard_widget_blocked_nodes_error(nodes)
@@ -869,6 +872,7 @@ class ChatBuildSession:
                 edges=edges,
             )
             self.db.add(workflow)
+            team = await share_new_workflow(self.db, self.user, workflow, self.team_id)
         if existing is not None:
             await queue_collab_saved(
                 self.db, workflow.id, self.user.id, session=None, state_hash=None
@@ -889,6 +893,7 @@ class ChatBuildSession:
         self.progress.record_save(workflow.id)
 
         extra = _saved_workflow_extra(credential_pass, self.builder_mode, table_pass) or {}
+        extra.update(report_workflow_share(self.user, workflow, team))
         # Edit History stores what a save replaced as version N; the saved state is N + 1.
         if existing is None:
             extra["version"] = 1
@@ -1123,6 +1128,7 @@ class ChatBuildSession:
             if blocked is not None:
                 return tool_error(blocked)
         version_number: int | None = None
+        team: Team | None = None
         if existing is not None:
             before = WorkflowSnapshot.capture(existing)
             nodes = keep_stored_record_data(nodes, before.nodes)
@@ -1141,6 +1147,7 @@ class ChatBuildSession:
                 edges=edges,
             )
             self.db.add(workflow)
+            team = await share_new_workflow(self.db, self.user, workflow, self.team_id)
         if existing is not None:
             await queue_collab_saved(
                 self.db, workflow.id, self.user.id, session=None, state_hash=None
@@ -1159,7 +1166,7 @@ class ChatBuildSession:
             nodes=len(workflow.nodes or []),
         )
         self.progress.record_save(workflow.id)
-        extra: dict[str, Any] = {}
+        extra: dict[str, Any] = report_workflow_share(self.user, workflow, team)
         if existing is None:
             extra["version"] = 1
         elif version_number is not None:

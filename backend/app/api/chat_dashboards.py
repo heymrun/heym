@@ -29,13 +29,12 @@ from pydantic import ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.chat_team_share import conversation_team
 from app.api.workflows import get_workflow_for_user
 from app.db.models import (
     Dashboard,
     DashboardTeamShare,
     DashboardWidget,
-    Team,
-    TeamMember,
     User,
     Workflow,
 )
@@ -515,15 +514,7 @@ async def create_dashboard_for_chat(
         name = DashboardCreateRequest(name=_text_arg(args.get("name"))).name
     except ValidationError:
         return {"error": "name must be a short, non-empty dashboard name (at most 255 characters)"}
-    team = (
-        await db.scalar(
-            select(Team)
-            .join(TeamMember, TeamMember.team_id == Team.id)
-            .where(Team.id == team_id, TeamMember.user_id == user.id)
-        )
-        if team_id is not None
-        else None
-    )
+    team = await conversation_team(db, user, team_id)
     dashboard = Dashboard(owner_id=user.id, name=name)
     db.add(dashboard)
     if team is not None:
