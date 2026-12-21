@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { AgentSuiteStep } from "@/components/Evals/AgentSuite/AgentSuiteStepper.vue";
 import Button from "@/components/ui/Button.vue";
+import { cn } from "@/lib/utils";
 
 interface Props {
   step: AgentSuiteStep;
@@ -22,7 +23,14 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="flex items-center justify-between gap-3 border-t border-border/40 px-4 py-3">
+  <!-- A saved suite shows the New suite button in this corner until the page is wide enough
+       to have a margin for it. -->
+  <div
+    :class="cn(
+      'flex items-center justify-between gap-3 border-t border-border/40 px-4 py-3',
+      !isNew && 'pr-20 min-[1440px]:pr-4',
+    )"
+  >
     <p class="text-xs text-destructive">
       {{ error }}
     </p>

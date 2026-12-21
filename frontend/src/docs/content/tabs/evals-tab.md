@@ -13,7 +13,7 @@ The **Evals** tab is a separate page at `/evals`. It lets you create evaluation 
 
 ## Eval Suites
 
-- **New Suite** – Choose **Prompt suite** to test a system prompt across models, or **Agent suite** to check an agent's real runs (see [Agent Suites](#agent-suites))
+- **New suite** – The **+** button at the bottom right asks what you want to create: a **Prompt suite** to test a system prompt across models, or an **Agent suite** to check an agent's real runs (see [Agent Suites](#agent-suites))
 - **Suite picker** – Lists prompt and agent suites together with the type beside each name; type to search
 - **Create suite** – Define a suite with a name and description
 - **Select workflow** – Choose which workflow to evaluate
@@ -75,7 +75,7 @@ Temperature and reasoning effort are hidden in this mode, and the run uses fixed
 
 An agent suite checks one [Agent](../nodes/agent-node.md) node against its runs. It reads them from [Traces](./traces-tab.md), where every run already records its time, tokens, cost and tool calls, and it can also run the workflow for you.
 
-Create one with **New Suite** → **Agent suite** and follow three steps:
+Click the **+** button at the bottom right, choose **Agent suite** and follow three steps:
 
 1. **Agent** – Pick the workflow, then its agent node. Only workflows with an agent node are listed; a workflow or agent that has not run yet is shown but cannot be picked. The picked agent's settings (model, instructions, tools and limits) show on the right, and a read-only canvas of its workflow, with the agent highlighted, shows below.
 2. **Baseline** – The agent's last 10 runs: latency p50 and p95, cost per run, tokens per run and tool calls per run, which tools it called and how often, and each run's own numbers. Runs that ended in an error are listed but left out of the baseline.

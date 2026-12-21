@@ -12,6 +12,7 @@ import AgentSuiteStepper, { type AgentSuiteStep as Step } from "@/components/Eva
 import { EMPTY_THRESHOLDS, apiErrorText as errorText } from "@/components/Evals/AgentSuite/agentSuiteFormat";
 import { useStepQuery } from "@/components/Evals/AgentSuite/useStepQuery";
 import { buildDefaultAgentSuiteName, truncateEvalSuiteName } from "@/lib/evalSuiteName";
+import { cn } from "@/lib/utils";
 import { evalsApi } from "@/services/api";
 import type { AgentMetrics, AgentSuite, AgentSuiteRun, AgentThresholds, ToolAssertion } from "@/types/evals";
 
@@ -229,7 +230,8 @@ const { pushStep } = useStepQuery(applyStep, () => isNew.value);
       @go="goTo"
     />
 
-    <div class="min-h-0 flex-1 overflow-y-auto p-4">
+    <!-- The extra room lets the last rows scroll clear of the New suite button. -->
+    <div :class="cn('min-h-0 flex-1 overflow-y-auto p-4', !isNew && 'pb-28 min-[1440px]:pb-4')">
       <AgentSuiteAgentStep
         v-if="step === 1"
         v-model:workflow-id="workflowId"

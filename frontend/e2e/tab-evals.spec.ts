@@ -354,6 +354,40 @@ test("a slow /runs response on the new suite does not leak the previous suite's 
   await expect(page.getByRole("button", { name: "Select models" })).toBeVisible();
 });
 
+test("the floating button asks which suite to create, for prompt and agent suites", async ({ page }) => {
+  const suiteA = await createPromptSuite(page, "First Suite");
+  await page.goto(`/evals?suite=${suiteA}`);
+
+  const newSuite = page.getByRole("button", { name: "New suite", exact: true });
+  const question = page.getByText("What do you want to create?");
+  await expect(newSuite).toHaveCount(1);
+  await expect(question).toBeHidden();
+
+  // Nothing is created before a choice is made.
+  await newSuite.click();
+  await expect(question).toBeVisible();
+  await expect(page.getByTestId("eval-new-prompt-suite")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(question).toBeHidden();
+  await expect(newSuite).toBeFocused();
+
+  await newSuite.click();
+  await page.getByRole("heading", { name: "Test Cases" }).click();
+  await expect(question).toBeHidden();
+
+  // The agent setup has its own Next and Create buttons, so the floating one steps aside.
+  await newSuite.click();
+  await page.getByTestId("eval-new-agent-suite").click();
+  await expect(page).toHaveURL(/new=agent/);
+  await expect(newSuite).toHaveCount(0);
+  await page.getByTestId("agent-suite-cancel").click();
+
+  await newSuite.click();
+  await page.getByTestId("eval-new-prompt-suite").click();
+  await expect(question).toBeHidden();
+  await expect(page.getByTestId("eval-suite-name")).toHaveValue("New Eval Suite");
+});
+
 test("editing prompt then clicking New Suite within 1s saves to the original suite", async ({ page }) => {
   const suiteA = await createPromptSuite(page, "Original Suite");
   await page.goto(`/evals?suite=${suiteA}`);

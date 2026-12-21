@@ -248,7 +248,8 @@ function formatRunScoring(run: EvalRunListItem): string {
         </Button>
       </div>
     </div>
-    <div class="flex-1 overflow-auto p-4 space-y-4">
+    <!-- The extra room lets the last runs scroll clear of the New suite button. -->
+    <div class="flex-1 overflow-auto p-4 pb-28 space-y-4 min-[1440px]:pb-4">
       <div
         ref="contentTopRef"
       />
