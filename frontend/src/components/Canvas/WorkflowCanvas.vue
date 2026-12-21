@@ -137,7 +137,9 @@ let processingScheduled = false;
 
 /** DebugPanel uses `duration-200` height transitions; fitView before finish measures the wrong pane. */
 const FIT_VIEW_AFTER_LAYOUT_MS = 260;
+const GO_TO_NODE_ZOOM = 1.5;
 let fitAfterLayoutTimer: number | null = null;
+let nodeToCenter: string | null = null;
 
 function scheduleFitViewAfterLayout(): void {
   if (fitAfterLayoutTimer !== null) {
@@ -145,9 +147,24 @@ function scheduleFitViewAfterLayout(): void {
   }
   fitAfterLayoutTimer = window.setTimeout((): void => {
     fitAfterLayoutTimer = null;
-    fitView({ padding: 0.2 });
+    const nodeId = nodeToCenter;
+    nodeToCenter = null;
+    if (nodeId) void fitView({ nodes: [nodeId], maxZoom: GO_TO_NODE_ZOOM, duration: 400 });
+    else fitView({ padding: 0.2 });
   }, FIT_VIEW_AFTER_LAYOUT_MS);
 }
+
+// Panels beside the canvas have a flow of their own, so they ask for a node through the store.
+// It shares the timer of the layout fit: a panel the selection opens would otherwise show the
+// whole workflow again right after.
+watch(
+  () => workflowStore.canvasFocusRequest,
+  (request) => {
+    if (!request) return;
+    nodeToCenter = request.nodeId;
+    scheduleFitViewAfterLayout();
+  },
+);
 
 function updateNodeInternalsAfterDom(nodeIds: string[]): void {
   if (nodeIds.length === 0) return;

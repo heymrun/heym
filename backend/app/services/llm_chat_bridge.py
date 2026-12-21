@@ -22,7 +22,7 @@ import logging
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -97,13 +97,22 @@ class _Completion:
 
 
 @dataclass
+class _ToolCallPart:
+    index: int
+    function: _Function
+    id: str | None = None
+
+
+@dataclass
 class _Delta:
     content: str | None = None
+    tool_calls: list[_ToolCallPart] | None = None
 
 
 @dataclass
 class _ChunkChoice:
     delta: _Delta
+    finish_reason: str | None = None
 
 
 @dataclass
@@ -164,14 +173,16 @@ def completion_caller(client: Any, model: str) -> Callable[..., Any]:
 def open_chat_round(client: Any, **kwargs: Any) -> Any:
     """A streamed Chat Completions answer, or the whole answer where the model cannot stream.
 
-    Models OpenCode serves on another API, and requests OpenAI only takes on Responses, still
+    Responses streams too: a whole workflow written in one silent answer outlasts the gateways
+    and proxies on the way. Only the models OpenCode serves on Messages or generateContent
     answer in one piece. Tell the two apart with `is_completion`.
     """
     model = str(kwargs.get("model") or "")
-    whole = {**kwargs, "stream": False}
     protocol = gateway_protocol(client, model)
+    if protocol == "responses":
+        return _open_responses_stream(client, **kwargs)
     if protocol is not None:
-        return _complete(client, protocol, **whole)
+        return _complete(client, protocol, **{**kwargs, "stream": False})
     streamed = {**kwargs, "stream": True, "stream_options": {"include_usage": True}}
     if not is_native_openai(client):
         return client.chat.completions.create(**streamed)
@@ -182,7 +193,7 @@ def open_chat_round(client: Any, **kwargs: Any) -> Any:
         except Exception as exc:
             if not _learn_responses_route(route, exc):
                 raise
-    return _complete(client, "responses", **whole)
+    return _open_responses_stream(client, **kwargs)
 
 
 def is_completion(response: Any) -> bool:
@@ -408,11 +419,123 @@ def _to_completion(model: str, turn: TurnResult) -> _Completion:
 
 
 def _single_chunk_stream(completion: _Completion) -> Iterator[_Chunk]:
-    """These APIs are called without streaming, so the whole answer arrives as one chunk."""
+    """An answer that came without streaming, as one chunk."""
     text = completion.choices[0].message.content
     if text:
         yield _Chunk(choices=[_ChunkChoice(_Delta(content=text))])
     yield _Chunk(choices=[], usage=completion.usage)
+
+
+def _refuses_stream(exc: Exception) -> bool:
+    """A 400 about `stream`, e.g. OpenAI before it verified the organization."""
+    return getattr(exc, "status_code", None) == 400 and "stream" in str(exc).lower()
+
+
+def _open_responses_stream(client: Any, **kwargs: Any) -> Any:
+    """A Responses answer as Chat Completions chunks, or whole where streaming is refused."""
+    model = str(kwargs["model"])
+    transport = ResponsesTransport()
+    history = build_history(transport, "responses", kwargs.get("messages") or [])
+    try:
+        events = transport.stream(
+            client=client,
+            model=model,
+            history=history,
+            tools=kwargs.get("tools") or None,
+            opts=_request_opts(kwargs),
+        )
+    except ResponsesTransportError as exc:
+        raise _not_on_responses(model, exc) from exc
+    except Exception as exc:
+        if not _refuses_stream(exc):
+            raise
+        logger.info("%s cannot stream on the Responses API; asking for a whole answer", model)
+        return _complete(client, "responses", **{**kwargs, "stream": False})
+    return _responses_chunks(transport, events)
+
+
+def _responses_chunks(transport: ResponsesTransport, events: Any) -> Iterator[_Chunk]:
+    """Read a Responses event stream as the chunks Chat Completions would have sent.
+
+    The answer's raw items are remembered at the end, like a whole answer's, so reasoning goes
+    back verbatim on the next tool round.
+    """
+    items: list[Any] = []
+    kind = ""
+    try:
+        for event in events:
+            kind = getattr(event, "type", "")
+            if kind == "response.output_text.delta":
+                yield _Chunk(choices=[_ChunkChoice(_Delta(content=event.delta))])
+            elif kind == "response.output_item.added" and event.item.type == "function_call":
+                call = _Function(name=event.item.name, arguments="")
+                part = _ToolCallPart(event.output_index, call, id=event.item.call_id)
+                yield _Chunk(choices=[_ChunkChoice(_Delta(tool_calls=[part]))])
+            elif kind == "response.function_call_arguments.delta":
+                call = _Function(name="", arguments=event.delta)
+                part = _ToolCallPart(event.output_index, call)
+                yield _Chunk(choices=[_ChunkChoice(_Delta(tool_calls=[part]))])
+            elif kind == "response.output_item.done":
+                items.append(event.item)
+            elif kind in ("response.completed", "response.incomplete"):
+                turn = transport.to_turn(event.response)
+                if not turn.raw_items and items:
+                    # Some gateways leave the items out of the closing event.
+                    turn = replace(
+                        turn,
+                        raw_items=items,
+                        tool_calls=transport.to_turn(_ItemsOnly(items)).tool_calls,
+                    )
+                _remember("responses", turn)
+                yield _Chunk(
+                    choices=[_ChunkChoice(_Delta(), finish_reason=turn.finish_reason)],
+                    usage=_Usage(turn.prompt_tokens, turn.completion_tokens, turn.total_tokens),
+                )
+                return
+            elif kind in ("response.failed", "error"):
+                raise RuntimeError(_stream_failure(event))
+        if kind:
+            raise RuntimeError("Streaming response failed: it ended before the model finished.")
+        # No event at all: a gateway that ignores `stream` sent plain JSON, and callers ask again.
+    finally:
+        close = getattr(events, "close", None)
+        if callable(close):
+            close()
+
+
+@dataclass(frozen=True)
+class _ItemsOnly:
+    """Output items shaped like the response that would have carried them."""
+
+    output: list[Any]
+
+
+def _stream_failure(event: Any) -> str:
+    """The provider's reason in a `response.failed` or `error` event."""
+    error = getattr(getattr(event, "response", None), "error", None) or event
+    message = getattr(error, "message", None) or "the provider gave no reason"
+    return f"Streaming response failed: {message}"
+
+
+def _not_on_responses(model: str, exc: ResponsesTransportError) -> ModelProtocolError:
+    return ModelProtocolError(
+        f"The gateway did not accept {model} on the Responses API: "
+        f"{provider_detail(exc.__cause__ or exc)}"
+    )
+
+
+def _streamed_or_whole(
+    chunks: Iterator[_Chunk], client: Any, kwargs: dict[str, Any]
+) -> Iterator[_Chunk]:
+    """The streamed chunks, or the whole answer as one chunk when the stream carried nothing."""
+    carried = False
+    for chunk in chunks:
+        carried = True
+        yield chunk
+    if not carried:
+        yield from _single_chunk_stream(
+            _complete(client, "responses", **{**kwargs, "stream": False})
+        )
 
 
 def _create_turn(
@@ -430,10 +553,7 @@ def _create_turn(
     try:
         turn = transport.create(client=client, model=model, history=history, tools=tools, opts=opts)
     except ResponsesTransportError as exc:
-        raise ModelProtocolError(
-            f"The gateway did not accept {model} on the Responses API: "
-            f"{provider_detail(exc.__cause__ or exc)}"
-        ) from exc
+        raise _not_on_responses(model, exc) from exc
     _remember(protocol, turn)
     return turn
 
@@ -443,6 +563,11 @@ def _complete(client: Any, protocol: str, **kwargs: Any) -> Any:
 
     Request fields with no equivalent there (``stream_options``, ``extra_body``) are dropped.
     """
+    if protocol == "responses" and kwargs.get("stream"):
+        answer = _open_responses_stream(client, **kwargs)
+        if is_completion(answer):
+            return _single_chunk_stream(answer)
+        return _streamed_or_whole(answer, client, kwargs)
     model = str(kwargs["model"])
     turn = _create_turn(
         protocol,

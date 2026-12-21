@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.ai_assistant import (
     _CREDENTIAL_CHOICES_SCHEMA,
     _DATA_TABLE_CHOICES_SCHEMA,
+    MAX_TOOL_RESULT_CHARS,
     FileAttachment,
     _build_saved_workflow_payload,
     _builder_credential_mode,
@@ -46,6 +47,7 @@ from app.services.chat_build_mode import (
     FINISH_TOOL,
     INSERT_AGENT_MEMORY_TOOL,
     MAX_BUILD_TEST_RUNS,
+    PATCH_WORKFLOW_TOOL,
     RUN_WORKFLOW_TEST_TOOL,
     SAVE_WORKFLOW_TOOL,
     BuildProgress,
@@ -108,6 +110,15 @@ from app.services.skill_archive import SkillBundle, decode_zip_payload, read_zip
 from app.services.widget_record_data import keep_stored_record_data
 from app.services.workflow_access import user_can_write_workflow
 from app.services.workflow_dsl_prompt import build_assistant_prompt, workflow_dsl_reference
+from app.services.workflow_patch import (
+    CHANGE_BLOCK_RULES,
+    WorkflowPatchError,
+    WorkflowPatchResult,
+    apply_workflow_patch,
+    parse_changes,
+    with_checked_nodes,
+    written_nodes,
+)
 from app.services.workflow_save import (
     WorkflowSnapshot,
     add_workflow_version,
@@ -157,6 +168,69 @@ SAVE_WORKFLOW_TOOL_SCHEMA: dict[str, Any] = {
                 "separate_workflow": _SEPARATE_WORKFLOW_SCHEMA,
             },
             "required": ["workflow"],
+        },
+    },
+}
+
+PATCH_WORKFLOW_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": PATCH_WORKFLOW_TOOL,
+        "description": (
+            "Change parts of a saved workflow with change blocks and save it. Everything the "
+            "blocks do not name stays as it is, and either all of them apply or none.\n"
+            + CHANGE_BLOCK_RULES
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "workflow_id": {
+                    "type": "string",
+                    "description": (
+                        "Id of the workflow to change. Omit it when the turn has a target or "
+                        "already saved the workflow."
+                    ),
+                },
+                "changes": {
+                    "type": "array",
+                    "description": "The change blocks, applied in order.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "op": {
+                                "type": "string",
+                                "enum": [
+                                    "update_node",
+                                    "replace_text",
+                                    "add_node",
+                                    "remove_node",
+                                    "add_edge",
+                                    "remove_edge",
+                                    "update_workflow",
+                                ],
+                            },
+                            "id": {"type": "string"},
+                            "set": {"type": "object"},
+                            "unset": {"type": "array", "items": {"type": "string"}},
+                            "field": {"type": "string"},
+                            "old_text": {"type": "string"},
+                            "new_text": {"type": "string"},
+                            "replace_all": {"type": "boolean"},
+                            "node": {"type": "object"},
+                            "edge": {"type": "object"},
+                            "source": {"type": "string"},
+                            "target": {"type": "string"},
+                            "sourceHandle": {"type": "string"},
+                            "name": {"type": "string"},
+                            "description": {"type": "string"},
+                        },
+                        "required": ["op"],
+                    },
+                },
+                "credential_choices": _CREDENTIAL_CHOICES_SCHEMA,
+                "data_table_choices": _DATA_TABLE_CHOICES_SCHEMA,
+            },
+            "required": ["changes"],
         },
     },
 }
@@ -494,6 +568,7 @@ class ChatBuildSession:
             return tools + [
                 APPLY_SKILL_TOOL_SCHEMA,
                 SAVE_WORKFLOW_TOOL_SCHEMA,
+                PATCH_WORKFLOW_TOOL_SCHEMA,
                 RUN_WORKFLOW_TEST_TOOL_SCHEMA,
                 FINISH_TOOL_SCHEMA,
             ]
@@ -531,6 +606,23 @@ class ChatBuildSession:
                 "skill_name": args.get("skill_name"),
                 "files": paths,
             }
+        if name == PATCH_WORKFLOW_TOOL:
+            changes = args.get("changes") if isinstance(args.get("changes"), list) else []
+            return {
+                "workflow_id": args.get("workflow_id"),
+                "changes": [
+                    {
+                        "op": item.get("op"),
+                        "id": item.get("id") or item.get("source"),
+                        "fields": [
+                            *(item["set"] if isinstance(item.get("set"), dict) else {}),
+                            *([item["field"]] if item.get("field") else []),
+                        ],
+                    }
+                    for item in changes
+                    if isinstance(item, dict)
+                ],
+            }
         if name != SAVE_WORKFLOW_TOOL:
             return args
         workflow = args.get("workflow") if isinstance(args.get("workflow"), dict) else {}
@@ -555,6 +647,8 @@ class ChatBuildSession:
             return "Saving the skill..."
         if name == SAVE_WORKFLOW_TOOL:
             return "Saving the workflow..."
+        if name == PATCH_WORKFLOW_TOOL:
+            return "Editing the workflow..."
         if name == RUN_WORKFLOW_TEST_TOOL:
             attempt = min(self.progress.runs_used + 1, MAX_BUILD_TEST_RUNS)
             return f"Testing the workflow · attempt {attempt}/{MAX_BUILD_TEST_RUNS}..."
@@ -584,6 +678,8 @@ class ChatBuildSession:
             return await self._insert_agent_memory(args)
         if name == SAVE_WORKFLOW_TOOL:
             return await self._save(args)
+        if name == PATCH_WORKFLOW_TOOL:
+            return await self._patch(args)
         if name == RUN_WORKFLOW_TEST_TOOL:
             return await self._run_test(args, progress)
         return await self._finish(args)
@@ -608,11 +704,10 @@ class ChatBuildSession:
         workflow_id = requested or self.progress.workflow_id
         existing: Workflow | None = None
         if workflow_id is not None:
-            existing = await get_workflow_for_user(self.db, workflow_id, self.user.id)
-            if existing is None:
-                return tool_error("Workflow not found or no access")
-            if not await user_can_write_workflow(self.db, existing, self.user.id):
-                return tool_error("You have read-only access to this workflow")
+            found = await self._writable_workflow(workflow_id)
+            if isinstance(found, BuildToolOutcome):
+                return found
+            existing = found
 
         if self.skill_names():
             if (
@@ -633,17 +728,74 @@ class ChatBuildSession:
 
         if workflow_id is None and args.get("separate_workflow") is not True:
             # A skill chat's new workflow is a page loader, never a version of the skill's own.
-            found = await self._existing_workflow(
+            matches = await self._existing_workflow(
                 config["name"], from_conversation=not self.skill_names()
             )
-            if found is not None:
-                return found
+            if matches is not None:
+                return matches
+        return await self._store(args, config, existing)
 
+    async def _patch(self, args: dict[str, Any]) -> BuildToolOutcome:
+        """Apply change blocks to a saved workflow and store it like any other save."""
+        requested = self._requested_workflow_id(args.get("workflow_id"))
+        if isinstance(requested, BuildToolOutcome):
+            return requested
+        workflow_id = requested or self.progress.workflow_id
+        if workflow_id is None:
+            return tool_error("Pass the workflow_id of the workflow to change.")
+        existing = await self._writable_workflow(workflow_id)
+        if isinstance(existing, BuildToolOutcome):
+            return existing
+        # Change blocks build on the stored graph, which someone may have saved during the turn.
+        await self.db.refresh(existing)
+        try:
+            patched = apply_workflow_patch(
+                name=existing.name,
+                description=existing.description or "",
+                nodes=list(existing.nodes or []),
+                edges=list(existing.edges or []),
+                changes=parse_changes(args.get("changes")),
+            )
+        except WorkflowPatchError as exc:
+            return tool_error(f"Nothing was changed. {exc}")
+        if self.skill_names():
+            problem = skill_save_problem(list(existing.nodes or []), patched.nodes)
+            if problem is not None:
+                return tool_error(problem)
+        config = {
+            "name": patched.name,
+            "description": patched.description or None,
+            "nodes": patched.nodes,
+            "edges": patched.edges,
+        }
+        return await self._store(args, config, existing, patched)
+
+    async def _writable_workflow(self, workflow_id: uuid.UUID) -> Workflow | BuildToolOutcome:
+        """The workflow when this user may change it, or why not."""
+        workflow = await get_workflow_for_user(self.db, workflow_id, self.user.id)
+        if workflow is None:
+            return tool_error("Workflow not found or no access")
+        if not await user_can_write_workflow(self.db, workflow, self.user.id):
+            return tool_error("You have read-only access to this workflow")
+        return workflow
+
+    async def _store(
+        self,
+        args: dict[str, Any],
+        config: dict[str, Any],
+        existing: Workflow | None,
+        patched: WorkflowPatchResult | None = None,
+    ) -> BuildToolOutcome:
+        """Check and save the graph in `config`, then report it.
+
+        With `patched`, only the nodes the change blocks touched are checked; the others are
+        stored exactly as they were.
+        """
         catalog = await load_credential_catalog(self.db, self.user.id)
         table_catalog = await load_data_table_catalog(self.db, self.user.id)
         previous_nodes = existing.nodes if existing is not None else None
         nodes = _sanitize_generated_workflow_nodes(
-            config["nodes"],
+            written_nodes(config["nodes"], patched),
             accessible_credential_ids=await load_accessible_credential_ids(self.db, self.user.id),
             selected_credential=self.selected_credential,
             selected_model=self.model,
@@ -675,6 +827,8 @@ class ChatBuildSession:
                 result=json.dumps(payload), summary="Needs a data table", status="pending"
             )
         nodes = table_pass.nodes
+        if patched is not None:
+            nodes = with_checked_nodes(config["nodes"], nodes)
         edges = config["edges"]
 
         version_number: int | None = None
@@ -688,6 +842,8 @@ class ChatBuildSession:
             before = WorkflowSnapshot.capture(existing)
             # Per-record checklists are written only by the dashboards' markdown-task endpoints.
             nodes = keep_stored_record_data(nodes, before.nodes)
+            renamed = patched is None or patched.name != existing.name
+            described = patched is None or patched.description != (existing.description or "")
             existing.name = config["name"]
             existing.description = config["description"]
             existing.nodes = nodes
@@ -696,7 +852,11 @@ class ChatBuildSession:
             if graph_changed:
                 version_number = await add_workflow_version(self.db, existing, before, self.user.id)
             await sync_dashboard_widget(
-                self.db, existing, renamed=True, described=True, graph_changed=graph_changed
+                self.db,
+                existing,
+                renamed=renamed,
+                described=described,
+                graph_changed=graph_changed,
             )
             workflow = existing
         else:
@@ -735,19 +895,35 @@ class ChatBuildSession:
         elif version_number is not None:
             extra["version"] = version_number + 1
         extra["test_runs_left"] = MAX_BUILD_TEST_RUNS - self.progress.runs_used
-        result = _build_saved_workflow_payload(
-            workflow,
-            nodes,
-            edges,
-            extract_input_fields_from_workflow(workflow),
-            {},
-            status_value="created" if existing is None else "saved",
-            extra=extra,
+        input_fields = extract_input_fields_from_workflow(workflow)
+        status_value = "created" if existing is None else "saved"
+        result = (
+            _build_saved_workflow_payload(
+                workflow, nodes, edges, input_fields, {}, status_value=status_value, extra=extra
+            )
+            if patched is None
+            else ""
         )
+        if not result or len(result) > MAX_TOOL_RESULT_CHARS:
+            # The model has just written what was saved; the whole graph again would only fill
+            # the context, and a large one would not fit the result.
+            result = json.dumps(
+                {
+                    "status": status_value,
+                    "workflow_id": str(workflow.id),
+                    "workflow_name": workflow.name,
+                    **({"applied": patched.summary} if patched is not None else {}),
+                    "input_fields": [f.model_dump(by_alias=True) for f in input_fields],
+                    **extra,
+                },
+                default=str,
+            )
         if existing is None:
             summary = f'Created "{workflow.name}"'
         elif version_number is not None:
-            summary = f'Saved "{workflow.name}" · version {extra["version"]}'
+            count = len(patched.summary) if patched is not None else 0
+            changes = f" · {count} change{'' if count == 1 else 's'}" if count else ""
+            summary = f'Saved "{workflow.name}"{changes} · version {extra["version"]}'
         else:
             summary = f'Saved "{workflow.name}" · no changes'
         event = {

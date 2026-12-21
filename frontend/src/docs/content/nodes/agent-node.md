@@ -393,7 +393,7 @@ When an agent runs many tool iterations with large results (web scraping, docume
 **How it works:**
 
 1. Before each tool iteration, Heym estimates the current token count (~4 characters per token for text, and a flat 1,600 tokens per attached image).
-2. If the estimate exceeds **80%** of the model's context window, compression is triggered.
+2. If the estimate exceeds **80%** of the model's context window, compression is triggered. While the window still has room, Heym waits until there is at least 5% of it to summarize, so a long system prompt alone does not cause a summary on every iteration.
 3. The message history is split into preserved and compressed sections:
    - **Preserved**: system prompt, first user message, most recent user message
    - **Compressed**: everything in between (assistant reasoning turns, tool calls, tool results)

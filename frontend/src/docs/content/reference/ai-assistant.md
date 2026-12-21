@@ -36,7 +36,7 @@ The panel has two modes, toggled with the **Agent / Ask** chip in the panel head
 
 | Mode | Default | Behaviour |
 |------|---------|-----------|
-| **Agent** | ✓ | Builds and modifies the canvas. The AI generates a workflow JSON block that is automatically applied to the canvas when the response is complete. |
+| **Agent** | ✓ | Builds and modifies the canvas. The AI generates a workflow, or only the changes to the one on the canvas, and they are automatically applied when the response is complete. |
 | **Ask** | | Answers questions only. The canvas is never touched. Use this to ask about your workflow, Heym features, or get advice without triggering a canvas update. |
 
 Switch modes at any time. Changing the mode does not clear the conversation.
@@ -48,14 +48,25 @@ In Agent mode, the **YOLO mode** box under the message field makes the assistant
 - Type your request in the input (e.g. "Create a workflow that takes user input and sends it to an LLM")
 - Press **Enter** to send (Shift+Enter for newline)
 - The AI streams its response. In **Agent** mode, if the response includes a workflow in a \`\`\`json code block, it is automatically parsed and applied to the canvas. In **Ask** mode the canvas is never modified.
-- While the workflow JSON streams in, a line under the reply names the workflow and the nodes written so far, for example `Writing "Lead intake" · 3 nodes (start, Qualify, Save lead)`.
+- While the workflow JSON streams in, a line under the reply names the workflow and the nodes written so far, for example `Writing "Lead intake" · 3 nodes (start, Qualify, Save lead)`. While changes to an existing workflow stream in, the line counts them.
 - Use **Clear** to reset the conversation
 - Hover a message and click its copy icon to copy the text it shows, including any workflow JSON
 - The panel follows a streaming reply only while you are at its end. Scroll up and it stays where you are; the round arrow at the bottom takes you back to the latest message. Sending a message takes you to the end; a YOLO run report leaves you where you are
 - Select text in a message and click **Annotate** to write a note about that passage. The passages and notes collect above the message box, where you can change or remove them, and go with your next typed message. See [Chat › Annotate messages](../tabs/chat-tab.md#features)
-- Drag the line above the message box to make the box taller. The input area can grow to 60% of the panel, and it returns to its default height when the page reloads
+- The message box grows with your text, such as a long pasted one, up to five times its default height, and then scrolls
+- Drag the line above the message box to choose its height yourself. The input area can grow to 60% of the panel. Double-click the line, or reload the page, to let the box follow the text again
 
 ## Workflow Auto-Apply
+
+### Changes to the workflow on the canvas
+
+When the canvas already holds a workflow, the assistant sends only what changes, as one or more change blocks, instead of writing the whole workflow again. Heym applies them together: fields of a node, one passage of a long prompt or code, added and removed nodes, and connections. The chat then lists the changes, for example *2 changes applied: Updated writer: systemInstruction*. Nodes the changes do not name stay exactly as they were, and the layout is tidied up only when nodes or connections were added or removed.
+
+Either every change applies or none does. When one does not fit, for example because the text it replaces is not there, the canvas stays as it was, the chat says which change failed, and **Retry** asks again. In YOLO mode the assistant gets the reason and corrects the change itself.
+
+### A complete workflow
+
+For a new workflow, or when most of an existing one changes, the response contains the complete workflow.
 
 When the AI response contains a valid workflow JSON block (with `nodes` and optionally `edges`) in a \`\`\`json code block, Heym:
 
@@ -64,7 +75,14 @@ When the AI response contains a valid workflow JSON block (with `nodes` and opti
 3. Tidies up node layout
 4. Marks the workflow as unsaved
 
-If parsing fails, a **Retry** button appears to regenerate the response.
+If parsing fails, a **Retry** button appears to regenerate the response. An answer in words, for example to "What does this workflow do?", leaves the canvas as it is.
+
+## Fixing a Failed Run
+
+When a node fails, its row in the execution log has two buttons:
+
+- **AI Fix** opens the assistant in Agent mode and sends it the node and its error. The assistant reads the last run and changes the workflow to fix the cause, in that node or in another one.
+- **Go to Node** selects the node, and centers and zooms the canvas on it.
 
 ## Changing One Node
 
@@ -154,7 +172,7 @@ The AI Assistant is powered by a **workflow DSL** (domain-specific language) tha
    - The list of available workflows if you use the Execute node
    - The names, types and ids of the credentials you own or that were shared with you (never their values)
    - The names, ids, descriptions and columns of the data tables you can use (never their rows)
-3. The model returns a single workflow JSON block (with `nodes` and `edges`). The frontend parses it and applies it to the canvas.
+3. The model returns a single workflow JSON block (with `nodes` and `edges`), or change blocks for the workflow on the canvas. The frontend parses them and applies them to the canvas.
 
 ### Credentials
 

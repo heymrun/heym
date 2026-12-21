@@ -79,7 +79,7 @@ When you ask Chat to create, build, generate, or set up a workflow, it saves a n
 
 1. **Save:** Chat saves the complete workflow. The response shows a read-only canvas preview of its nodes and edges, plus an **Open workflow** link that opens the editor in a new browser tab.
 2. **Test:** Chat runs the saved workflow with realistic sample inputs and reads the run report: the status, each node's result and the outputs.
-3. **Fix:** When the run failed or returned the wrong thing, Chat changes only what the report shows is wrong, saves again and runs again.
+3. **Fix:** When the run failed or returned the wrong thing, Chat changes only the parts the report shows are wrong and runs again.
 4. **Finish:** When the latest run of the latest save passes, Chat ends the turn with one sentence on what the workflow now does.
 
 Each step appears as a row in the conversation: **Saving the workflow**, **Testing the workflow · attempt 1/5**, and **Finishing** with the result **Verified**. Before the save, the turn shows the workflow being written, with its name and the nodes written so far; during a test run, the step row shows the node that is running.
@@ -90,6 +90,8 @@ Each step appears as a row in the conversation: **Saving the workflow**, **Testi
 - When Chat needs something from you, such as a credential, a data table or a decision, it asks and pauses. The turn continues after you answer.
 
 Follow-up feedback in the same chat changes that workflow instead of creating another one. For example, after Chat creates a workflow you can say "add an approval step" or "change the output format", and Chat saves, tests and fixes it again. Chat can also change an existing workflow you name, as long as you can edit it.
+
+Chat edits an existing workflow in parts. It sends only the fields, nodes and connections that change, often several in one save, and everything else stays exactly as it was. A small change to a workflow with hundreds of nodes or a very long prompt therefore takes seconds. The step row reads **Editing the workflow** and names how many changes were saved. When a workflow is too large to read at once, Chat reads its outline first and then only the nodes it needs. Chat with Heym, Heym Work and the `heym_chat` MCP tool work the same way.
 
 In a new conversation Chat looks for a workflow of yours with the same name before it creates one. When that workflow does the same job, Chat updates it and tells you, and Edit History keeps the version before. When it is not clear, Chat asks. To get a second workflow anyway, ask for a separate one.
 
@@ -259,8 +261,8 @@ Each time the assistant invokes a tool (running a workflow, listing executions, 
 
 A small ring badge below the input shows the current context usage as a percentage of the model's window (e.g. `12% · ~9.2k`). Hover the badge to see a breakdown: system prompt, AGENTS.md, workflows block, user rules, history, and your draft input. When usage crosses 80% the ring turns amber; at 95% it turns red.
 
-If usage gets close to the limit, Heym automatically compresses older messages into a short summary using the same mechanism agent nodes use. A "Context compressed" card appears inline to show what happened.
+If usage gets close to the limit, Heym automatically compresses older messages into a short summary using the same mechanism agent nodes use. A "Context compressed" card appears inline to show what happened. While the window still has room, Heym waits until compressing frees at least 5% of it.
 
 ## OpenCode Go models
 
-With a Custom credential that points at the OpenCode Go gateway (`opencode.ai`), Chat, [Chat with Heym](../reference/chat-with-heym.md), the `heym_chat` MCP tool and the [AI Assistant](../reference/ai-assistant.md) call each model on the API the gateway serves it on: GPT and Grok on Responses, Claude and MiniMax M2.7 on Anthropic Messages, Gemini on Google's `generateContent`, everything else on Chat Completions. Models on the first three arrive as one complete reply instead of streaming word by word, and older messages are not compressed automatically for them.
+With a Custom credential that points at the OpenCode Go gateway (`opencode.ai`), Chat, [Chat with Heym](../reference/chat-with-heym.md), the `heym_chat` MCP tool and the [AI Assistant](../reference/ai-assistant.md) call each model on the API the gateway serves it on: GPT and Grok on Responses, Claude and MiniMax M2.7 on Anthropic Messages, Gemini on Google's `generateContent`, everything else on Chat Completions. Models on Anthropic Messages and `generateContent` arrive as one complete reply instead of streaming word by word. Older messages are not compressed automatically for models on the first three APIs.

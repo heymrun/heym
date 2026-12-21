@@ -68,6 +68,8 @@ from app.models.chat_schemas import (
     MessageResponse,
     NextPromptRequest,
     NextPromptResponse,
+    ProgressSummaryRequest,
+    ProgressSummaryResponse,
     QueuedMessageResponse,
     QueuedMessageUpdate,
     QuickPromptsResponse,
@@ -107,6 +109,11 @@ from app.services.chat_message_edit import (
     split_attachment_block,
 )
 from app.services.chat_next_prompt import generate_next_prompt, suggestion_context
+from app.services.chat_progress_summary import (
+    messages_after,
+    summary_prompt,
+    write_progress_summary,
+)
 from app.services.chat_reply_versions import (
     REGENERATE_WHILE_RUNNING,
     REPLY_NOT_FOUND,
@@ -158,6 +165,7 @@ from app.services.work_integration import WORK_CLIENT
 from app.services.workflow_access import user_can_write_workflow
 
 router = APIRouter()
+NOTHING_TO_SUMMARIZE = "Nothing was said since the last summary."
 logger = logging.getLogger(__name__)
 
 # Conversations Heym Work started (`dashboard_conversations.client`).
@@ -2115,6 +2123,49 @@ async def generate_conversation_title(
         await db.refresh(conversation)
 
     return await _conversation_response(db, current_user.id, conversation)
+
+
+@router.post("/{conversation_id}/summary", response_model=ProgressSummaryResponse)
+async def summarize_conversation(
+    conversation_id: uuid.UUID,
+    body: ProgressSummaryRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ProgressSummaryResponse | StreamingResponse:
+    """Write or update the Markdown record of what the conversation did and still has to do.
+
+    Nothing is stored: Heym Work keeps the document, and people edit it there. A request with
+    `after` and nothing said since answers 409. With `Accept: text/event-stream` the answer is
+    a heartbeat stream (`run_ai_operation`).
+    """
+
+    async def summarize(session: AsyncSession, user: User) -> ProgressSummaryResponse:
+        await _get_conversation_or_404(conversation_id, user.id, session)
+        credential = await _chat_credential(session, str(body.credential_id), user.id)
+        messages = messages_after(await _ordered_messages(session, conversation_id), body.after)
+        if not messages:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=NOTHING_TO_SUMMARIZE)
+        author_ids = {message.author_user_id for message in messages if message.author_user_id}
+        named = await session.execute(
+            select(User.id, User.name, User.email).where(User.id.in_(author_ids))
+        )
+        names = {row.id: row.name or row.email for row in named}
+        prompt = summary_prompt(messages, names, body.current)
+        covered_until = messages[-1].created_at
+        # Nothing to write: give the connection back while the model answers.
+        await session.commit()
+        written = await write_progress_summary(
+            credential, user.id, body.model, prompt, str(conversation_id)
+        )
+        return ProgressSummaryResponse(
+            markdown=written.markdown,
+            covered_until=covered_until,
+            messages=len(messages),
+            trace_id=written.trace_id,
+        )
+
+    return await run_ai_operation(request, db, current_user, summarize)
 
 
 @router.post("/{conversation_id}/cancel", status_code=status.HTTP_204_NO_CONTENT)

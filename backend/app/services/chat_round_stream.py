@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
-from openai import APIError
+from openai import APIError, APITimeoutError
 
 from app.services.chat_progress import tool_draft_message
 from app.services.llm_chat_bridge import completion_caller, is_completion, open_chat_round
@@ -34,6 +34,11 @@ PROGRESS_REFRESH_SECONDS = 0.3
 # stays on "Thinking" until one attempt answers, or all ten have failed.
 MODEL_ROUND_ATTEMPTS = 10
 MODEL_ROUND_RETRY_SECONDS = 3
+# A request that ran out of time already waited for minutes, and the same request takes as
+# long again: one more try, not ten.
+TIMED_OUT_ROUND_ATTEMPTS = 2
+# Request timeout, gateway timeout, and Cloudflare's 522 and 524.
+_TIMEOUT_STATUS_CODES = frozenset({408, 504, 522, 524})
 
 
 @dataclass(frozen=True)
@@ -201,9 +206,23 @@ def _retryable_model_error(exc: BaseException) -> bool:
     return "streaming response failed" in message or "error occurred during streaming" in message
 
 
-def retry_step_message(step: int) -> str:
+def _ran_out_of_time(exc: BaseException) -> bool:
+    """The model or a gateway on the way took too long; a refused connection is not that."""
+    if getattr(exc, "status_code", None) in _TIMEOUT_STATUS_CODES:
+        return True
+    cause = exc.__cause__ if isinstance(exc, APITimeoutError) else exc
+    if isinstance(cause, httpx.TimeoutException):
+        return not isinstance(cause, httpx.ConnectTimeout | httpx.PoolTimeout)
+    return isinstance(exc, APITimeoutError)
+
+
+def _attempts_for(exc: BaseException) -> int:
+    return TIMED_OUT_ROUND_ATTEMPTS if _ran_out_of_time(exc) else MODEL_ROUND_ATTEMPTS
+
+
+def retry_step_message(step: int, attempts: int = MODEL_ROUND_ATTEMPTS) -> str:
     """The status line under the chat while a failed model call is tried again."""
-    return f"Retrying, step {step} of {MODEL_ROUND_ATTEMPTS}"
+    return f"Retrying, step {step} of {attempts}"
 
 
 def _pause_for_retry(stop: Event, cancel_event: Event | None) -> bool:
@@ -227,7 +246,8 @@ async def stream_round(
 
     Consumers that append each delta directly can disable draft batching.
     A model stream error or an HTTP error before any text is sent is tried again, up to
-    ten times, three seconds apart. Text already on its way to the turn is not replayed.
+    ten times, three seconds apart; one that ran out of time is tried once more. Text already on
+    its way to the turn is not replayed.
     """
     if cancel_event is not None and cancel_event.is_set():
         yield RoundAnswer(None)
@@ -280,17 +300,18 @@ async def stream_round(
                 if stopped():
                     put("end", None)
                     return
-                if forwarded or attempt >= MODEL_ROUND_ATTEMPTS or not _retryable_model_error(exc):
+                attempts = _attempts_for(exc)
+                if forwarded or attempt >= attempts or not _retryable_model_error(exc):
                     put("error", exc)
                     return
                 logger.warning(
                     "Chat model request failed (%s/%s); retrying in %ss: %s",
                     attempt,
-                    MODEL_ROUND_ATTEMPTS,
+                    attempts,
                     MODEL_ROUND_RETRY_SECONDS,
                     exc,
                 )
-                put("retry", attempt + 1)
+                put("retry", retry_step_message(attempt + 1, attempts))
                 if _pause_for_retry(stop, cancel_event):
                     put("end", None)
                     return
@@ -310,7 +331,7 @@ async def stream_round(
                 raise value
             if kind == "retry":
                 clear_retry_line = True
-                yield RoundProgress(retry_step_message(int(value)))
+                yield RoundProgress(str(value))
                 continue
             if kind == "answer":
                 if clear_retry_line and value is not None:

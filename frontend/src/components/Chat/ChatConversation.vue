@@ -926,7 +926,7 @@ async function selectReplyVersion(msg: Message, version: number): Promise<void> 
 }
 
 // The next message, offered as grey text once a reply finishes: Tab takes it, Escape drops it.
-const CHAT_INPUT_TEXT_CLASS = "px-0.5 sm:px-1 py-2 sm:py-3 text-sm leading-5 text-left";
+const CHAT_INPUT_TEXT_CLASS = "px-3 sm:px-4 py-2 sm:py-3 text-sm leading-5 text-left";
 const nextPrompt = useNextPromptSuggestion({
   conversationId: computed(() => props.conversationId),
   messages,
@@ -1642,20 +1642,12 @@ onUnmounted(() => {
           @dismiss-errors="dismissAttachmentErrors"
         />
       </div>
+      <!-- The text takes the whole width and scrolls by itself; the buttons keep their own row below it. -->
       <form
-        class="flex items-center gap-0.5 sm:gap-2 rounded-2xl bg-muted/40 border border-border/40 px-1.5 sm:px-3 py-1.5 sm:py-2 min-h-[44px] sm:min-h-[52px] focus-within:border-primary/30 focus-within:bg-muted/50 transition-colors"
+        class="flex flex-col rounded-2xl bg-muted/40 border border-border/40 pt-1 pb-1.5 sm:pb-2 focus-within:border-primary/30 focus-within:bg-muted/50 transition-colors"
         @submit.prevent="send"
       >
-        <button
-          type="button"
-          class="shrink-0 h-7 w-7 sm:h-9 sm:w-9 min-h-7 min-w-7 sm:min-h-[36px] sm:min-w-[36px] rounded-lg sm:rounded-xl flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 disabled:opacity-50 disabled:pointer-events-none touch-manipulation transition-colors"
-          title="Attach files"
-          aria-label="Attach files"
-          @click="openFilePicker"
-        >
-          <Paperclip class="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-        </button>
-        <div class="relative flex min-w-0 flex-1">
+        <div class="relative flex min-w-0">
           <textarea
             ref="chatInputRef"
             v-model="input"
@@ -1663,7 +1655,7 @@ onUnmounted(() => {
             :placeholder="nextPromptGhost ? '' : 'Type a message...'"
             :aria-describedby="nextPromptGhost ? 'chat-next-prompt-hint' : undefined"
             :data-heym-inline-edit="nextPromptGhost ? '' : undefined"
-            class="chat-input w-full min-w-0 min-h-[36px] sm:min-h-[44px] max-h-40 resize-none bg-transparent border-0 px-0.5 sm:px-1 py-2 sm:py-3 text-sm text-left focus:outline-none focus:ring-0 disabled:opacity-50 touch-manipulation placeholder:text-muted-foreground leading-5"
+            class="chat-input w-full min-w-0 min-h-[36px] sm:min-h-[44px] max-h-[180px] sm:max-h-[220px] resize-none bg-transparent border-0 px-3 sm:px-4 py-2 sm:py-3 text-sm text-left focus:outline-none focus:ring-0 disabled:opacity-50 touch-manipulation placeholder:text-muted-foreground leading-5"
             :style="nextPromptHeight ? { minHeight: `${nextPromptHeight}px` } : undefined"
             :disabled="!canSendMessage || !selectedCredentialId || !selectedModel || modelsLoadFailed"
             @keydown="onKeydown"
@@ -1680,72 +1672,83 @@ onUnmounted(() => {
             @fit="(height: number | null) => (nextPromptHeight = height)"
           />
         </div>
-        <Tooltip
-          :label="interactiveVoiceTooltip"
-          side="top"
-        >
-          <span class="inline-flex shrink-0">
-            <button
-              type="button"
-              class="h-7 w-7 sm:h-9 sm:w-9 min-h-7 min-w-7 sm:min-h-[36px] sm:min-w-[36px] rounded-lg sm:rounded-xl flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 disabled:opacity-50 disabled:pointer-events-none touch-manipulation transition-colors"
-              :disabled="!canSendMessage || !selectedCredentialId || !selectedModel || modelsLoadFailed"
-              aria-label="Hands-free voice mode"
-              @click="openInteractiveVoice"
-            >
-              <AudioLines class="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-          </span>
-        </Tooltip>
-        <Tooltip
-          v-if="isSpeechSupported"
-          :label="speechInputTooltip"
-          side="top"
-        >
-          <span class="inline-flex shrink-0">
-            <button
-              type="button"
-              class="h-7 w-7 sm:h-9 sm:w-9 min-h-7 min-w-7 sm:min-h-[36px] sm:min-w-[36px] rounded-lg sm:rounded-xl flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 disabled:opacity-50 disabled:pointer-events-none touch-manipulation transition-colors"
-              :disabled="!canSendMessage || isFixingTranscription || !selectedCredentialId || !selectedModel || modelsLoadFailed"
-              :aria-label="speechInputTooltip"
-              @click="toggleSpeechInput"
-            >
-              <Loader2
-                v-if="isFixingTranscription"
-                class="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin"
-              />
-              <component
-                :is="isListening ? MicOff : Mic"
-                v-else
-                class="w-3.5 h-3.5 sm:w-4 sm:h-4"
-              />
-            </button>
-          </span>
-        </Tooltip>
-        <ChatContextBadge
-          :context-usage="contextUsageForBadge"
-          :draft-tokens="draftTokens"
-        />
-        <Button
-          type="submit"
-          variant="gradient"
-          size="icon"
-          aria-label="Send message"
-          :disabled="(!input.trim() && annotations.length === 0) || !canSendMessage || !selectedCredentialId || !selectedModel || modelsLoadFailed || attachmentLoading"
-          class="shrink-0 !h-7 !w-7 sm:!h-9 sm:!w-9 !min-h-7 !min-w-7 sm:!min-h-[36px] sm:!min-w-[36px] rounded-lg sm:rounded-xl touch-manipulation"
-        >
-          <Send class="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-        </Button>
-        <Button
-          v-if="isThisConvStreaming"
-          type="button"
-          variant="destructive"
-          size="icon"
-          aria-label="Stop response"
-          class="shrink-0 !h-7 !w-7 sm:!h-9 sm:!w-9 !min-h-7 !min-w-7 sm:!min-h-[36px] sm:!min-w-[36px] rounded-lg sm:rounded-xl touch-manipulation"
-          @click="stopStreaming"
-        >
-          <Square class="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-        </Button>
+        <div class="flex shrink-0 items-center gap-0.5 sm:gap-2 px-1.5 sm:px-2.5">
+          <button
+            type="button"
+            class="shrink-0 h-7 w-7 sm:h-9 sm:w-9 min-h-7 min-w-7 sm:min-h-[36px] sm:min-w-[36px] rounded-lg sm:rounded-xl flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 disabled:opacity-50 disabled:pointer-events-none touch-manipulation transition-colors"
+            title="Attach files"
+            aria-label="Attach files"
+            @click="openFilePicker"
+          >
+            <Paperclip class="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          </button>
+          <Tooltip
+            :label="interactiveVoiceTooltip"
+            side="top"
+          >
+            <span class="ml-auto inline-flex shrink-0">
+              <button
+                type="button"
+                class="h-7 w-7 sm:h-9 sm:w-9 min-h-7 min-w-7 sm:min-h-[36px] sm:min-w-[36px] rounded-lg sm:rounded-xl flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 disabled:opacity-50 disabled:pointer-events-none touch-manipulation transition-colors"
+                :disabled="!canSendMessage || !selectedCredentialId || !selectedModel || modelsLoadFailed"
+                aria-label="Hands-free voice mode"
+                @click="openInteractiveVoice"
+              >
+                <AudioLines class="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+            </span>
+          </Tooltip>
+          <Tooltip
+            v-if="isSpeechSupported"
+            :label="speechInputTooltip"
+            side="top"
+          >
+            <span class="inline-flex shrink-0">
+              <button
+                type="button"
+                class="h-7 w-7 sm:h-9 sm:w-9 min-h-7 min-w-7 sm:min-h-[36px] sm:min-w-[36px] rounded-lg sm:rounded-xl flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 disabled:opacity-50 disabled:pointer-events-none touch-manipulation transition-colors"
+                :disabled="!canSendMessage || isFixingTranscription || !selectedCredentialId || !selectedModel || modelsLoadFailed"
+                :aria-label="speechInputTooltip"
+                @click="toggleSpeechInput"
+              >
+                <Loader2
+                  v-if="isFixingTranscription"
+                  class="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin"
+                />
+                <component
+                  :is="isListening ? MicOff : Mic"
+                  v-else
+                  class="w-3.5 h-3.5 sm:w-4 sm:h-4"
+                />
+              </button>
+            </span>
+          </Tooltip>
+          <ChatContextBadge
+            :context-usage="contextUsageForBadge"
+            :draft-tokens="draftTokens"
+          />
+          <Button
+            type="submit"
+            variant="gradient"
+            size="icon"
+            aria-label="Send message"
+            :disabled="(!input.trim() && annotations.length === 0) || !canSendMessage || !selectedCredentialId || !selectedModel || modelsLoadFailed || attachmentLoading"
+            class="shrink-0 !h-7 !w-7 sm:!h-9 sm:!w-9 !min-h-7 !min-w-7 sm:!min-h-[36px] sm:!min-w-[36px] rounded-lg sm:rounded-xl touch-manipulation"
+          >
+            <Send class="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          </Button>
+          <Button
+            v-if="isThisConvStreaming"
+            type="button"
+            variant="destructive"
+            size="icon"
+            aria-label="Stop response"
+            class="shrink-0 !h-7 !w-7 sm:!h-9 sm:!w-9 !min-h-7 !min-w-7 sm:!min-h-[36px] sm:!min-w-[36px] rounded-lg sm:rounded-xl touch-manipulation"
+            @click="stopStreaming"
+          >
+            <Square class="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          </Button>
+        </div>
       </form>
       <p
         v-if="credentialError"

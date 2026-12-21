@@ -128,6 +128,8 @@ export const useWorkflowStore = defineStore("workflow", () => {
   const propertiesPanelVisible = ref(false);
   const mobileNodeExecutionDetailNodeId = ref<string | null>(null);
   const mobileEditorTab = ref<"nodes" | "properties" | "run" | "more">("nodes");
+  // A new object per request, so asking for the same node twice centers it twice.
+  const canvasFocusRequest = shallowRef<{ nodeId: string } | null>(null);
   const analysisPanelOpen = ref(false);
   const analysisNoteEmpty = ref(true);
 
@@ -250,6 +252,14 @@ export const useWorkflowStore = defineStore("workflow", () => {
   watch(aiFocusNode, (node) => {
     if (!node) aiFocusNodeId.value = null;
   });
+
+  /** Select a node and have the canvas center and zoom on it, from anywhere in the editor. */
+  function goToNode(nodeId: string): void {
+    // Phones list the nodes instead of drawing a canvas.
+    mobileEditorTab.value = "nodes";
+    selectNode(nodeId);
+    canvasFocusRequest.value = { nodeId };
+  }
 
   function focusAssistantOnNode(nodeId: string | null): void {
     aiFocusNodeId.value = nodeId;
@@ -4492,6 +4502,8 @@ export const useWorkflowStore = defineStore("workflow", () => {
     aiFocusRequest,
     aiFocusNode,
     focusAssistantOnNode,
+    canvasFocusRequest,
+    goToNode,
     runInputText,
     runInputValues,
     runInputJson,

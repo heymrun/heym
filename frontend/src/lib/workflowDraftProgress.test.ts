@@ -41,4 +41,10 @@ describe("streamingWorkflowProgress", () => {
       'Writing "Lead intake" · 1 node',
     );
   });
+
+  it("counts the changes of a change block written so far", () => {
+    const block = '```heym-patch\n{"changes": [{"op": "remove_node", "id": "a"}, {"op": "upd';
+    expect(streamingWorkflowProgress("Text\n```heym-patch\n{")).toBe("Writing the changes");
+    expect(streamingWorkflowProgress(block)).toBe("Writing the changes · 2 so far");
+  });
 });

@@ -209,7 +209,9 @@ class InsertAgentMemoryToolTests(unittest.IsolatedAsyncioTestCase):
         session = self._session()
         names = [t["function"]["name"] for t in session.tools(DASHBOARD_CHAT_TOOLS)]
         self.assertIn(INSERT_AGENT_MEMORY_TOOL, names)
-        self.assertEqual(names[-3:], ["save_workflow", "run_workflow_test", "finish"])
+        self.assertEqual(
+            names[-4:], ["save_workflow", "patch_workflow", "run_workflow_test", "finish"]
+        )
         self.assertTrue(session.handles(INSERT_AGENT_MEMORY_TOOL))
         self.assertEqual(
             session.step_label(INSERT_AGENT_MEMORY_TOOL), "Inserting into agent memory..."

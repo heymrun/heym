@@ -8,7 +8,7 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import MagicMock, patch
 
 import httpx
-from openai import APIError, APIStatusError
+from openai import APIError, APIStatusError, APITimeoutError
 
 from app.services import chat_round_stream
 from app.services.chat_round_stream import (
@@ -258,6 +258,32 @@ class ModelRoundRetryTests(IsolatedAsyncioTestCase):
             [event.message for event in seen if isinstance(event, RoundProgress)],
             [retry_step_message(step) for step in range(2, 11)],
         )
+
+    async def test_a_request_that_ran_out_of_time_is_tried_only_once_more(self) -> None:
+        request = _model_request()
+        read_timeout = APITimeoutError(request=request)
+        read_timeout.__cause__ = httpx.ReadTimeout("slow", request=request)
+        gateway = APIStatusError("slow", response=httpx.Response(524, request=request), body=None)
+        for failure in (read_timeout, httpx.ReadTimeout("slow", request=request), gateway):
+            with self.subTest(type(failure).__name__):
+                self.pause.reset_mock()
+                client = _client(failure, failure, iter([_chunk("too late")]))
+
+                with self.assertRaises(type(failure)):
+                    await _collect(client)
+
+                self.assertEqual(client.chat.completions.create.call_count, 2)
+                self.assertEqual(self.pause.call_count, 1)
+
+    async def test_a_connection_that_could_not_open_keeps_all_attempts(self) -> None:
+        request = _model_request()
+        refused = APITimeoutError(request=request)
+        refused.__cause__ = httpx.ConnectTimeout("no route", request=request)
+        client = _client(refused, refused, iter([_chunk("ok")]))
+
+        events = await _collect(client)
+
+        self.assertEqual(events[-1].completion.choices[0].message.content, "ok")
 
     async def test_a_stream_error_after_text_is_not_retried(self) -> None:
         def chunks() -> Any:

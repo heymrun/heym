@@ -104,6 +104,27 @@ class WorkflowAssistantYoloEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(captured["turn"])
         self.assertNotIn(YOLO_PROTOCOL_PROMPT, captured["stream_prompt"])
 
+    async def test_a_canvas_with_a_workflow_is_edited_with_change_blocks(self) -> None:
+        workflow = {
+            "id": str(WORKFLOW_ID),
+            "name": "Echo",
+            "nodes": [{"id": "n1", "type": "output", "data": {"label": "echo", "message": "x"}}],
+            "edges": [],
+        }
+        builder = await _call(_request(current_workflow=workflow))
+        yolo = await _call(_request(current_workflow=workflow, yolo_mode=True))
+        ask = await _call(_request(current_workflow=workflow, ask_mode=True))
+        empty = await _call(_request(current_workflow={**workflow, "nodes": []}))
+
+        self.assertIn("```heym-patch", builder["stream_prompt"])
+        self.assertIn('"op": "replace_text"', builder["stream_prompt"])
+        # The canvas applies nodes and edges only, so renaming is not offered there.
+        self.assertNotIn("update_workflow", builder["stream_prompt"])
+        prompt = yolo["turn"]["system_prompt"]
+        self.assertGreater(prompt.index("```heym-patch"), prompt.index(YOLO_PROTOCOL_PROMPT))
+        self.assertNotIn("```heym-patch", ask["stream_prompt"])
+        self.assertNotIn("```heym-patch", empty["stream_prompt"])
+
     async def test_other_workflow_runs_with_the_assistant_trigger_and_session(self) -> None:
         conversation_id = uuid.uuid4()
         captured = await _call(_request(yolo_mode=True, conversation_id=conversation_id))

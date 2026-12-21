@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { clampAssistantInputHeight } from "@/composables/useAssistantInputResize";
+import { assistantInputHeightForText, clampAssistantInputHeight } from "@/composables/useAssistantInputResize";
+
+describe("assistantInputHeightForText", () => {
+  it("follows the text up to five times the default height", () => {
+    expect(assistantInputHeightForText(60, 60)).toBeNull();
+    expect(assistantInputHeightForText(100, 60)).toBe(100);
+    expect(assistantInputHeightForText(2000, 60)).toBe(300);
+  });
+});
 
 describe("clampAssistantInputHeight", () => {
   it("never goes below the default height", () => {

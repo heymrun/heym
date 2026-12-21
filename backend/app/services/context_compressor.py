@@ -149,6 +149,8 @@ _HARD_COMPRESSION_MIN_TARGET_TOKENS = 2_000
 # Number of trailing messages (after the first user message) to always keep
 # intact when compressing a single-turn tool-calling loop.
 _SINGLE_TURN_KEEP_TAIL = 4
+# Compression runs for at least this share of the window, unless the window is full.
+_MIN_SAVING_SHARE = 0.05
 
 
 def _estimate_tokens(messages: list[dict[str, Any]]) -> int:
@@ -412,6 +414,12 @@ async def maybe_compress_messages(
         tail = after_first_user[cut:]
 
     if not middle:
+        return messages, None
+    # A long system prompt alone can pass the threshold, as chat's build mode does on a 128K
+    # model. Summarising a few short messages then costs a model call every round and frees
+    # almost nothing, so it waits until there is something to free or no room is left.
+    worthwhile = _estimate_tokens(middle) >= context_limit_tokens * _MIN_SAVING_SHARE
+    if not worthwhile and tokens_before < context_limit_tokens:
         return messages, None
 
     # Build summarization prompt

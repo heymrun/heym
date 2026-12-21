@@ -4,11 +4,13 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_validator
 
 from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS
 
-CONVERSATION_INSTRUCTIONS_MAX = 8000
+# Heym Work adds a Space's Summary.md to its conversation's instructions.
+CONVERSATION_INSTRUCTIONS_MAX = 24_000
+INSTRUCTIONS_DRAFT_MAX = 8000
 
 
 class ConversationCreate(BaseModel):
@@ -58,16 +60,32 @@ class InstructionsDraftRequest(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     description: str = Field(default="", max_length=2000)
     team_name: str = Field(default="", max_length=255)
-    current: str = Field(default="", max_length=CONVERSATION_INSTRUCTIONS_MAX)
-    max_chars: int = Field(
-        default=CONVERSATION_INSTRUCTIONS_MAX, ge=200, le=CONVERSATION_INSTRUCTIONS_MAX
-    )
+    current: str = Field(default="", max_length=INSTRUCTIONS_DRAFT_MAX)
+    max_chars: int = Field(default=INSTRUCTIONS_DRAFT_MAX, ge=200, le=INSTRUCTIONS_DRAFT_MAX)
     # One id per dialog, so repeated drafts share an OpenCode provider's prompt cache.
     session_id: uuid.UUID | None = None
 
 
 class InstructionsDraftResponse(BaseModel):
     instructions: str
+    trace_id: uuid.UUID | None = None
+
+
+class ProgressSummaryRequest(BaseModel):
+    """What to update: the document so far and the time of the last message it covers."""
+
+    credential_id: uuid.UUID
+    model: str = Field(min_length=1, max_length=200)
+    current: str = Field(default="", max_length=50_000)
+    after: AwareDatetime | None = None
+
+
+class ProgressSummaryResponse(BaseModel):
+    markdown: str
+    # The last message the document covers; send it back as `after` with the next request.
+    covered_until: datetime
+    # How many messages this call worked in.
+    messages: int
     trace_id: uuid.UUID | None = None
 
 

@@ -1,0 +1,184 @@
+{
+  "workflow": {
+    "name": "Lead intake",
+    "description": "Saves website leads",
+    "nodes": [
+      {
+        "id": "start",
+        "type": "textInput",
+        "position": { "x": 0, "y": 40 },
+        "data": { "label": "start", "inputFields": [{ "key": "text" }] }
+      },
+      {
+        "id": "writer",
+        "type": "agent",
+        "position": { "x": 300, "y": 40 },
+        "data": {
+          "label": "writer",
+          "credentialId": "cred-1",
+          "model": "gpt-5.5",
+          "systemInstruction": "You write replies.\n\n## Tone\nBe formal.\n\n## Length\nBe short.",
+          "tools": [
+            { "name": "lookup", "description": "Find a lead", "parameters": "{}", "code": "def lookup():\n    return 1" },
+            { "name": "score", "description": "Score a lead", "parameters": "{}", "code": "def score():\n    return 2" }
+          ]
+        }
+      },
+      {
+        "id": "done",
+        "type": "output",
+        "position": { "x": 600, "y": 40 },
+        "data": { "label": "result", "message": "$writer.text" }
+      }
+    ],
+    "edges": [
+      { "id": "e1", "source": "start", "target": "writer" },
+      { "id": "e2", "source": "writer", "target": "done" }
+    ]
+  },
+  "cases": [
+    {
+      "name": "sets one field and leaves the others",
+      "changes": [{ "op": "update_node", "id": "writer", "set": { "model": "gpt-6" } }],
+      "changed": ["writer"],
+      "structure_changed": false,
+      "expect": [["nodes", 1, "data", "model", "gpt-6"], ["nodes", 1, "data", "credentialId", "cred-1"]]
+    },
+    {
+      "name": "finds a node by its label",
+      "changes": [{ "op": "update_node", "id": "result", "set": { "message": "$writer.text.trim()" } }],
+      "changed": ["done"],
+      "structure_changed": false,
+      "expect": [["nodes", 2, "data", "message", "$writer.text.trim()"]]
+    },
+    {
+      "name": "follows a path into a list",
+      "changes": [{ "op": "update_node", "id": "writer", "set": { "tools.1.code": "def score():\n    return 3" } }],
+      "changed": ["writer"],
+      "structure_changed": false,
+      "expect": [
+        ["nodes", 1, "data", "tools", 1, "code", "def score():\n    return 3"],
+        ["nodes", 1, "data", "tools", 0, "code", "def lookup():\n    return 1"]
+      ]
+    },
+    {
+      "name": "accepts a path that starts with data",
+      "changes": [{ "op": "update_node", "id": "writer", "set": { "data.model": "gpt-6" } }],
+      "changed": ["writer"],
+      "structure_changed": false,
+      "expect": [["nodes", 1, "data", "model", "gpt-6"]]
+    },
+    {
+      "name": "appends to a list and removes from it",
+      "changes": [
+        { "op": "update_node", "id": "writer", "set": { "tools.2": { "name": "close" } } },
+        { "op": "update_node", "id": "writer", "unset": ["tools.0"] }
+      ],
+      "changed": ["writer"],
+      "structure_changed": false,
+      "expect": [["nodes", 1, "data", "tools", 0, "name", "score"], ["nodes", 1, "data", "tools", 1, "name", "close"]]
+    },
+    {
+      "name": "replaces one passage of a long text",
+      "changes": [
+        { "op": "replace_text", "id": "writer", "field": "systemInstruction", "old_text": "Be formal.", "new_text": "Be friendly.\nUse first names." }
+      ],
+      "changed": ["writer"],
+      "structure_changed": false,
+      "expect": [
+        ["nodes", 1, "data", "systemInstruction", "You write replies.\n\n## Tone\nBe friendly.\nUse first names.\n\n## Length\nBe short."]
+      ]
+    },
+    {
+      "name": "keeps dollar signs in the new text as they are",
+      "changes": [
+        { "op": "replace_text", "id": "done", "field": "message", "old_text": "$writer.text", "new_text": "$& $1 $writer.text" }
+      ],
+      "changed": ["done"],
+      "structure_changed": false,
+      "expect": [["nodes", 2, "data", "message", "$& $1 $writer.text"]]
+    },
+    {
+      "name": "replaces every occurrence when asked",
+      "changes": [
+        { "op": "replace_text", "id": "writer", "field": "systemInstruction", "old_text": "Be ", "new_text": "Stay ", "replace_all": true }
+      ],
+      "changed": ["writer"],
+      "structure_changed": false,
+      "expect": [["nodes", 1, "data", "systemInstruction", "You write replies.\n\n## Tone\nStay formal.\n\n## Length\nStay short."]]
+    },
+    {
+      "name": "adds a node between two others",
+      "changes": [
+        { "op": "add_node", "node": { "id": "tidy", "type": "set", "data": { "label": "tidy", "mappings": [] } } },
+        { "op": "remove_edge", "source": "writer", "target": "done" },
+        { "op": "add_edge", "edge": { "source": "writer", "target": "tidy" } },
+        { "op": "add_edge", "edge": { "source": "tidy", "target": "result" } },
+        { "op": "update_node", "id": "done", "set": { "message": "$tidy.text" } }
+      ],
+      "changed": ["done", "tidy"],
+      "structure_changed": true,
+      "expect": [
+        ["nodes", 3, "position", { "x": 900, "y": 40 }],
+        ["edges", 1, { "source": "writer", "target": "tidy", "id": "edge_writer_tidy" }],
+        ["edges", 2, { "source": "tidy", "target": "done", "id": "edge_tidy_done" }]
+      ]
+    },
+    {
+      "name": "removes a node with its edges",
+      "changes": [{ "op": "remove_node", "id": "writer" }],
+      "changed": [],
+      "structure_changed": true,
+      "expect": [["nodes", 1, "id", "done"], ["edges", []]]
+    },
+    {
+      "name": "leaves an existing connection alone",
+      "changes": [{ "op": "add_edge", "edge": { "source": "start", "target": "writer" } }],
+      "changed": [],
+      "structure_changed": false,
+      "expect": [["edges", 0, "id", "e1"], ["edges", 1, "id", "e2"]]
+    },
+    {
+      "name": "gives a second branch its own edge id",
+      "changes": [{ "op": "add_edge", "edge": { "id": "e1", "source": "start", "target": "done", "sourceHandle": "true" } }],
+      "changed": [],
+      "structure_changed": true,
+      "expect": [["edges", 2, { "id": "e1_2", "source": "start", "target": "done", "sourceHandle": "true" }]]
+    },
+    {
+      "name": "renames the workflow",
+      "changes": [{ "op": "update_workflow", "name": "Lead replies" }],
+      "changed": [],
+      "structure_changed": false,
+      "expect": [["name", "Lead replies"], ["description", "Saves website leads"]]
+    }
+  ],
+  "refusals": [
+    { "name": "an unknown op", "changes": [{ "op": "rename" }], "message": "Change 1" },
+    { "name": "an unknown node", "changes": [{ "op": "remove_node", "id": "ghost" }], "message": "there is no node" },
+    {
+      "name": "text that is not there",
+      "changes": [
+        { "op": "update_node", "id": "writer", "set": { "model": "gpt-6" } },
+        { "op": "replace_text", "id": "writer", "field": "systemInstruction", "old_text": "Be rude.", "new_text": "" }
+      ],
+      "message": "Change 2"
+    },
+    {
+      "name": "text that occurs twice",
+      "changes": [{ "op": "replace_text", "id": "writer", "field": "systemInstruction", "old_text": "Be ", "new_text": "Stay " }],
+      "message": "occurs 2 times"
+    },
+    {
+      "name": "a field that is not text",
+      "changes": [{ "op": "replace_text", "id": "writer", "field": "tools", "old_text": "a", "new_text": "b" }],
+      "message": "not a text field"
+    },
+    { "name": "a list position that does not exist", "changes": [{ "op": "update_node", "id": "writer", "set": { "tools.7.code": "x" } }], "message": "not a position" },
+    { "name": "a list that does not exist", "changes": [{ "op": "update_node", "id": "done", "set": { "tools.0.code": "x" } }], "message": "no field" },
+    { "name": "a taken node id", "changes": [{ "op": "add_node", "node": { "id": "start", "type": "set" } }], "message": "is taken" },
+    { "name": "an edge to nowhere", "changes": [{ "op": "add_edge", "edge": { "source": "start", "target": "ghost" } }], "message": "there is no node" },
+    { "name": "a missing edge", "changes": [{ "op": "remove_edge", "id": "e9" }], "message": "no such edge" },
+    { "name": "an update without values", "changes": [{ "op": "update_node", "id": "writer" }], "message": "pass the new values" }
+  ]
+}
