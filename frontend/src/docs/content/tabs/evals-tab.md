@@ -28,6 +28,16 @@ The **Evals** tab is a separate page at `/evals`. It lets you create evaluation 
 - Edit or delete cases from the suite
 - **Generate Test Data** – Use the selected credential/model to auto-create test cases from the suite prompt
 
+### Import from History
+
+Open a Prompt Suite and choose **Import from History** under **Test Cases**. Pick a workflow and an LLM or Agent node. Use **Load more** to reach older executions, even when the first page has no eligible cases.
+
+Review each input and expected output, select the examples you want, then choose **Import**. Each case copies the latest user message and the recorded reply as editable text. Review the reply before relying on it as a baseline. **Used tools** flags answers that may depend on tools unavailable in a Prompt Suite.
+
+Only successful, unencrypted workflow runs are scanned. The skipped count covers attempts of the selected node with errors, missing or inaccessible traces, or unsupported content. Nodes that did not run and drafts pending human approval are excluded. Internal JSON repair and review instructions do not replace the user's message.
+
+If a write fails, keep the dialog open and choose **Import** again to retry the remaining selection. Cases already saved stay in the suite.
+
 ## Running Evaluations
 
 - **Select one or more models** – Run the same suite against multiple models in one evaluation

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 
+import ImportFromHistoryDialog from "@/components/Evals/ImportFromHistoryDialog.vue";
 import { useTestCasesPanelAutosave } from "@/components/Evals/evalsAutosave";
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
@@ -42,6 +43,7 @@ const emit = defineEmits<{
 const isGenerating = ref(false);
 const savingTestCaseId = ref<string | null>(null);
 const generateDialogOpen = ref(false);
+const importDialogOpen = ref(false);
 const generateModels = ref<LLMModel[]>([]);
 const selectedGenerateModelId = ref<string>("");
 
@@ -188,6 +190,7 @@ let unsubDismiss: (() => void) | null = null;
 onMounted(() => {
   unsubDismiss = onDismissOverlays(() => {
     generateDialogOpen.value = false;
+    importDialogOpen.value = false;
   });
 });
 
@@ -420,6 +423,11 @@ function openGenerateDialog(): void {
     generateModels.value.length > 0 ? generateModels.value[0].id : "";
 }
 
+function openImportDialog(): void {
+  importDialogOpen.value = true;
+  pushOverlayState();
+}
+
 async function runGenerateTestData(): Promise<void> {
   const suiteId = props.suite.id;
   if (!suiteId || !props.credentialId || !selectedGenerateModelId.value) return;
@@ -458,8 +466,17 @@ async function runGenerateTestData(): Promise<void> {
       </h3>
       <div
         v-if="!isViewingHistory"
-        class="flex gap-2"
+        class="flex flex-wrap gap-2"
       >
+        <Button
+          variant="outline"
+          size="sm"
+          :disabled="isRunInProgress || isGenerating"
+          data-testid="import-from-history-btn"
+          @click="openImportDialog"
+        >
+          Import from History
+        </Button>
         <Button
           variant="outline"
           size="sm"
@@ -703,5 +720,12 @@ async function runGenerateTestData(): Promise<void> {
         </div>
       </div>
     </Dialog>
+
+    <ImportFromHistoryDialog
+      :open="importDialogOpen"
+      :suite-id="props.suite.id"
+      @close="importDialogOpen = false"
+      @imported="notifySuiteSaved"
+    />
   </div>
 </template>

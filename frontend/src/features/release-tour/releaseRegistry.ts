@@ -20,14 +20,27 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
     releaseId: "2026.42",
     publishedAt: new Date("2026-12-07T12:00:00Z"),
-    headline: "Knowledge bases in clarification cards, regenerated replies, suggested prompts, and files and web pages in Chat",
+    headline: "Prompt Suite imports, knowledge bases in clarification cards, regenerated replies, suggested prompts, and files and web pages in Chat",
     releaseTour: {
       label: "New in Heym",
       introTitle: "New in this release",
-      introDescription: "Choose or create a vector store while planning a RAG request, regenerate a reply, take the suggested next message, and have Chat make files and read web pages.",
-      sectionOrder: ["clarify-knowledge-bases", "chat-regenerate-next-prompt", "chat-files-and-pages"],
+      introDescription: "Import past runs into Prompt Suites, choose or create a vector store while planning a RAG request, regenerate a reply, take the suggested next message, and have Chat make files and read web pages.",
+      sectionOrder: ["prompt-history", "clarify-knowledge-bases", "chat-regenerate-next-prompt", "chat-files-and-pages"],
     },
     sections: [{
+      id: "prompt-history",
+      title: "Turn past runs into test cases",
+      blocks: [{
+        type: "prose",
+        markdown: "In a Prompt Suite, choose **Import from History** to review recorded inputs and replies from an LLM or Agent node. Select examples and edit the expected answers before comparing models.",
+      }],
+      tour: {
+        description: "Build a Prompt Suite from workflow examples you already have.",
+        useCases: ["Save a tricky support question", "Check a prompt change against past replies", "Review cases that used tools"],
+        tourVisual: "prompt-history",
+        docTarget: { categoryId: "tabs", slug: "evals-tab", title: "Evals" },
+      },
+    }, {
       id: "clarify-knowledge-bases",
       title: "Choose a knowledge base",
       blocks: [{
@@ -90,32 +103,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Connect an agent to an MCP server that asks you to sign in", "Call one tool on that server from MCP Call", "Sign out by deleting the credential"],
         tourVisual: "mcp-oauth-login",
         docTarget: { categoryId: "nodes", slug: "mcp-call-node", title: "MCP Call" },
-      },
-    }],
-  },
-
-  {
-    releaseId: "2026.40",
-    publishedAt: new Date("2026-12-02T12:00:00Z"),
-    headline: "Canvas bulk pin and history re-run bar",
-    releaseTour: {
-      label: "New in Heym",
-      introTitle: "New in this release",
-      introDescription: "Bulk pin all nodes with one keypress and re-run past executions with or without their recorded outputs.",
-      sectionOrder: ["history-rerun-bar"],
-    },
-    sections: [{
-      id: "history-rerun-bar",
-      title: "Canvas bulk pin and history re-run bar",
-      blocks: [
-        { type: "prose", markdown: "Press **P** on an empty canvas (with no node selected) to pin every node that has successful output — or press **P** again to unpin all pinned nodes in one undoable step. Multi-selection supports **P** the same way." },
-        { type: "prose", markdown: "After bringing a run onto the canvas from **Execution History**, a dismissible bar at the bottom-center offers an orange **Re-run** button to replay the run's inputs and a **Re-run with Data** button that ephemerally pins recorded outputs for that single run without modifying your saved workflow. When the history run contains failed nodes, **Re-run with Data** lets you choose whether to re-run failed nodes or keep their recorded output." },
-      ],
-      tour: {
-        description: "Bulk toggle pinned data with P on empty canvas, and re-run history runs with ephemeral pinned outputs.",
-        useCases: ["Fix one failed node from Execution History and re-run only from the failure point", "Pin or clear all node outputs on the canvas with a single P keypress", "Replay a production run's inputs directly from the canvas without leaving stale pins behind"],
-        tourVisual: "history-rerun-bar",
-        docTarget: { categoryId: "reference", slug: "execution-history", title: "Execution History" },
       },
     }],
   },

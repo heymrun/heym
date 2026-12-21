@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,10 +21,14 @@ from app.models.eval_schemas import (
     EvalTestCaseUpdate,
     GenerateTestDataRequest,
     GenerateTestDataResponse,
+    HistoryCasePreviewPageResponse,
+    HistoryCasePreviewResponse,
+    HistorySourceNodeResponse,
     OptimizePromptRequest,
     OptimizePromptResponse,
     RunEvalsRequest,
 )
+from app.services import prompt_suite_history as history_import
 from app.services import prompt_suite_service as prompt_suites
 from app.services.eval_common import EvalNotFoundError
 from app.services.eval_service import generate_test_data, optimize_prompt
@@ -217,6 +221,50 @@ async def generate_suite_test_data(
         return GenerateTestDataResponse(test_cases=created)
 
     return await run_ai_operation(request, db, current_user, generate)
+
+
+@router.get("/history-sources", response_model=list[HistorySourceNodeResponse])
+async def list_history_sources(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[HistorySourceNodeResponse]:
+    """List LLM and Agent nodes in workflows the caller can read, for history import."""
+    sources = await history_import.list_history_source_nodes(db, user_id=current_user.id)
+    return [HistorySourceNodeResponse.model_validate(item) for item in sources]
+
+
+@router.get("/history-preview", response_model=HistoryCasePreviewPageResponse)
+async def get_history_preview(
+    workflow_id: uuid.UUID,
+    node_id: str = Query(min_length=1, max_length=64),
+    limit: int = Query(
+        history_import.DEFAULT_HISTORY_PREVIEW_LIMIT,
+        ge=1,
+        le=history_import.MAX_HISTORY_PREVIEW_LIMIT,
+    ),
+    offset: int = Query(0, ge=0),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> HistoryCasePreviewPageResponse:
+    """Preview eligible unencrypted historical traces for one LLM or Agent node."""
+    try:
+        page = await history_import.preview_history_cases(
+            db,
+            user_id=current_user.id,
+            workflow_id=workflow_id,
+            node_id=node_id,
+            limit=limit,
+            offset=offset,
+        )
+    except EvalNotFoundError as exc:
+        raise _not_found(exc) from exc
+    return HistoryCasePreviewPageResponse(
+        items=[HistoryCasePreviewResponse.model_validate(item) for item in page.items],
+        skipped_count=page.skipped_count,
+        has_more=page.has_more,
+        limit=page.limit,
+        offset=page.offset,
+    )
 
 
 @router.post("/suites/{suite_id}/run", response_model=EvalRunResponse)

@@ -137,6 +137,8 @@ import type {
   EvalSuiteListItem,
   GenerateTestDataRequest,
   GenerateTestDataResponse,
+  HistoryCasePreviewPage,
+  HistorySourceNode,
   OptimizePromptRequest,
   OptimizePromptResponse,
   RunEvalsRequest,
@@ -3649,6 +3651,23 @@ export const evalsApi = {
       `/evals/suites/${suiteId}/generate-test-data`,
       data,
     );
+  },
+
+  listHistorySources: async (): Promise<HistorySourceNode[]> => {
+    const response = await api.get<HistorySourceNode[]>("/evals/history-sources");
+    return response.data;
+  },
+
+  previewHistoryCases: async (
+    workflowId: string,
+    nodeId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<HistoryCasePreviewPage> => {
+    const response = await api.get<HistoryCasePreviewPage>("/evals/history-preview", {
+      params: { workflow_id: workflowId, node_id: nodeId, limit, offset },
+    });
+    return response.data;
   },
 
   runEvals: async (suiteId: string, data: RunEvalsRequest): Promise<EvalRun> => {

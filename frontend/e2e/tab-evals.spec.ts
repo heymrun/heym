@@ -205,7 +205,7 @@ test("viewing a past run then switching suites clears history view on the next s
   );
 
   await page.goto(`/evals?suite=${suiteA}`);
-  await page.locator("main").getByRole("button", { name: "History" }).click();
+  await page.locator("main").getByRole("button", { name: "History", exact: true }).click();
   await page.getByText("Run A — 1/1").click();
   await expect(page.getByPlaceholder("Enter your system prompt...")).toHaveValue("Snapshot from Suite A");
   await expect(page.getByPlaceholder("Enter your system prompt...")).toBeDisabled();
@@ -508,4 +508,87 @@ test("New Suite > Prompt suite carries over credential, models, scoring, judge, 
   await expect(page.getByTestId("eval-judge-model")).toHaveValue("gpt-4o-mini");
   await expect(page.getByText("1 selected")).toBeVisible();
   await expect(page.locator('input[type="number"][max="20"]')).toHaveValue("4");
+});
+
+test("imports history once across empty and overlapping pages and a partial retry", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const suiteId = await createPromptSuite(page, "History import");
+  const source = {
+    workflow_id: "wf", workflow_name: "History workflow",
+    node_id: "agent", node_type: "agent", node_label: "Support",
+  };
+  const items = Array.from({ length: 6 }, (_, i) => ({
+    ...source, execution_id: `run-${i}`, trace_id: `trace-${i}`,
+    started_at: "2026-12-01T00:00:00Z", model: "demo", used_tools: true,
+    input: `Question ${i}`, expected_output: `Answer ${i}`,
+  }));
+  await page.route("**/api/evals/history-sources", (route) => route.fulfill({ json: [source] }));
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  let first = true;
+  await page.route("**/api/evals/history-preview?*", async (route) => {
+    const offset = Number(new URL(route.request().url()).searchParams.get("offset"));
+    if (first) {
+      first = false;
+      await pending;
+    }
+    await route.fulfill({ json: {
+      offset, limit: 20, skipped_count: offset ? 0 : 2, has_more: offset < 40,
+      items: offset === 0 ? [] : offset === 20 ? items.slice(0, 5) : items.slice(4),
+    } });
+  });
+  const attempts: string[] = [];
+  await page.route(`**/api/evals/suites/${suiteId}/test-cases`, async (route) => {
+    attempts.push(route.request().postDataJSON().input);
+    if (attempts.length === 2) await route.fulfill({ status: 409, json: { detail: "Try again" } });
+    else await route.continue();
+  });
+
+  try {
+    await page.goto(`/evals?suite=${suiteId}`);
+    const open = page.getByTestId("import-from-history-btn");
+    const choose = async (): Promise<void> => {
+      await page.getByPlaceholder("Select workflow", { exact: true }).click();
+      await page.getByText("History workflow", { exact: true }).click();
+    };
+    await open.click();
+    await choose();
+    await expect(page.getByText("Loading recent executions...")).toBeVisible();
+    const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+    await cancel.click();
+    await open.click();
+    await expect(page.getByText("Loading recent executions...")).toHaveCount(0);
+    release();
+    await choose();
+    const more = page.getByRole("button", { name: "Load more" });
+    await expect(page.getByText(/2 node attempts skipped/)).toBeVisible();
+    await more.click();
+    await page.getByText("Select all (5)").click();
+    const confirm = page.getByTestId("import-history-confirm");
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await more.click();
+    await page.getByText("Select all (6)").click();
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await confirm.click();
+    await expect(page.getByText("Imported 1 of 6. Try again")).toBeVisible();
+    await expect(confirm).toHaveText("Import (5)");
+    await confirm.click();
+    await expect(confirm).toBeHidden();
+    expect(attempts).toEqual([
+      items[0].input, items[1].input,
+      ...items.slice(1).map((item) => item.input),
+    ]);
+    const suite = await (await page.request.get(`/api/evals/suites/${suiteId}`)).json();
+    expect(suite.test_cases).toHaveLength(items.length);
+    for (const item of items) {
+      expect(suite.test_cases).toContainEqual(expect.objectContaining({
+        input: item.input, expected_output: item.expected_output,
+      }));
+    }
+  } finally {
+    release();
+    await deleteEvalSuite(page, suiteId);
+  }
 });
