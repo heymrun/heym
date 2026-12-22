@@ -85,8 +85,11 @@ def availability_window(
             microsecond=0,
         )
     )
-    # Calendar days keep a 60-day query valid across a daylight-saving transition.
-    if end_at <= start_at or end_at > start_at + timedelta(days=MAX_AVAILABILITY_DAYS):
+    # Order by UTC instant (PEP 495 ignores fold within one ZoneInfo), while keeping
+    # the 60-day limit in calendar days across daylight-saving transitions.
+    start_utc = start_at.astimezone(timezone.utc)
+    end_utc = end_at.astimezone(timezone.utc)
+    if end_utc <= start_utc or end_at > start_at + timedelta(days=MAX_AVAILABILITY_DAYS):
         raise HTTPException(400, f"{label}: end must follow start by at most 60 days")
     return start_at, end_at
 

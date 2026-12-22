@@ -41,6 +41,18 @@ class TestAvailabilityWindow(unittest.TestCase):
         start, end = availability_window("2026-10-01", "2026-11-30", "Europe/Berlin")
         self.assertEqual((end - start).days, 60)
 
+    def test_dst_fall_back_ordering(self) -> None:
+        start, end = availability_window(
+            "2026-11-01T01:30:00-04:00", "2026-11-01T01:15:00-05:00", "America/New_York"
+        )
+        self.assertEqual(
+            end.astimezone(timezone.utc) - start.astimezone(timezone.utc), timedelta(minutes=45)
+        )
+        with self.assertRaises(HTTPException):
+            availability_window(
+                "2026-11-01T01:15:00-05:00", "2026-11-01T01:30:00-04:00", "America/New_York"
+            )
+
     def test_invalid_ranges_fail(self) -> None:
         for start, end, zone in (
             ("2026-11-06", "2027-01-06", "UTC"),

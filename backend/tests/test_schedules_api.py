@@ -70,6 +70,42 @@ class TestGetScheduleEvents(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(utc_times("*/30 2 * * *"), ["00:00", "00:30", "01:00", "01:30"])
 
+    async def test_dst_fall_back_and_spring_forward_bounds(self) -> None:
+        tz = ZoneInfo("America/New_York")
+        wf = _make_workflow([_cron_node("*/15 * * * *")])
+
+        fall_back = cron_occurrences(
+            [wf],
+            datetime(2026, 11, 1, 5, 30, tzinfo=timezone.utc),
+            datetime(2026, 11, 1, 6, 15, tzinfo=timezone.utc),
+            tz,
+        )
+        self.assertEqual(
+            [event.scheduled_at for event in fall_back],
+            [
+                datetime(2026, 11, 1, 5, 30, tzinfo=timezone.utc),
+                datetime(2026, 11, 1, 5, 45, tzinfo=timezone.utc),
+                datetime(2026, 11, 1, 6, 0, tzinfo=timezone.utc),
+                datetime(2026, 11, 1, 6, 15, tzinfo=timezone.utc),
+            ],
+        )
+
+        spring_forward = cron_occurrences(
+            [wf],
+            datetime(2026, 3, 8, 7, 0, tzinfo=timezone.utc),
+            datetime(2026, 3, 8, 7, 45, tzinfo=timezone.utc),
+            tz,
+        )
+        self.assertEqual(
+            [event.scheduled_at for event in spring_forward],
+            [
+                datetime(2026, 3, 8, 7, 0, tzinfo=timezone.utc),
+                datetime(2026, 3, 8, 7, 15, tzinfo=timezone.utc),
+                datetime(2026, 3, 8, 7, 30, tzinfo=timezone.utc),
+                datetime(2026, 3, 8, 7, 45, tzinfo=timezone.utc),
+            ],
+        )
+
     async def test_inactive_cron_filtered_out(self) -> None:
         start = datetime(2026, 4, 17, 0, 0, 0, tzinfo=timezone.utc)
         end = datetime(2026, 4, 17, 23, 59, 59, tzinfo=timezone.utc)
@@ -192,6 +228,29 @@ class TestFetchScheduleEventsForUser(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await fetch_schedule_events_for_user(db, user, start, end, True)
         db.execute.assert_not_called()
+
+    async def test_dst_fall_back_ordering(self) -> None:
+        tz = ZoneInfo("America/New_York")
+        wf = _make_workflow([_cron_node("*/15 * * * *")])
+        db = AsyncMock()
+        db.execute = AsyncMock(return_value=_WorkflowQueryResult(rows=[wf]))
+        user = MagicMock()
+        user.id = uuid.uuid4()
+        start = datetime.fromisoformat("2026-11-01T01:30:00-04:00")
+        end = datetime.fromisoformat("2026-11-01T01:15:00-05:00")
+        with patch("app.api.schedules.get_configured_timezone", return_value=tz):
+            resp = await fetch_schedule_events_for_user(db, user, start, end, include_shared=False)
+            self.assertEqual(
+                [event.scheduled_at for event in resp.events],
+                [
+                    datetime(2026, 11, 1, 5, 30, tzinfo=timezone.utc),
+                    datetime(2026, 11, 1, 5, 45, tzinfo=timezone.utc),
+                    datetime(2026, 11, 1, 6, 0, tzinfo=timezone.utc),
+                    datetime(2026, 11, 1, 6, 15, tzinfo=timezone.utc),
+                ],
+            )
+            with self.assertRaises(ValueError):
+                await fetch_schedule_events_for_user(db, user, end, start, include_shared=False)
 
 
 if __name__ == "__main__":

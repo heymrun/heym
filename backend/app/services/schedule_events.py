@@ -82,6 +82,8 @@ def cron_occurrences(
     """Every run of every active cron node in ``[start, end]``, earliest first."""
     start_tz = start.replace(tzinfo=tz) if start.tzinfo is None else start.astimezone(tz)
     end_tz = end.replace(tzinfo=tz) if end.tzinfo is None else end.astimezone(tz)
+    start_utc = start_tz.astimezone(timezone.utc)
+    end_utc = end_tz.astimezone(timezone.utc)
     events: list[ScheduleOccurrence] = []
 
     for workflow in workflows:
@@ -95,10 +97,11 @@ def cron_occurrences(
             if not expr:
                 continue
             try:
-                cron = croniter(expr, start_tz - timedelta(seconds=1))
+                cron = croniter(expr, (start_utc - timedelta(seconds=1)).astimezone(tz))
                 while True:
                     next_dt = cron.get_next(datetime)
-                    if next_dt > end_tz:
+                    next_utc = next_dt.astimezone(timezone.utc)
+                    if next_utc > end_utc:
                         break
                     if skips_repeated_wall_time(cron, next_dt):
                         continue
@@ -107,7 +110,7 @@ def cron_occurrences(
                             workflow_id=workflow.id,
                             workflow_name=workflow.name,
                             description=getattr(workflow, "description", None),
-                            scheduled_at=next_dt.astimezone(timezone.utc),
+                            scheduled_at=next_utc,
                         )
                     )
             except Exception:

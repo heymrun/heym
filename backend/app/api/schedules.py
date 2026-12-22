@@ -55,11 +55,11 @@ async def fetch_schedule_events_for_user(
     tz = get_configured_timezone()
     start = normalize_datetime_to_timezone(start, tz)
     end = normalize_datetime_to_timezone(end, tz)
-    if end <= start:
+    start_utc = start.astimezone(timezone.utc)
+    end_utc = end.astimezone(timezone.utc)
+    if end_utc <= start_utc:
         raise ValueError("end must be after start")
-    if end.astimezone(timezone.utc) - start.astimezone(timezone.utc) > timedelta(
-        days=_MAX_RANGE_DAYS
-    ):
+    if end_utc - start_utc > timedelta(days=_MAX_RANGE_DAYS):
         raise ValueError(f"Date range must not exceed {_MAX_RANGE_DAYS} days")
     where_clause = _workflows_where_clause(current_user, include_shared)
     result = await db.execute(select(Workflow).where(where_clause))
