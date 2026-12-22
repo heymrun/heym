@@ -32,10 +32,41 @@ export interface ToolCall {
   progress?: string
   /** What the model wrote in the same round before this call; shown above it. */
   narration?: string
+  /** What the browser of a `browse_web` step shows; live only, never stored. */
+  browser?: BrowserView
 }
+
+/** One browser run as its events describe it. The picture itself is fetched separately. */
+export interface BrowserView {
+  runId: string
+  /** Counts the pictures; a new number means there is a new one to fetch. */
+  number: number
+  url: string
+  /** The mouse in page pixels, and how often it was pressed. */
+  pointer: { x: number; y: number; clicks: number }
+  width: number
+  height: number
+  closed: boolean
+  /** What was done in it so far, oldest first. */
+  steps: BrowserStep[]
+}
+
+/** One action in the browser. A step without an end when the browser closes was stopped. */
+export interface BrowserStep {
+  index: number
+  text: string
+  status: 'running' | 'done' | 'failed'
+  elapsedMs: number
+}
+
+export type BrowserEvent =
+  | { type: 'browser_frame'; view: Omit<BrowserView, 'steps'> }
+  | { type: 'browser_step'; runId: string; step: BrowserStep }
+  | { type: 'browser_closed'; runId: string }
 
 /** Live events of a running chat turn; none of them is stored with the message. */
 export type ChatLiveEvent =
+  | BrowserEvent
   | { type: 'draft'; round: number; text: string }
   | { type: 'progress'; round: number; message: string }
   | { type: 'tool_progress'; id: string; message: string }

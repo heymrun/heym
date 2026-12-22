@@ -146,6 +146,13 @@ class ToolProgress:
         """Queue a stream event for the turn to send on its next poll."""
         self._events.append(event)
 
+    def emit_latest(self, event: dict[str, Any]) -> None:
+        """Queue an event that makes an unsent one of the same type obsolete, such as a frame."""
+        self._events = [
+            queued for queued in self._events if queued.get("type") != event.get("type")
+        ]
+        self._events.append(event)
+
     def drain(self) -> list[dict[str, Any]]:
         """The queued events, oldest first; the queue is empty afterwards."""
         events, self._events = self._events, []

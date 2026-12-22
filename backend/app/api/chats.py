@@ -13,7 +13,7 @@ from typing import Annotated, Any
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -30,6 +30,7 @@ from app.api.ai_assistant import (
     resolve_model_binding,
     stream_dashboard_chat,
 )
+from app.api.chat_browser import ChatBrowserTools, browser_prompt_block
 from app.api.chat_build import ChatBuildSession
 from app.api.chat_files import ChatFileTools
 from app.api.chat_knowledge_bases import (
@@ -87,6 +88,7 @@ from app.services.chat_access import (
     conversation_delete_clause,
 )
 from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS, stored_attachments
+from app.services.chat_browser.frames import read_frame
 from app.services.chat_build_mode import BuildRequest
 from app.services.chat_cleanup import AskedReply, saved_workflow_ids
 from app.services.chat_eval_mode import EVAL_SUITE_SAVED_EVENT
@@ -855,7 +857,7 @@ async def _run_chat_turn(
                 credential_mode=turn.credential_mode,
                 allow_knowledge_base_creation=turn.build is not None and not turn.build.skill_only,
                 build_reference=build.reference() if build is not None else "",
-                file_rules=files.instructions(),
+                file_rules=files.instructions() + browser_prompt_block(),
                 conversation_instructions=(
                     (conversation_row.instructions or "") if conversation_row else ""
                 ),
@@ -926,6 +928,16 @@ async def _run_chat_turn(
                 build=build,
                 files=files,
                 work=work,
+                browser=ChatBrowserTools(
+                    user=user,
+                    conversation_id=conv_uuid,
+                    client=client,
+                    model=model,
+                    provider=provider,
+                    cancel_event=cancel_event,
+                    trace_context=trace_context,
+                    team_id=team_id,
+                ),
                 repeat_guard=earlier,
                 team_id=team_id,
             ):
@@ -2820,6 +2832,29 @@ async def stream_conversation(
         event_generator(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/{conversation_id}/browser/{run_id}/frame")
+async def browser_frame(
+    conversation_id: uuid.UUID,
+    run_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """What a running `browse_web` shows now, for everyone who may open the conversation.
+
+    The picture is gone once the run ends; the stream's `browser_frame` events say when there is a
+    newer one.
+    """
+    await _get_conversation_or_404(conversation_id, current_user.id, db)
+    picture = await asyncio.to_thread(read_frame, conversation_id, run_id)
+    if picture is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No browser is running")
+    return Response(
+        content=picture,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
     )
 
 

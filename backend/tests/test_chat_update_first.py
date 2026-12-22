@@ -17,7 +17,10 @@ from app.api import chat_build
 from app.config import settings
 from app.db.models import (
     FileAccessToken,
+    FileTeamShare,
     GeneratedFile,
+    Team,
+    TeamMember,
     User,
     Workflow,
     WorkflowShare,
@@ -274,6 +277,40 @@ class SameNameFileTests(unittest.TestCase):
         first, second = self._store(b"a", b"b")
         self.assertNotEqual(first["id"], second["id"])
         self.assertEqual((self._content(first["id"]), self._content(second["id"])), (b"a", b"b"))
+
+    def test_files_a_browser_saved_never_replace_each_other(self) -> None:
+        first = self._store(b"one", replace=False)[0]
+        second = self._store(b"two", replace=False)[0]
+        self.assertNotIn("replaced", second)
+        self.assertEqual(
+            (self._content(first["id"]), self._content(second["id"])), (b"one", b"two")
+        )
+
+    def test_a_file_starts_shared_only_with_a_team_its_owner_is_on(self) -> None:
+        with SessionLocal() as db:
+            teams = [Team(name=name, creator_id=self.other_id) for name in ("Own", "Foreign")]
+            db.add_all(teams)
+            db.flush()
+            own_id, foreign_id = (team.id for team in teams)
+            db.add(TeamMember(team_id=own_id, user_id=self.owner_id))
+            db.commit()
+
+        shared = self._store(b"one", replace=False, team_id=own_id)[0]
+        kept = [
+            self._store(b"two", replace=False, team_id=foreign_id)[0],
+            self._store(b"three", replace=False)[0],
+        ]
+
+        self.assertTrue(shared["shared_with_team"])
+        self.assertTrue(all("shared_with_team" not in entry for entry in kept))
+        with SessionLocal() as db:
+            ids = [uuid.UUID(entry["id"]) for entry in (shared, *kept)]
+            rows = db.execute(
+                select(FileTeamShare.file_id, FileTeamShare.team_id).where(
+                    FileTeamShare.file_id.in_(ids)
+                )
+            ).all()
+        self.assertEqual([tuple(row) for row in rows], [(ids[0], own_id)])
 
     def test_a_failed_write_keeps_the_old_version(self) -> None:
         first = self._store(b"one")[0]

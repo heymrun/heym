@@ -1,0 +1,93 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { Globe, Maximize2 } from "lucide-vue-next";
+
+import type { BrowserView } from "@/types/chat";
+import ChatBrowserLightbox from "@/components/Chat/ChatBrowserLightbox.vue";
+import ChatBrowserPicture from "@/components/Chat/ChatBrowserPicture.vue";
+import { shownAddress } from "@/lib/chatBrowser";
+
+/** The browser of a `browse_web` step: its address, whether it still works, and its newest picture. */
+interface Props {
+  view: BrowserView;
+  /** Where this run's newest picture is; the frame number only makes the browser ask again. */
+  frameUrl: string;
+  live: boolean;
+}
+
+const props = defineProps<Props>();
+
+const shown = ref<string | null>(null);
+const fullScreen = ref(false);
+let loading: HTMLImageElement | null = null;
+let left = false;
+
+const address = computed((): string => shownAddress(props.view));
+
+/** Load the newest frame, then show it, so the picture never blinks. One request at a time. */
+function load(): void {
+  if (loading || left || props.view.number < 1) return;
+  const wanted = `${props.frameUrl}?n=${props.view.number}`;
+  if (wanted === shown.value) return;
+  const image = new Image();
+  loading = image;
+  const settle = (loaded: boolean): void => {
+    loading = null;
+    if (left) return;
+    if (loaded) shown.value = wanted;
+    // A frame that came meanwhile replaces this one; a missing one is not asked for again.
+    if (`${props.frameUrl}?n=${props.view.number}` !== wanted) load();
+  };
+  image.onload = () => settle(true);
+  image.onerror = () => settle(false);
+  image.src = wanted;
+}
+
+watch(() => [props.frameUrl, props.view.number], load, { immediate: true });
+onBeforeUnmount(() => {
+  left = true;
+});
+</script>
+
+<template>
+  <!-- A run that ended before this screen saw it, as in a replayed turn, has no picture to show. -->
+  <figure
+    v-if="live || shown"
+    class="chat-browser-view w-full overflow-hidden rounded-lg border border-border bg-card text-xs"
+    data-testid="chat-browser-view"
+  >
+    <figcaption class="flex items-center gap-2 border-b border-border px-3 py-1.5 text-muted-foreground">
+      <Globe class="h-3.5 w-3.5 shrink-0" />
+      <span class="min-w-0 flex-1 truncate font-mono text-[11px]">{{ address || "New page" }}</span>
+      <span class="flex shrink-0 items-center gap-1.5 text-[11px]">
+        <span
+          class="h-1.5 w-1.5 rounded-full"
+          :class="live ? 'animate-pulse bg-emerald-500 motion-reduce:animate-none' : 'bg-muted-foreground/50'"
+        />
+        {{ live ? "Live" : "Finished" }}
+      </span>
+      <button
+        v-if="shown"
+        type="button"
+        class="-mr-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label="Show the browser full screen"
+        title="Full screen"
+        @click="fullScreen = true"
+      >
+        <Maximize2 class="h-3.5 w-3.5" />
+      </button>
+    </figcaption>
+    <ChatBrowserPicture
+      :view="view"
+      :src="shown"
+      :live="live"
+    />
+    <ChatBrowserLightbox
+      v-if="fullScreen"
+      :view="view"
+      :src="shown"
+      :live="live"
+      @close="fullScreen = false"
+    />
+  </figure>
+</template>

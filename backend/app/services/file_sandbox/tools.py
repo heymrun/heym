@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import GeneratedFile
+from app.db.models import FileTeamShare, GeneratedFile, TeamMember
 from app.services.file_origin import CHAT_CONVERSATION_KEY
 from app.services.file_sandbox import docs_writer
 from app.services.file_sandbox.executor import build_payload, run_in_sandbox
@@ -459,11 +459,14 @@ def store_outputs(
     workflow_id: uuid.UUID | None,
     source_label: str,
     conversation_id: uuid.UUID | None = None,
+    replace: bool = True,
+    team_id: uuid.UUID | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Save collected outputs to the owner's Drive; the share token never leaves here.
 
     With ``conversation_id`` a file that conversation already saved under the same name gets the
-    new content instead of a second file beside it.
+    new content instead of a second file beside it; ``replace=False`` keeps both. With
+    ``team_id`` new files start shared with that team, when the owner is on it, in the same commit.
     """
     if not collected:
         return [], []
@@ -475,10 +478,11 @@ def store_outputs(
     # Two outputs of one call are two files, even when their names match.
     this_call: set[uuid.UUID] = set()
     with SessionLocal() as db:
+        shared = team_id is not None and _on_team(db, owner_id, team_id)
         for item in collected:
             row = (
                 _earlier_version(db, owner_id, conversation_id, item.name, skip=this_call)
-                if conversation_id is not None
+                if conversation_id is not None and replace
                 else None
             )
             replaced = row is not None
@@ -520,9 +524,23 @@ def store_outputs(
             }
             if replaced:
                 entry["replaced"] = True
+            elif shared:
+                db.add(FileTeamShare(file_id=row.id, team_id=team_id))
+                entry["shared_with_team"] = True
             stored.append(entry)
         db.commit()
     return stored, rejected
+
+
+def _on_team(db: Session, user_id: uuid.UUID, team_id: uuid.UUID) -> bool:
+    return (
+        db.scalar(
+            select(TeamMember.id).where(
+                TeamMember.team_id == team_id, TeamMember.user_id == user_id
+            )
+        )
+        is not None
+    )
 
 
 def _earlier_version(

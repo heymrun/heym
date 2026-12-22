@@ -11,6 +11,9 @@ const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  * Add a file here when Work starts using it.
  */
 const PRESENTATIONAL = [
+  "components/Chat/ChatBrowserLightbox.vue",
+  "components/Chat/ChatBrowserPicture.vue",
+  "components/Chat/ChatBrowserView.vue",
   "components/Chat/ChatMessageTime.vue",
   "components/Chat/ChatToolCall.vue",
   "components/Chat/InteractiveVoiceMode.vue",
