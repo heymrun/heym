@@ -28,9 +28,9 @@ Measures run duration inside the window. Choose **max** (the slowest run), **ave
 
 ### Token / USD cost
 
-Sums LLM spend across the window, either as total tokens or as US dollars. Dollar amounts resolve through the same pricing table the [Traces tab](./traces-tab.md) and the [LLM Cost Table](./datatable-tab.md#llm-cost-table-system-table) use, so a cost alert and the cost page always agree.
+Sums the LLM spend of the workflows in scope across the window, either as total tokens or as US dollars. Dollar amounts resolve through the same pricing table the [Traces tab](./traces-tab.md) and the [LLM Cost Table](./datatable-tab.md#llm-cost-table-system-table) use, so a call costs the same in all three.
 
-When the scope is all your workflows, this includes LLM calls made outside a workflow, such as the [Chat tab](./chat-tab.md) and the [AI Assistant](../reference/ai-assistant.md). Coding agent usage (Codex, OpenCode) is not included.
+This is what your workflows cost to operate, not your overall LLM spend. Calls made outside a workflow, such as in the [Chat tab](./chat-tab.md), are never counted, also when the scope is all your workflows, so the total can be lower than in the Traces tab. Coding agent usage (Codex, OpenCode) is not included.
 
 Models with no pricing row are reported in the alert's context as unpriced rather than silently counted as zero.
 
