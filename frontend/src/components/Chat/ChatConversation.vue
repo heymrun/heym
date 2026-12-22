@@ -111,14 +111,23 @@ const chatInputRef = ref<HTMLTextAreaElement | null>(null);
 const messagesScrollRef = ref<HTMLDivElement | null>(null);
 const messagesContentRef = ref<HTMLDivElement | null>(null);
 const chatScrollbarTrackRef = ref<HTMLDivElement | null>(null);
+/** The empty conversation's quick prompts stand in for messages. */
+const isWelcomeShown = computed(
+  () =>
+    isShowingConversation.value &&
+    messages.value.length === 0 &&
+    !isThisConvStreaming.value &&
+    !chatStore.isLoadingMessages,
+);
 // The list follows new text only while the reader is at its end; the arrow brings them back.
 const {
   away: scrolledAway,
   onScroll: onFollowScroll,
   onReaderInput,
+  open: openMessages,
   follow: followMessages,
   toEnd: scrollToLatest,
-} = useChatFollow(messagesScrollRef, messagesContentRef);
+} = useChatFollow(messagesScrollRef, messagesContentRef, isWelcomeShown);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 
 const {
@@ -368,11 +377,11 @@ watch(
   },
 );
 
-// A conversation opens at its latest message.
+// A conversation opens at its latest message, an empty one at the top of its quick prompts.
 watch(
   () => chatStore.activeConversation?.id,
   (id) => {
-    if (id) void followMessages(true);
+    if (id) void openMessages();
   },
 );
 
@@ -1113,7 +1122,7 @@ onUnmounted(() => {
           class="flex min-h-full flex-col gap-4"
         >
           <div
-            v-if="isShowingConversation && messages.length === 0 && !isThisConvStreaming && !chatStore.isLoadingMessages"
+            v-if="isWelcomeShown"
             class="mx-auto flex flex-1 w-full flex-col items-center justify-center self-center px-4 py-6 gap-3 max-w-lg"
           >
             <Bot class="w-10 h-10 sm:w-12 sm:h-12 text-primary opacity-50" />

@@ -10,6 +10,8 @@ export interface ChatFollow {
   onScroll: () => void;
   /** Bind to the list's `pointerdown` and `keydown`: what the reader opens grows in place. */
   onReaderInput: () => void;
+  /** Call when a conversation opens: at its latest message, or at its top while it is empty. */
+  open: () => Promise<void>;
   /** Call after the conversation grew. `force` goes to the end from anywhere, as for a sent message. */
   follow: (force?: boolean) => Promise<void>;
   /** The arrow: back to the latest message, following again. */
@@ -21,11 +23,13 @@ export interface ChatFollow {
  * end, leaves a reader who scrolled up in place, and tells them how far away they are.
  *
  * `box` is the scrolling element; `content`, when given, is what it scrolls, so pictures and
- * charts that render late keep a list that just opened at its end.
+ * charts that render late keep a list that just opened at its end. `empty`, when given, is true
+ * while the list shows a welcome screen: without a latest message to go to, it stays where it is.
  */
 export function useChatFollow(
   box: Ref<HTMLElement | null>,
   content: Ref<HTMLElement | null> = ref(null),
+  empty: Readonly<Ref<boolean>> = ref(false),
 ): ChatFollow {
   const away = ref(false);
   let following = true;
@@ -67,8 +71,17 @@ export function useChatFollow(
   async function follow(force = false): Promise<void> {
     if (force) following = settling = true;
     await nextTick();
-    if (following) jump();
+    if (following && !empty.value) jump();
     else measure();
+  }
+
+  async function open(): Promise<void> {
+    await follow(true);
+    const el = box.value;
+    if (!el || !empty.value) return;
+    // The list element is reused, so it may still be scrolled from the conversation before.
+    el.scrollTop = last = 0;
+    measure();
   }
 
   function toEnd(): void {
@@ -88,7 +101,7 @@ export function useChatFollow(
       if (!el || typeof ResizeObserver === "undefined") return;
       resize = new ResizeObserver((entries) => {
         const room = entries.some((entry) => entry.target === box.value);
-        if (following && (room || settling)) jump();
+        if (following && !empty.value && (room || settling)) jump();
         else measure();
       });
       resize.observe(el);
@@ -99,5 +112,5 @@ export function useChatFollow(
   );
   onBeforeUnmount(() => resize?.disconnect());
 
-  return { away, onScroll, onReaderInput, follow, toEnd };
+  return { away, onScroll, onReaderInput, open, follow, toEnd };
 }
