@@ -52,6 +52,19 @@ class TestScheduleRange(unittest.TestCase):
             b.astimezone(timezone.utc) - a.astimezone(timezone.utc), timedelta(days=62)
         )
 
+    def test_parse_iso_range_dst_fall_back_ordering(self) -> None:
+        tz = ZoneInfo("America/New_York")
+        # Valid +45m range across fall-back (05:30Z -> 06:15Z).
+        start, end = parse_iso_range(
+            "2026-11-01T01:30:00-04:00", "2026-11-01T01:15:00-05:00", tz=tz
+        )
+        self.assertEqual(
+            end.astimezone(timezone.utc) - start.astimezone(timezone.utc), timedelta(minutes=45)
+        )
+        # Reversed -45m range across fall-back (06:15Z -> 05:30Z).
+        with self.assertRaises(ValueError):
+            parse_iso_range("2026-11-01T01:15:00-05:00", "2026-11-01T01:30:00-04:00", tz=tz)
+
     def test_week_bounds_monday_sunday(self) -> None:
         tz = ZoneInfo("UTC")
         # 2026-04-20 is Monday

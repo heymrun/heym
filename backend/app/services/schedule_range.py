@@ -29,9 +29,11 @@ def parse_iso_range(
     if tz is not None:
         start = normalize_datetime_to_timezone(start, tz)
         end = normalize_datetime_to_timezone(end, tz)
-    if end <= start:
+    start_utc = start.astimezone(timezone.utc)
+    end_utc = end.astimezone(timezone.utc)
+    if end_utc <= start_utc:
         raise ValueError("end must be after start")
-    if end.astimezone(timezone.utc) - start.astimezone(timezone.utc) > timedelta(days=max_days):
+    if end_utc - start_utc > timedelta(days=max_days):
         raise ValueError(f"Date range must not exceed {max_days} days")
     return start, end
 
