@@ -14,6 +14,10 @@ import { clarifyPortKey, usePort } from "@/ports";
 const props = defineProps<{
   questions: ClarifyQuestion[];
   disabled?: boolean;
+  /** The conversation went on after this card. */
+  past?: boolean;
+  /** Who will use a browser agent set up in this card. */
+  browserAgentNote?: string;
 }>();
 
 const emit = defineEmits<{
@@ -35,6 +39,9 @@ const tableErrors = tables.errors;
 
 for (const q of props.questions) {
   state[q.id] = { id: q.id, text: q.text, selected: [], other: "", prefill: "" };
+  // Picked from the start, so the steps to the cookies are on screen without a click.
+  const agents = (q.options ?? []).filter((option) => option.create?.type === "browser_session");
+  if (q.type === "single" && agents.length === 1 && !props.past) state[q.id].selected = [agents[0].label];
 }
 
 function selectSingle(q: ClarifyQuestion, option: ClarifyOption, event?: MouseEvent): void {
@@ -158,7 +165,7 @@ async function submit(): Promise<void> {
 }
 
 function onCredentialSaved(q: ClarifyQuestion, credential: Credential): void {
-  state[q.id].credential = { type: credential.type, name: credential.name };
+  state[q.id].credential = { id: credential.id, type: credential.type, name: credential.name };
   emit("credential-saved", credential);
 }
 </script>
@@ -227,6 +234,7 @@ function onCredentialSaved(q: ClarifyQuestion, credential: Credential): void {
         :edit-id="selectedCredentialOption(q)!.edit?.id"
         :saved="state[q.id].credential"
         :disabled="props.disabled"
+        :browser-agent-note="props.browserAgentNote"
         @saved="(credential: Credential) => onCredentialSaved(q, credential)"
       />
 

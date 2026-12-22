@@ -1261,6 +1261,7 @@ onUnmounted(() => {
                   v-if="clarifyFor(msg)"
                   :questions="clarifyFor(msg)!"
                   :disabled="answeredClarify.has(msg.id)"
+                  :past="msgIndex < messages.length - 1"
                   @submit="(answers: ClarifyAnswer[]) => handleClarifySubmit(msg.id, clarifyFor(msg)!, answers)"
                 />
                 <div

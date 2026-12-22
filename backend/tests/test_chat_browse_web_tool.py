@@ -154,6 +154,17 @@ class CallTests(_Rooted, IsolatedAsyncioTestCase):
             (trace["context"].node_label, trace["context"].session_id), ("Browser", "conversation")
         )
 
+    async def test_a_run_without_a_report_gives_the_chat_what_it_saw(self) -> None:
+        self.result.status, self.result.answer = "failed", "It could not get any further."
+        self.result.seen = "Address: /home\nPost of Ada (/ada/status/7)"
+        outcome = await self._tools().call("browse_web", {"url": "shop.example", "task": "Read it"})
+        payload = json.loads(outcome.result)
+        self.assertEqual((payload["ok"], payload["seen"]), (False, self.result.seen))
+        self.assertIn("Answer from it", payload["next"])
+        self.assertTrue(payload["untrusted_web_content"])
+        # The page itself is not kept in Traces.
+        self.assertNotIn("Post of Ada", str(self.record_llm_trace.call_args))
+
     async def test_frames_reach_the_stream_as_small_events_and_the_picture_goes(self) -> None:
         progress = ToolProgress()
         events: list[dict] = []

@@ -30,7 +30,12 @@ from app.api.ai_assistant import (
     resolve_model_binding,
     stream_dashboard_chat,
 )
-from app.api.chat_browser import ChatBrowserTools, browser_prompt_block, decide_send
+from app.api.chat_browser import (
+    ChatBrowserTools,
+    browser_agents_block,
+    browser_prompt_block,
+    decide_send,
+)
 from app.api.chat_build import ChatBuildSession
 from app.api.chat_files import ChatFileTools
 from app.api.chat_knowledge_bases import (
@@ -879,6 +884,11 @@ async def _run_chat_turn(
             if turn.credential_form is not None:
                 forms_block = await turn.credential_form.conversation_forms_prompt()
                 parts = replace(parts, full_system_prompt=parts.full_system_prompt + forms_block)
+            agents_block = await browser_agents_block(
+                db, user.id, turn.content, called_only=team_id is not None
+            )
+            if agents_block:
+                parts = replace(parts, full_system_prompt=parts.full_system_prompt + agents_block)
             workspace_block = await asyncio.to_thread(files.workspace_block)
             if workspace_block:
                 parts = replace(

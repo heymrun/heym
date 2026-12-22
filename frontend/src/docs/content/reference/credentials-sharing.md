@@ -43,6 +43,8 @@ A **Model Router** credential shares everything it routes to. The people you sha
 
 This is the same grant as sharing an OpenAI credential directly, and it is what makes a router useful to a team. If you do not want that, share the individual credentials instead and let each person pick a model.
 
+A **Browser Agent** credential is a signed-in session on a website. The people you share it with can have Chat act there as you, with everything your account may do. They cannot read the cookies. In a shared conversation or a Space, the other members see the browser's live view while it works, so they see the pages of your account too.
+
 ## Sharing with Workflow Collaborators
 
 When you share a workflow, collaborators can open and run it but cannot use your credentials unless you share those credentials with them too. This applies to credentials in the main workflow and in any sub-workflows it calls. Share each credential with the same users or teams you invited to the workflow. Sub-workflows must also be shared separately from the child workflow's editor. See [Workflow Organization](./workflow-organization.md#sharing-workflows).

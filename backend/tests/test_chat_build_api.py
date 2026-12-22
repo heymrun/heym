@@ -281,6 +281,7 @@ class RunChatTurnBuildTests(unittest.IsolatedAsyncioTestCase):
                 side_effect=lambda *a, **k: (MagicMock(), "OpenAI", "gpt-5.5", k["trace_context"]),
             ),
             patch.object(chats, "stream_dashboard_chat", fake_stream),
+            patch.object(chats, "browser_agents_block", AsyncMock(return_value="")),
             patch.object(chats, "ChatBuildSession", FakeSession),
             patch.object(chats.registry, "publish", AsyncMock()),
         ):
@@ -355,6 +356,7 @@ class RunChatTurnBuildTests(unittest.IsolatedAsyncioTestCase):
                 side_effect=lambda *a, **k: (MagicMock(), "OpenAI", "gpt-5.5", k["trace_context"]),
             ),
             patch.object(chats, "stream_dashboard_chat", fake_stream),
+            patch.object(chats, "browser_agents_block", AsyncMock(return_value="")),
             patch.object(chats.registry, "publish", AsyncMock()),
         ):
             result = await chats._run_chat_turn(conv_id, user.id, turn, "http://localhost")

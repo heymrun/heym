@@ -119,7 +119,7 @@ def _fresh_outlook_access_token(credential: Credential, config: dict[str, Any]) 
 
 async def credential_context_value(credential: Credential, config: dict[str, Any]) -> str | None:
     """Return the value `$credentials.<name>` resolves to, or None to leave it out."""
-    if credential.type == CredentialType.agent_mcp_login:
+    if credential.type in (CredentialType.agent_mcp_login, CredentialType.browser_session):
         return None
     if credential.type == CredentialType.bearer:
         token = config.get("bearer_token", "")

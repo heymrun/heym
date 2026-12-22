@@ -226,7 +226,7 @@ test("the browser asks before it sends a form, takes a change, and asks again", 
     return view.count();
   }).toBe(1);
   const card = view.getByTestId("chat-browser-approval");
-  await expect(card.getByRole("heading", { name: "Send this form to example.com?" })).toBeVisible();
+  await expect(card.getByRole("heading", { name: "Send this to example.com?" })).toBeVisible();
   await expect(card.getByText("Wed 23")).toBeVisible();
   await expect(card.getByText("“Book demo”")).toBeVisible();
   await expect(view.getByText("Paused", { exact: true })).toBeVisible();
@@ -267,10 +267,27 @@ test("the browser asks before it sends a form, takes a change, and asks again", 
   await approve.click();
   await expect.poll(() => chat.decisions.at(-1)).toEqual({ question_id: SECOND, decision: "approved", note: "" });
   await push(page, [question(SECOND, chat.userId, "approved")]);
-  await expect(full.getByText("Form approved")).toBeVisible();
+  await expect(full.getByTestId("chat-browser-approval-settled")).toHaveText("Approved");
   await page.keyboard.press("Escape");
-  await expect(view.getByText("Form approved")).toBeVisible();
+  await expect(view.getByTestId("chat-browser-approval-settled")).toHaveText("Approved");
   expect(chat.decisions).toHaveLength(2);
+});
+
+test("a button in a browser agent's account is asked about by its name", async ({ page }) => {
+  const chat = await openRunningChat(page);
+  const view = page.getByTestId("chat-browser-view");
+  const act = (status: string): StreamEvent => ({ ...question(FIRST, chat.userId, status), button: "Delete order", fields: [] });
+  await expect.poll(async () => {
+    await push(page, [started, frame(1), act("waiting")]);
+    return view.count();
+  }).toBe(1);
+  const card = view.getByRole("region", { name: "Approve the button before it is pressed" });
+  await expect(card.getByRole("heading", { name: "Press “Delete order” on example.com?" })).toBeVisible();
+  await expect(card.getByText(/form/i)).toHaveCount(0);
+  await card.getByRole("button", { name: "Don't press" }).click();
+  await expect.poll(() => chat.decisions).toEqual([{ question_id: FIRST, decision: "declined", note: "" }]);
+  await push(page, [act("declined")]);
+  await expect(view.getByText("Not approved. The button was not pressed.")).toBeVisible();
 });
 
 test("a late answer says so, and somebody else's browser has no buttons", async ({ page }) => {

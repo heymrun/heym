@@ -236,3 +236,50 @@ test("a knowledge base whose access was revoked cannot be submitted", async ({ p
   await expect(page.getByRole("button", { name: "Submit answers" })).toBeDisabled();
   expect(submitted()).toBe("");
 });
+
+test("a new browser agent shows how to get the cookies and keeps them out of the chat", async ({ page }) => {
+  const question = "Set up the browser agent?";
+  const submitted = await openClarification(page, [{
+    id: "agent",
+    text: question,
+    type: "single",
+    options: [
+      { label: "Set it up", create: { type: "browser_session", name: `Shop Bot ${Date.now()}` } },
+      { label: "Cancel" },
+    ],
+  }]);
+  const card = page.getByRole("group", { name: question });
+  const guide = card.getByRole("region", { name: "How to get your cookies" });
+
+  // On screen before anything is clicked, and gone when the user does not want an agent.
+  await expect(guide.getByRole("listitem")).toHaveCount(4);
+  await expect(guide.getByRole("link", { name: "cookie-editor.com" })).toHaveAttribute("href", "https://cookie-editor.com/");
+  await card.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(guide).toHaveCount(0);
+  await card.getByRole("button", { name: "Set it up" }).click();
+  await expect(page.getByRole("button", { name: "Submit answers" })).toBeDisabled();
+
+  await card.getByRole("button", { name: "Set up the browser agent…" }).click();
+  const dialog = page.getByRole("dialog");
+  const create = dialog.getByRole("button", { name: "Create", exact: true });
+  await dialog.getByLabel("Website address").fill("https://shop.example.com");
+  await dialog.getByLabel("Session cookies").fill("sid=abc");
+  await expect(dialog.getByRole("status")).toContainText("This is not valid JSON");
+  await expect(create).toBeDisabled();
+  await dialog.getByLabel("Session cookies").fill(JSON.stringify([
+    { name: "sid", value: "e2e-session-value", domain: ".example.com", path: "/", secure: true },
+    { name: "empty", value: "", domain: ".example.com" },
+  ]));
+  await expect(dialog.getByRole("status")).toContainText("1 cookie ready. 1 without a name or a value is left out.");
+  const saved = page.waitForResponse((response) =>
+    response.url().endsWith("/api/credentials") && response.request().method() === "POST");
+  await create.click();
+  const credential = await (await saved).json() as { id: string; name: string; masked_value: string };
+  expect(credential.masked_value).toBe("shop.example.com (1 cookie)");
+  expect(JSON.stringify(credential)).not.toContain("e2e-session-value");
+
+  await expect(guide).toHaveCount(0);
+  await page.getByRole("button", { name: "Submit answers" }).click();
+  await expect.poll(submitted).toContain(`Created credential "${credential.name}" (browser_session)`);
+  expect(submitted()).not.toContain("e2e-session-value");
+});

@@ -110,6 +110,7 @@ class CredentialType(str, PyEnum):
     decision = "decision"
     model_router = "model_router"
     agent_mcp_login = "agent_mcp_login"
+    browser_session = "browser_session"
 
 
 # Every credential that can serve a model request. `model_router` belongs here because

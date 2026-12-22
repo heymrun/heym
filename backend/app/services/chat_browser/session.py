@@ -6,6 +6,10 @@ context manager, and leaving it always removes the sandbox, also when the turn i
 
 What the sandbox prints is untrusted: a page shares it with the driver. Frames must be small JPEGs
 and pointer positions are clamped before anything else sees them.
+
+A browser agent's cookies go in with the configuration on stdin. The driver reports them whenever
+they change, so ``jar`` is current also when the run is stopped or the sandbox dies. What a page shows
+of a session's hidden cookies is replaced here, before the model or the chat sees it.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ from typing import Any
 
 from app.config import settings
 from app.services import playwright_sandbox
+from app.services.chat_browser.cookies import secret_values
 from app.services.chat_browser.driver import MAX_DOWNLOAD_BYTES, VIEWPORT
 from app.services.chat_browser.script import BOOTSTRAP, opening_lines
 from app.services.sandbox import get_sandbox_manager
@@ -36,6 +41,11 @@ logger = logging.getLogger(__name__)
 
 START_SECONDS = 60.0
 COMMAND_SECONDS = 60.0
+# How long a closing browser may take to say which cookies it has.
+_LAST_COOKIES_SECONDS = 4.0
+HIDDEN = "[hidden]"
+# Answers whose text is the bytes of a file.
+_FILE_KEYS = frozenset({"file", "image"})
 MAX_FRAME_BYTES = 1024 * 1024
 # A screenshot or a downloaded file is one line of base64.
 _MAX_LINE_BYTES = MAX_DOWNLOAD_BYTES * 4 // 3 + 1024 * 1024
@@ -104,12 +114,19 @@ class BrowserSession:
         send_form: bool,
         deadline_seconds: float,
         on_frame: Callable[[BrowserFrame], None] | None = None,
+        cookies: list[dict[str, Any]] | None = None,
     ) -> None:
         self._config = {
             "send_form": send_form,
             "allow_private": settings.http_allow_private_urls,
             "deadline_seconds": deadline_seconds,
+            # Set for a browser agent only: the driver then reports the cookies it has.
+            "cookies": cookies,
         }
+        self._keeps_cookies = cookies is not None
+        self._secrets = secret_values(cookies)
+        # The browser's cookies as last reported, or None while it has not said.
+        self.jar: list[Any] | None = None
         self._on_frame = on_frame
         self._process: asyncio.subprocess.Process | None = None
         self._sandbox_name: str | None = None
@@ -135,7 +152,15 @@ class BrowserSession:
         _traceback: TracebackType | None,
     ) -> None:
         # Shielded: a second cancel must not leave the sandbox running.
-        await asyncio.shield(self._stop())
+        await asyncio.shield(self._close())
+
+    async def _close(self) -> None:
+        try:
+            if self._keeps_cookies:
+                with contextlib.suppress(TimeoutError, BrowserStoppedError):
+                    await asyncio.wait_for(self.run("cookies"), _LAST_COOKIES_SECONDS)
+        finally:
+            await self._stop()
 
     async def run(self, action: str, **arguments: Any) -> dict[str, Any]:
         """Run one action and return the driver's answer."""
@@ -150,7 +175,7 @@ class BrowserSession:
             line = json.dumps({"id": number, "action": action, **arguments})
             process.stdin.write(f"{line}\n".encode())
             await process.stdin.drain()
-            return await asyncio.wait_for(answer, COMMAND_SECONDS)
+            return self._without_secrets(await asyncio.wait_for(answer, COMMAND_SECONDS))
         except (TimeoutError, ConnectionError) as exc:
             raise BrowserStoppedError("The browser stopped answering.") from exc
         finally:
@@ -230,13 +255,34 @@ class BrowserSession:
             answer = self._waiting.get(message.get("id") or 0)
             if answer is not None and not answer.done():
                 answer.set_result(message)
+        elif kind == "cookies" and self._keeps_cookies:
+            if isinstance(message.get("cookies"), list):
+                self.jar = message["cookies"]
+                self._secrets |= secret_values(self.jar)
         elif kind == "frame" and self._on_frame is not None:
-            frame = parse_frame(message)
+            frame = parse_frame({**message, "url": self._without_secrets(message.get("url"))})
             if frame is not None:
                 try:
                     self._on_frame(frame)
                 except Exception:
                     logger.warning("browse_web frame could not be shown", exc_info=True)
+
+    def _without_secrets(self, value: Any) -> Any:
+        """The same answer without the values of the session's hidden cookies."""
+        if not self._secrets:
+            return value
+        if isinstance(value, str):
+            for secret in self._secrets:
+                value = value.replace(secret, HIDDEN)
+            return value
+        if isinstance(value, dict):
+            return {
+                key: item if key in _FILE_KEYS else self._without_secrets(item)
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [self._without_secrets(item) for item in value]
+        return value
 
     def _fail_waiting(self) -> None:
         for future in (self._ready, *self._waiting.values()):

@@ -50,6 +50,7 @@ Some integration nodes do **not** require credentials. [WebSocket Trigger](../no
 | **Bearer** | [HTTP node](../nodes/http-node.md) | `token` |
 | **Header** | [HTTP node](../nodes/http-node.md) | `header_key`, `header_value` |
 | **FlareSolverr** | [Crawler node](../nodes/crawler-node.md) | `flaresolverr_url` |
+| **Browser Agent** | [Chat](./file-analysis.md#browser-agents), MCP `heym_chat` | `base_url`, `cookies` (JSON array) |
 
 ---
 

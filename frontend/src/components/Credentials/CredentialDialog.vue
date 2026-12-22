@@ -30,6 +30,7 @@ import {
   type JiraCredentialForm,
 } from "@/components/Credentials/jira/jiraCredentialConfig";
 import OAuthAuthorizeLink from "@/components/Credentials/OAuthAuthorizeLink.vue";
+import BrowserSessionFields from "@/components/Credentials/BrowserSessionFields.vue";
 import OutlookExchangeFields from "@/components/Credentials/OutlookExchangeFields.vue";
 import SlackBotCredentialFields from "@/components/Credentials/SlackBotCredentialFields.vue";
 import { useOAuthPopup } from "@/components/Credentials/useOAuthPopup";
@@ -42,6 +43,7 @@ import Select from "@/components/ui/Select.vue";
 import { credentialsPortKey, usePort } from "@/ports";
 import { credentialSaveErrorMessage } from "@/components/Credentials/credentialSaveError";
 import { AWS_REGION_OPTIONS } from "@/lib/awsRegions";
+import { isWebsiteAddress, readCookieExport } from "@/lib/browserCookies";
 import {
   CREDENTIAL_TYPE_DESCRIPTIONS,
   CREDENTIAL_TYPE_LABELS,
@@ -161,6 +163,7 @@ const cohereModel = ref("");
 const cohereStoredBaseUrl = ref("");
 const cohereStoredModel = ref("");
 const flaresolverrUrl = ref("");
+const browserSession = ref({ address: "", cookies: "" });
 const appOrigin = window.location.origin;
 const gsClientId = ref("");
 const gsClientSecret = ref("");
@@ -457,6 +460,7 @@ const typeOptions = [
   { value: "notion", label: CREDENTIAL_TYPE_LABELS.notion },
   { value: "sentry", label: CREDENTIAL_TYPE_LABELS.sentry },
   { value: "s3", label: CREDENTIAL_TYPE_LABELS.s3 },
+  { value: "browser_session", label: CREDENTIAL_TYPE_LABELS.browser_session },
 ];
 
 function applyDecisionPublicFields(credential: Credential | null | undefined): void {
@@ -690,6 +694,10 @@ watch(
             : "/";
         cohereApiKey.value = "";
         flaresolverrUrl.value = "";
+        browserSession.value = {
+          address: props.credential.type === "browser_session" ? props.credential.public_fields?.base_url ?? "" : "",
+          cookies: "",
+        };
         gsClientId.value = "";
         gsClientSecret.value = "";
         // Detect connected state from masked_value set by the backend
@@ -835,6 +843,7 @@ watch(
         rabbitmqVhost.value = "/";
         cohereApiKey.value = "";
         flaresolverrUrl.value = "";
+        browserSession.value = { address: "", cookies: "" };
         gsClientId.value = "";
         gsClientSecret.value = "";
         gsOAuthConnected.value = false;
@@ -1027,6 +1036,10 @@ const isValid = computed(() => {
     return !!cohereApiKey.value.trim() || isEditing.value;
   } else if (type.value === "flaresolverr") {
     return !!flaresolverrUrl.value.trim() || isEditing.value;
+  } else if (type.value === "browser_session") {
+    const { address, cookies } = browserSession.value;
+    const pasted = readCookieExport(cookies, address);
+    return isWebsiteAddress(address) && !pasted.error && (pasted.usable > 0 || isEditing.value);
   } else if (type.value === "google_sheets") {
     // Valid only when OAuth was completed (new) or when editing an existing credential
     return gsOAuthConnected.value || isEditing.value;
@@ -1262,6 +1275,10 @@ function buildConfig(): CredentialConfig {
     return { public_key: discordPublicKey.value.trim() };
   } else if (type.value === "flaresolverr") {
     return { flaresolverr_url: flaresolverrUrl.value };
+  } else if (type.value === "browser_session") {
+    const { address, cookies } = browserSession.value;
+    const pasted = readCookieExport(cookies, address).cookies;
+    return { base_url: address.trim(), ...(pasted.length > 0 ? { cookies: pasted } : {}) };
   } else if (type.value === "google_sheets") {
     return {
       client_id: gsClientId.value.trim(),
@@ -1853,6 +1870,8 @@ async function handleSave(): Promise<void> {
             (cohereBaseUrl.value.trim() !== cohereStoredBaseUrl.value ||
               cohereModel.value.trim() !== cohereStoredModel.value)) ||
           flaresolverrUrl.value.trim() ||
+          // The address is prefilled, and blank cookies keep the saved ones.
+          type.value === "browser_session" ||
           clickhouseHost.value.trim() ||
           clickhousePort.value.trim() ||
           clickhouseUsername.value.trim() ||
@@ -1937,7 +1956,13 @@ async function handleSave(): Promise<void> {
           :disabled="saving"
         />
         <p
-          v-if="type !== 'codex'"
+          v-if="type === 'browser_session'"
+          class="text-xs text-muted-foreground"
+        >
+          Call it in Chat as <code class="bg-muted px-1 rounded">@{{ name || 'name' }}</code>
+        </p>
+        <p
+          v-else-if="type !== 'codex'"
           class="text-xs text-muted-foreground"
         >
           Access via: <code class="bg-muted px-1 rounded">${{ `credentials.${name || 'name'}` }}</code>
@@ -3481,6 +3506,15 @@ async function handleSave(): Promise<void> {
           </p>
         </div>
       </template>
+
+      <BrowserSessionFields
+        v-if="type === 'browser_session'"
+        v-model:address="browserSession.address"
+        v-model:cookies="browserSession.cookies"
+        :saved-cookies="props.credential?.public_fields?.cookie_count"
+        :editing="isEditing"
+        :disabled="saving"
+      />
 
       <template v-if="type === 'google_sheets'">
         <div class="space-y-2">

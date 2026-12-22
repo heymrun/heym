@@ -7,6 +7,8 @@ export type ClarifyQuestionType = "single" | "multi" | "text";
 export interface ClarifyCredentialRef {
   type: CredentialType;
   name: string;
+  /** Set once the form saved it. */
+  id?: string;
 }
 
 // An existing credential the form opens for editing.

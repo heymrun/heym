@@ -155,6 +155,7 @@ class SupersededTurnCancellationTests(unittest.IsolatedAsyncioTestCase):
                     side_effect=asyncio.CancelledError if during_routing else None,
                 ),
                 patch.object(chats, "stream_dashboard_chat", interrupted_stream),
+                patch.object(chats, "browser_agents_block", AsyncMock(return_value="")),
                 patch.object(chats, "record_llm_trace") as record_trace,
                 patch.object(chats, "record_run_history") as record_history,
                 patch.object(chats, "_clear_queue_items", AsyncMock()) as clear,

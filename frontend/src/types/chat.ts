@@ -53,14 +53,15 @@ export interface BrowserView {
   question?: BrowserQuestion
 }
 
-/** A filled-in form a browser will not send before its user decides about it. */
+/** A filled-in form, or a button in the user's account, that a browser leaves until its user decides. */
 export interface BrowserQuestion {
   id: string
   /** The user whose message started the browser; nobody else can answer. */
   userId: string
   url: string
-  /** The button that sends the form. */
+  /** The button that is pressed on approval. */
   button: string
+  /** What the form holds; empty for a button that sends no form. */
   fields: { name: string; value: string }[]
   status: 'waiting' | 'approved' | 'changed' | 'declined' | 'expired'
 }

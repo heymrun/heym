@@ -16,6 +16,10 @@ Two rules live here rather than in the prompt, because a page can talk to the mo
   the form is held back.
 
 A file is downloaded only by the ``download`` action. One that a page starts by itself is dropped.
+
+A browser agent starts with ``cookies`` in its configuration and is signed in with them. It reports
+them whenever they change, and a button that acts in the user's account, such as "Delete", waits for
+the user like a filled-in form.
 """
 
 import asyncio
@@ -34,9 +38,11 @@ from urllib.parse import unquote, unquote_plus, unquote_to_bytes, urlsplit
 
 from .egress import NOT_FOUND, PRIVATE, UNREACHABLE, EgressProxy
 from .page_scripts import (
+    ACTS_JS,
     BLOB_JS,
     COLLECT_JS,
     FIELDS_JS,
+    FOCUSED_JS,
     FORM_JS,
     HOSTS_JS,
     IMAGES_JS,
@@ -44,8 +50,10 @@ from .page_scripts import (
     NAME_JS,
     PAGE_JS,
     PRESS_JS,
+    READ_JS,
     SAME_DOCUMENT_JS,
     SAME_FORM_JS,
+    SCROLL_TO_END_JS,
     SEARCH_JS,
     SECRET_JS,
     SOURCE_JS,
@@ -56,7 +64,7 @@ FRAME_SECONDS = 1.0
 FRAME_QUALITY = 55
 MAX_ELEMENTS = 120
 MAX_IMAGES = 30
-MAX_TEXT_CHARS = 6_000
+MAX_TEXT_CHARS = 8_000
 MAX_READ_CHARS = 15_000
 MAX_TYPED_CHARS = 5_000
 MAX_SCREENSHOT_HEIGHT = 12_000
@@ -65,7 +73,7 @@ MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
 # What else a page loads while a file comes in, and the overhead of TLS.
 _DOWNLOAD_MARGIN = 10 * 1024 * 1024
 MAX_PAGES = 5
-_VIEW_NUMBERS = ("scroll_y", "page_height", "view_height", "total_chars")
+_VIEW_NUMBERS = ("scroll_y", "page_height", "view_height", "total_chars", "chars_above")
 KEYS = frozenset(
     "Enter Tab Escape Backspace ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End".split()
 )
@@ -88,8 +96,12 @@ HELD_MESSAGE = (
     "This would have sent the form, so what it sent was held back: the user has not asked for it to "
     "be sent. Finish now with status needs_confirmation."
 )
+ACT_MESSAGE = (
+    "Not pressed: this would act in the user's account, and they have not asked for it. Finish now "
+    "with status needs_confirmation."
+)
 # Actions that leave the page as it is; a press is still watched while they run.
-_LOOKING = frozenset("observe read screenshot scroll wait form send".split())
+_LOOKING = frozenset("observe read screenshot scroll wait form send cookies".split())
 # Requests that measure a visit. One that carries typed text counts as sending all the same.
 _TELEMETRY = re.compile(
     r"(?:^|[/._-])(?:cdn-cgi|_vercel|collect|analytics|telemetry|metrics|beacon|rum|sentry|envelope"
@@ -141,6 +153,9 @@ def clean_row(row: Any) -> dict[str, Any]:
         for key in ("role", "name", "type", "value", "to", "size", "area")
         if row.get(key)
     }
+    if len(cleaned.get("to", "")) == 120:
+        # An address that was cut leads nowhere, so it has to show.
+        cleaned["to"] = f"{cleaned['to'][:119]}…"
     if row.get("role") == "image" and row.get("to"):
         # The task may ask for a picture's address, so it is kept longer than a link's.
         cleaned["to"] = " ".join(str(row["to"]).split())[:300]
@@ -263,6 +278,8 @@ class _Refused:
     element: Any = None
     key: str = ""
     press: bool = True
+    # It acts in the user's account and sends no form, so its approval covers no form either.
+    acts: bool = False
 
 
 class BrowserDriver:
@@ -272,6 +289,9 @@ class BrowserDriver:
         self._toolkit = toolkit
         self._emit = emit
         self._send_form = bool(config.get("send_form"))
+        # A browser agent's cookies; None for a browser that starts signed out.
+        self._cookies: list[dict] | None = config.get("cookies")
+        self._last_jar: list[dict] | None = None
         self.proxy = EgressProxy(toolkit.is_public, allow_private=bool(config.get("allow_private")))
         self.pointer = Pointer()
         self._browser: Any = None
@@ -315,8 +335,29 @@ class BrowserDriver:
             service_workers="block",
         )
         await self._context.add_init_script(self._toolkit.init_script)
+        await self._add_cookies(self._cookies or [])
         self._context.on("page", self._page_opened)
         await self._use_page(await self._context.new_page())
+
+    async def _add_cookies(self, cookies: list[dict]) -> None:
+        """Set the cookies. Chromium refuses all of them for a single bad one, so then one by one."""
+        try:
+            if cookies:
+                await self._context.add_cookies(cookies)
+        except Exception:  # noqa: BLE001 - its message may hold a value, so it goes nowhere
+            for cookie in cookies:
+                with contextlib.suppress(Exception):
+                    await self._context.add_cookies([cookie])
+
+    async def send_cookies(self, _command: dict | None = None) -> None:
+        """Report a browser agent's cookies, when they changed."""
+        if self._cookies is None:
+            return
+        with contextlib.suppress(Exception):
+            jar = await self._context.cookies()
+            if jar != self._last_jar:
+                self._last_jar = jar
+                self._emit({"type": "cookies", "cookies": jar})
 
     async def close(self) -> None:
         with contextlib.suppress(Exception):
@@ -360,6 +401,7 @@ class BrowserDriver:
         """Send a frame every second, for as long as the session lives."""
         while True:
             await self.send_frame()
+            await self.send_cookies()
             await asyncio.sleep(FRAME_SECONDS)
 
     async def send_frame(self) -> None:
@@ -405,6 +447,7 @@ class BrowserDriver:
             "screenshot": self._screenshot,
             "form": self._describe_form,
             "send": self._send,
+            "cookies": self.send_cookies,
         }
         name = str(command.get("action"))
         action = actions.get(name)
@@ -478,7 +521,7 @@ class BrowserDriver:
         return []
 
     async def _read(self, command: dict) -> dict:
-        text = str(await self._page.evaluate("() => document.body ? document.body.innerText : ''"))
+        text = str(await self._page.evaluate(READ_JS))
         start = (max(whole_number(command.get("part")), 1) - 1) * MAX_READ_CHARS
         return {
             "text": text[start : start + MAX_READ_CHARS],
@@ -546,9 +589,11 @@ class BrowserDriver:
 
     # Sending a form
 
-    def _refuse(self, refused: _Refused, message: str = SEND_MESSAGE) -> None:
+    def _refuse(
+        self, refused: _Refused, message: str = SEND_MESSAGE, *, reason: str = "send"
+    ) -> None:
         self._refused = refused
-        raise ActionError(message, reason="send")
+        raise ActionError(message, reason=reason)
 
     async def _has_filled_form(self) -> bool:
         for filled in self._filled:
@@ -576,10 +621,12 @@ class BrowserDriver:
 
     async def _checked_press(self, element: Any, *, press: bool = True) -> str:
         """Refuse a press that sends a filled-in form; returns how to watch any other one."""
-        if self._send_form or not await self._has_filled_form():
+        if self._send_form:
             return ""
-        if not await self._in_filled_form(element):
-            return "" if self._approved else "text"
+        filled = await self._has_filled_form()
+        if not filled or not await self._in_filled_form(element):
+            await self._refuse_acting(element, _Refused(element, press=press, acts=True))
+            return "text" if filled and not self._approved else ""
         role = await element.evaluate(PRESS_JS)
         if role == "send" and self._approved:
             return ""
@@ -588,6 +635,11 @@ class BrowserDriver:
         # Another day or option than the user saw needs their approval again.
         self._approved = False
         return "form"
+
+    async def _refuse_acting(self, element: Any, refused: _Refused) -> None:
+        """With a browser agent's session, a button such as "Delete" waits for the user too."""
+        if self._cookies is not None and await element.evaluate(ACTS_JS):
+            self._refuse(refused, ACT_MESSAGE, reason="act")
 
     async def _watch(self, how: str) -> None:
         """Hold back requests that send the form, from now until the next action."""
@@ -648,7 +700,7 @@ class BrowserDriver:
             self._refuse(refused, "The form changed while the user looked at it.")
         self._shown = None
         await self._watch("")
-        self._held, self._approved = False, True
+        self._held, self._approved = False, self._approved or not refused.acts
         element = refused.element
         if element is None and not refused.key or not refused.press:
             return {"pressed": False}
@@ -733,9 +785,13 @@ class BrowserDriver:
         key = str(command.get("key") or "")
         if key not in KEYS:
             raise ActionError(f"Only these keys can be pressed: {', '.join(sorted(KEYS))}.")
-        if key == "Enter" and not (self._send_form or self._approved):
-            if await self._has_filled_form():
+        if key == "Enter" and not self._send_form:
+            if not self._approved and await self._has_filled_form():
                 self._refuse(_Refused(key="Enter"))
+            for frame in self._page.frames if self._cookies is not None else []:
+                focused = (await frame.evaluate_handle(FOCUSED_JS)).as_element()
+                if focused is not None:
+                    await self._refuse_acting(focused, _Refused(focused, "Enter", acts=True))
         await self._page.keyboard.press(key)
         await self._settle()
         return {}
@@ -745,10 +801,7 @@ class BrowserDriver:
         where = str(command.get("direction") or "down")
         if where in ("top", "bottom"):
             await page.keyboard.press("Home" if where == "top" else "End")
-            await page.evaluate(
-                "(top) => scrollTo({ top: top ? 0 : document.documentElement.scrollHeight })",
-                where == "top",
-            )
+            await page.evaluate(SCROLL_TO_END_JS, where == "top")
         else:
             screens = min(max(float(command.get("screens") or 1), 0.2), 10)
             distance = screens * VIEWPORT["height"] * 0.85 * (-1 if where == "up" else 1)
@@ -940,7 +993,10 @@ async def serve(toolkit: Toolkit, config: dict) -> None:
         try:
             while line := await loop.run_in_executor(None, sys.stdin.readline):
                 command = json.loads(line)
-                emit({"type": "result", "id": command.get("id"), **await driver.run(command)})
+                answer = await driver.run(command)
+                # First, so a token that just came in is known when the page that shows it is read.
+                await driver.send_cookies()
+                emit({"type": "result", "id": command.get("id"), **answer})
         finally:
             frames.cancel()
             await driver.close()

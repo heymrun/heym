@@ -14,7 +14,7 @@ LABEL = "heym.run/credential"
 ANNOTATION_PREFIX = "heym.run/"
 CONFIG_JSON_KEY = "config.json"
 
-# Heym writes refreshed tokens back to these, so they can't be read-only. The write
+# Heym writes refreshed tokens and cookies back to these, so they can't be read-only. The write
 # guard on the model would refuse the write anyway; rejecting them here says why up
 # front instead of failing on the first refresh.
 _WRITE_BACK_TYPES = frozenset(
@@ -25,6 +25,7 @@ _WRITE_BACK_TYPES = frozenset(
         CredentialType.google_meet,
         CredentialType.gmail,
         CredentialType.bigquery,
+        CredentialType.browser_session,
     }
 )
 _WRITE_BACK_WHEN_OAUTH = frozenset({CredentialType.linear, CredentialType.notion})

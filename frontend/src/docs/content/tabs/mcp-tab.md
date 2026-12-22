@@ -125,6 +125,10 @@ How the page reaches you depends on the client:
 
 The page only opens for the Heym account that started the request, so a forwarded link is useless to anyone else. A form stays open for 24 hours, and you can decline it from the page. Once you save or decline it, the step in the Chat tab conversation shows the result.
 
+### Browser agents
+
+Tell `heym_chat` that you want to start a browser agent, and the same form asks for the website's address and your session cookies, with pictures of how to copy them. Afterwards, name the agent in a message: "with Shop Bot, download last month's invoice". Chat works on that website signed in as you and saves the cookies again when the browser closes. Before a button acts in your account, the result asks you; answer with the same `conversation_id`. See [Browser agents](../reference/file-analysis.md#browser-agents).
+
 ### Cleaning up
 
 Ask `heym_chat` to delete copies, test workflows, workflow folders or Drive files you no longer need. It also offers this when a build leaves a test version behind. A folder without workflows goes as soon as you ask. Anything else is not deleted in that call: the result lists the items as a question. Reply with your choice and the same `conversation_id`, and the assistant deletes only those. See [Chat › Cleaning Up Copies](./chat-tab.md#cleaning-up-copies) for what the question shows and what cannot be deleted.

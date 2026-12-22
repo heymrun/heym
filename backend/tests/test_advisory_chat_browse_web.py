@@ -71,6 +71,21 @@ _PAGES = {
         }
         </script>""",
     # Its form is far below more links than a view lists, and below more text than one `read` gives.
+    # An app that scrolls inside itself, next to a menu that scrolls as well.
+    "/app": """<title>App</title><style>body{margin:0;height:100vh;display:flex;overflow:hidden}
+        div{height:100vh;overflow-y:auto}</style><div style="width:150px">
+        <p style="height:3000px">Menu</p></div><div id=feed style="flex:1"></div><script>
+        document.getElementById('feed').innerHTML = Array.from({length: 60},
+          (_, n) => `<p style="height:120px"><a href="/${n}">Post ${n}</a></p>`).join('')</script>""",
+    "/feed": """<title>Feed</title><nav><a href="/home">Home</a></nav>
+        <article><a href="/ada">Ada</a> <a href="/ada/status/7">2h</a><p>First <a href="/tag/x">#x</a>
+        post<br>second line</p><a href="/ada/status/7">Open</a><button>3 likes</button></article>
+        <article><a href="/bob">Bob</a><time><a href="/bob/status/(8)">3h</a></time>
+        <p style="white-space:pre-line">Own\nlines</p><a href="https://t.example/a?b=1">t.example</a>
+        </article><p>Read <a href="/more">more</a> here.</p><p><a href="#top">Top</a></p>
+        <table><tr><td>Lamp</td><td><a href="/lamp">20 EUR</a></td></tr></table>
+        <details><summary>Details</summary>Closed text</details><p hidden>Hidden text</p>
+        <p style="visibility:hidden">Kept ready</p><a href="/alone">On its own</a>""",
     "/long": "<title>Long</title>"
     + "".join(
         f'<p style="height:60px"><a href="/{n}">Link {n}</a>{"x" * 120}</p>' for n in range(150)
@@ -367,6 +382,60 @@ class RealBrowserTests(IsolatedAsyncioTestCase):
         self.assertEqual((len(first["text"]), first["parts"]), (15_000, 2))
         self.assertIn("Foot 79", second["text"])
         self.assertNotIn("Foot 79", first["text"])
+
+    async def test_the_text_says_where_each_link_leads(self) -> None:
+        browser = await self._browser(allow_private=True)
+        await self._open(browser, "/feed")
+        view, read = await browser.run("observe"), await browser.run("read")
+        self.assertEqual(
+            view["text"].splitlines(),
+            [
+                "Home",
+                "Ada (/ada) 2h (/ada/status/7)",
+                "First #x (/tag/x) post",
+                "second line",
+                "Open3 likes",
+                "Bob (/bob)3h (/bob/status/%288%29)",
+                "Own",
+                "lines",
+                "t.example (https://t.example/a?b=1)",
+                "Read more here.",
+                "Top",
+                "Lamp\t20 EUR (/lamp)",
+                "Details",
+                "On its own (/alone)",
+            ],
+        )
+        self.assertEqual((read["text"], read["parts"]), (view["text"], 1))
+
+    async def test_a_long_page_sends_the_text_near_the_screen(self) -> None:
+        browser = await self._browser(allow_private=True)
+        await self._open(browser, "/long")
+        top = await browser.run("observe")
+        self.assertTrue(top["part"])
+        self.assertTrue(top["text"].startswith("Link 0"))
+        self.assertGreater(len(top["text"]), 7_000)
+        self.assertEqual(top["chars_above"], 0)
+        await browser.run("open", url=f"{self.site}/long#form")
+        view = await browser.run("observe")
+        self.assertIn("Foot", view["text"])
+        self.assertNotIn("Link 0x", view["text"])
+        self.assertGreater(view["chars_above"], 1_000)
+        self.assertLessEqual(view["chars_above"] + len(view["text"]), view["total_chars"])
+
+    async def test_an_app_that_scrolls_inside_itself_says_where_it_is(self) -> None:
+        browser = await self._browser(allow_private=True)
+        await self._open(browser, "/app")
+        places = []
+        for way in (None, "down", "bottom", "top"):
+            if way:
+                await browser.run("scroll", direction=way)
+            view = await browser.run("observe")
+            self.assertGreater(view["page_height"], 7_000)
+            places.append((view["scroll_y"], view["page_height"] - view["view_height"]))
+        (start, last), (down, _), (end, _), (top, _) = places
+        self.assertEqual((start, end, top), (0, last, 0))
+        self.assertTrue(0 < down < last, places)
 
     async def test_what_is_not_a_file_or_never_ends_is_not_saved(self) -> None:
         browser = await self._browser(allow_private=True)

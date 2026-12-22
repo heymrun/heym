@@ -8,6 +8,10 @@ steps and questions for the chat stream and the run's LLM trace. The browser and
 Where the client can show a question (``approval``), the run pauses before a form is sent and the user
 approves it, asks for a change or declines (``decide_send``). Elsewhere the model says with
 ``send_form`` whether the user asked for the form to be sent.
+
+With ``agent`` the run belongs to a browser agent: it starts on that agent's website with its saved
+cookies, and the cookies it ends with are saved again. The model passes the agent's name and gets
+nothing else of it.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
 from app.models.chat_schemas import BrowserDecisionRequest
@@ -35,6 +40,7 @@ from app.services.audit_log import OUTCOME_DENIED, OUTCOME_FAILURE, OUTCOME_SUCC
 from app.services.chat_browser.agent import (
     CANCELLED,
     DONE,
+    FAILED,
     NEEDS_CONFIRMATION,
     NOT_SENT,
     OUT_OF_TIME,
@@ -42,6 +48,15 @@ from app.services.chat_browser.agent import (
     BrowseRun,
     Step,
     longest_run,
+)
+from app.services.chat_browser.agents import (
+    AgentName,
+    BrowserAgent,
+    BrowserAgentError,
+    browser_agent,
+    list_browser_agents,
+    mentioned_agents,
+    save_session,
 )
 from app.services.chat_browser.approval import (
     STOPPED,
@@ -55,6 +70,7 @@ from app.services.chat_browser.approval import (
 )
 from app.services.chat_browser.driver import VIEWPORT
 from app.services.chat_browser.frames import FrameFile, session_slot, sweep_stale_frames
+from app.services.chat_browser.scope import site_of, without_site
 from app.services.chat_browser.session import (
     BrowserFrame,
     BrowserSession,
@@ -84,6 +100,7 @@ QUESTION_EVENT = "browser_question"
 CLOSED_EVENT = "browser_closed"
 ENABLED_ENV = "HEYM_CHAT_BROWSER_ENABLED"
 MAX_TASK_CHARS = 4_000
+_MAX_AGENTS = 40
 # The driver ends itself this long after the run should have ended, if nobody else did.
 _DEADLINE_MARGIN_SECONDS = 90.0
 
@@ -97,31 +114,46 @@ BROWSE_WEB_SCHEMA: dict[str, Any] = {
             "Do a task on a website in a real browser that the user can watch: open pages, click, "
             "scroll, search, fill in forms, take screenshots, find images, and download images and "
             "files to the user's Drive. It works on its own, sees only `url` and `task`, starts "
-            "signed out, and returns what it found and saved. To only read one page's text use "
-            "load_url, which is faster."
+            "signed out unless `agent` names a browser agent, and returns what it found and saved. "
+            "To only read one page's text use load_url, which is faster."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "url": {"type": "string", "description": "Where to start, e.g. example.com."},
+                "url": {
+                    "type": "string",
+                    "description": (
+                        "Where to start, e.g. example.com. Required without `agent`; with one, only "
+                        "to start on another page of its website."
+                    ),
+                },
                 "task": {
                     "type": "string",
                     "description": (
                         "The user's request, complete in itself: the browser does not see this "
-                        "conversation. Ask for what the user asked for and nothing more. Include "
+                        "conversation. Ask for what the user asked for and nothing more, and do not "
+                        "say how to do it: links, for example, are read from the page. Include "
                         "every value a form needs, and say so when a screenshot or a download is "
                         "wanted. Write it in the user's language."
+                    ),
+                },
+                "agent": {
+                    "type": "string",
+                    "description": (
+                        "The name or id of one of the user's browser agents, to work on its "
+                        "website signed in as the user."
                     ),
                 },
                 "send_form": {
                     "type": "boolean",
                     "description": (
                         "Only true when the user clearly asked for a form to be sent (submit, "
-                        "sign up, post, send). Otherwise a filled form is left unsent."
+                        "sign up, post, send) or, with `agent`, for something to be bought, "
+                        "changed or deleted in their account. Otherwise it is left undone."
                     ),
                 },
             },
-            "required": ["url", "task"],
+            "required": ["task"],
         },
     },
 }
@@ -163,8 +195,57 @@ site, so do not call it once per click.
 the user sees the picture or gets the link.
 {sending}\
 - It never types passwords, one-time codes or payment details and does not sign in. Never put them \
-into `task`; tell the user to do that step themselves.
+into `task`; tell the user to do that step themselves, or offer a browser agent.
+- A browser agent (also: browser bot) is a website with the user's saved session. Each one is a \
+credential of type `browser_session`; its name is all you know of it. Pass that name as `agent` and \
+the browser starts on that website signed in as the user, and saves the session again when it \
+closes. `@Name` in a message calls the browser agent of that name. Use an agent only when the user \
+names it or their request is clearly about its website.
+- When the user wants to start, create or set up a browser agent or bot, or a task needs a sign-in \
+and no agent fits, offer to create a `browser_session` credential in the way described under \
+Credentials. That form takes both values, the address of the website and its cookies. Never ask for \
+either in the chat. If the user pastes cookies anyway, do not repeat or use them; offer the form. \
+Once it is saved, ask what the agent should do unless they already said so.
 """
+
+
+_AGENTS_HEAD = """
+
+## Browser agents
+The user's browser agents, for `agent` of `browse_web`:
+"""
+
+
+async def browser_agents_block(
+    db: AsyncSession, user_id: uuid.UUID, message: str, *, called_only: bool = False
+) -> str:
+    """The names of the user's browser agents, and which of them the message calls.
+
+    ``called_only`` is for a conversation with a team, where the user's other agents stay private.
+    """
+    if not browser_enabled():
+        return ""
+    agents = await list_browser_agents(db, user_id)
+    called = mentioned_agents(message, agents)
+    if not (called if called_only else agents):
+        return ""
+    # A called agent is listed however many there are.
+    others = [] if called_only else [agent for agent in agents if agent not in called]
+    shown = [*called, *others][:_MAX_AGENTS]
+    lines = [_agent_line(agent) for agent in shown]
+    names = [agent.name.casefold() for agent in agents]
+    lines += [
+        f"The message calls @{agent.name}: do what it asks with `browse_web` and `agent` set to "
+        # People see what is passed, so the id only where the name is not enough.
+        f"`{agent.name if names.count(agent.name.casefold()) == 1 else agent.id}`, not with a "
+        "workflow or another agent."
+        for agent in called
+    ]
+    return _AGENTS_HEAD + "\n".join(lines) + "\n"
+
+
+def _agent_line(agent: AgentName) -> str:
+    return f"- @{agent.name} (id `{agent.id}`){', shared with the user' if agent.shared else ''}"
 
 
 def browser_enabled() -> bool:
@@ -253,12 +334,18 @@ class ChatBrowserTools:
 
     @staticmethod
     def step_label(_name: str, args: dict[str, Any] | None = None) -> str:
-        return f"Browsing {_host((args or {}).get('url'))}..."
+        args = args or {}
+        agent = str(args.get("agent") or "").strip().removeprefix("@")[:100]
+        if agent:
+            return f"Browsing with {'a browser agent' if _is_id(agent) else agent}..."
+        return f"Browsing {_host(args.get('url'))}..."
 
     @staticmethod
     def display_args(_name: str, args: dict[str, Any]) -> dict[str, Any]:
         shown = {"url": str(args.get("url") or "")[:300], "task": str(args.get("task") or "")}
         shown["task"] = shown["task"][:MAX_TASK_CHARS]
+        if args.get("agent"):
+            shown["agent"] = str(args["agent"])[:100]
         return {**shown, "send_form": True} if args.get("send_form") is True else shown
 
     async def call(
@@ -268,49 +355,90 @@ class ChatBrowserTools:
         task = str(args.get("task") or "").strip()
         if not task:
             return _failed("Pass `task`: what to do on the site and what to report back.")
-        raw = str(args.get("url") or "")
+        reference = str(args.get("agent") or "").strip()
+        if not reference:
+            return await self._start(args, task, None, progress)
+        try:
+            async with browser_agent(
+                self.user.id, reference, name_others=self._team_id is None
+            ) as agent:
+                return await self._start(args, task, agent, progress)
+        except BrowserAgentError as exc:
+            self._audit(f"agent {reference[:100]}", OUTCOME_DENIED, reason=str(exc)[:200])
+            return _failed(str(exc))
+
+    async def _start(
+        self,
+        args: dict[str, Any],
+        task: str,
+        agent: BrowserAgent | None,
+        progress: ToolProgress | None,
+    ) -> BuildToolOutcome:
+        raw = str(args.get("url") or "") or (agent.address if agent else "")
         target = raw[:300]
         try:
             url = normalize_page_url(raw)
             target = audit_target(url)
+            if agent is not None and not _on_its_site(url, agent):
+                return _failed(
+                    f'The browser agent "{agent.name}" works on its own website. Leave `url` out, '
+                    "or browse this address without `agent`."
+                )
             await asyncio.to_thread(guard_page_url, url)
         except WebPageBlockedError as exc:
             self._audit(target, OUTCOME_DENIED, reason=str(exc))
-            return _failed(str(exc))
+            return _failed(without_site(str(exc), agent.address) if agent else str(exc))
         except WebPageError as exc:
             return _failed(str(exc))
         with session_slot() as free:
             if not free:
                 return _failed(BUSY_MESSAGE)
             send_form = args.get("send_form") is True and not self._approval
-            return await self._browse(url, target, task[:MAX_TASK_CHARS], send_form, progress)
+            return await self._browse(
+                url, target, task[:MAX_TASK_CHARS], send_form, agent, progress
+            )
 
     async def _browse(
-        self, url: str, target: str, task: str, send_form: bool, progress: ToolProgress | None
+        self,
+        url: str,
+        target: str,
+        task: str,
+        send_form: bool,
+        agent: BrowserAgent | None,
+        progress: ToolProgress | None,
     ) -> BuildToolOutcome:
         started = time.monotonic()
+        saved = False
         with self._live_view(progress) as (on_frame, on_step, ask):
+            session = BrowserSession(
+                send_form=send_form,
+                deadline_seconds=longest_run(ask is not None) + _DEADLINE_MARGIN_SECONDS,
+                on_frame=on_frame,
+                **({"cookies": agent.cookies} if agent else {}),
+            )
             try:
-                async with BrowserSession(
-                    send_form=send_form,
-                    deadline_seconds=longest_run(ask is not None) + _DEADLINE_MARGIN_SECONDS,
-                    on_frame=on_frame,
-                ) as session:
-                    run = BrowseRun(
-                        session,
-                        client=self._client,
-                        model=self._model,
-                        task=task,
-                        url=url,
-                        cancel_event=self._cancel_event,
-                        on_step=on_step,
-                        ask=ask,
-                    )
-                    try:
-                        result = await run.run()
-                    finally:
-                        # Also for a stopped or failed run: its model calls were made.
-                        self._record_trace(task, run.result, started)
+                try:
+                    async with session:
+                        run = BrowseRun(
+                            session,
+                            client=self._client,
+                            model=self._model,
+                            task=task,
+                            url=url,
+                            cancel_event=self._cancel_event,
+                            on_step=on_step,
+                            ask=ask,
+                            signed_in=agent is not None,
+                        )
+                        try:
+                            result = await run.run()
+                        finally:
+                            # Also for a stopped or failed run: its model calls were made.
+                            self._record_trace(task, run.result, started)
+                finally:
+                    if agent is not None:
+                        # Also when it was stopped: the site may have replaced the session by then.
+                        saved = await asyncio.shield(self._save_session(agent, session.jar))
             except asyncio.CancelledError:
                 self._audit(target, OUTCOME_FAILURE, reason="stopped by the user")
                 raise
@@ -331,8 +459,33 @@ class ChatBrowserTools:
             actions=len(result.steps),
             downloads=len(result.downloads),
             send_form=send_form,
+            **({"agent_id": str(agent.id), "agent": agent.name} if agent else {}),
         )
-        return _outcome(result, *await self._save(result), asked=self._approval)
+        named = re.sub(r"[^\w-]+", "-", agent.name).strip("-") if agent else ""
+        outcome = _outcome(result, *await self._save(result, named), asked=self._approval)
+        if agent is None:
+            return outcome
+        return _for_agent(outcome, agent, result.status, saved=saved, asked=self._approval)
+
+    async def _save_session(self, agent: BrowserAgent, jar: list[Any] | None) -> bool:
+        """Save the cookies the browser closed with; a failure costs the task nothing."""
+        if jar is None:
+            return False
+        try:
+            saved = await save_session(agent, jar)
+        except Exception:
+            logger.warning("The session of browser agent %s was not saved", agent.id, exc_info=True)
+            saved = False
+        audit(
+            action="credential.session_saved",
+            actor=self.user,
+            outcome=OUTCOME_SUCCESS if saved else OUTCOME_FAILURE,
+            target_type="credential",
+            target_id=agent.id,
+            target_name=agent.name,
+            conversation_id=str(self.conversation_id),
+        )
+        return saved
 
     @contextmanager
     def _live_view(self, progress: ToolProgress | None) -> Iterator[Any]:
@@ -403,15 +556,18 @@ class ChatBrowserTools:
             picture.delete()
             progress.emit_latest({"type": CLOSED_EVENT, "run_id": str(run_id)})
 
-    async def _save(self, result: BrowseResult) -> tuple[list[dict], list[dict], list[str]]:
+    async def _save(
+        self, result: BrowseResult, named: str = ""
+    ) -> tuple[list[dict], list[dict], list[str]]:
         """Put the run's files into the user's Drive: screenshots, downloads, what was refused.
 
+        Screenshots are ``named`` after the browser agent, or else after the site they show.
         In a team's conversation they start shared with the team, which sees the reply they are in.
         """
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
         shots = [
             CollectedFile(
-                name=f"{_host(shot.url)}-{stamp}{f'-{number}' if number > 1 else ''}"
+                name=f"{named or _host(shot.url)}-{stamp}{f'-{number}' if number > 1 else ''}"
                 f".{'png' if shot.kind == 'png' else 'jpg'}",
                 data=shot.data,
                 mime=f"image/{shot.kind}",
@@ -495,6 +651,47 @@ def _host(raw: object) -> str:
         return "a website"
 
 
+def _is_id(text: str) -> bool:
+    try:
+        uuid.UUID(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _on_its_site(url: str, agent: BrowserAgent) -> bool:
+    own, asked = (site_of(urlparse(address).hostname or "") for address in (agent.address, url))
+    return own == asked
+
+
+def _for_agent(
+    outcome: BuildToolOutcome, agent: BrowserAgent, status: str, *, saved: bool, asked: bool
+) -> BuildToolOutcome:
+    """The same report, with the agent it was for and what became of its session."""
+    payload = {**json.loads(outcome.result), "agent": agent.name, "session_saved": saved}
+    # Like the cookies, the address is between the user and the browser.
+    del payload["url"]
+    payload["links"] = (
+        "An address such as /orders is a path on the agent's website. Where you know the website from "
+        "the conversation, write the whole address; otherwise give the path as text, not as a link."
+    )
+    if status == NEEDS_CONFIRMATION:
+        payload["next"] = (
+            "The last step was not done. If the user still wants it, call browse_web again with the "
+            "same task and agent: it starts over and asks them on screen."
+            if asked
+            else "The last step was not done. Ask the user whether to do it; after a clear yes call "
+            "browse_web again with the same task and agent and send_form true."
+        )
+    elif status == FAILED and "seen" not in payload:
+        payload["next"] = (
+            "If the website asked for a sign-in, the saved session has expired. Say so and offer to "
+            "update this browser agent's cookies through its credential form."
+        )
+    summary = outcome.summary + (" · session saved" if saved else "")
+    return replace(outcome, result=json.dumps(payload, default=str), summary=summary)
+
+
 def _failed(message: str) -> BuildToolOutcome:
     return BuildToolOutcome(
         result=json.dumps({"ok": False, "error": message}),
@@ -533,6 +730,13 @@ def _outcome(
         "title": result.title,
         "steps": [str(step) for step in result.steps],
     }
+    if result.seen:
+        payload["seen"] = result.seen
+        payload["next"] = (
+            "The browser ended before it could report. `seen` is the text of the last pages it was "
+            "on, with the address of a link in brackets. Answer from it as far as it goes, and say "
+            "what is missing."
+        )
     if screenshots:
         payload["screenshots"] = [_with_markdown(file) for file in screenshots]
     if downloads:

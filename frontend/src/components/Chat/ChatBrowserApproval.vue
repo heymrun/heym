@@ -33,16 +33,23 @@ const site = computed((): string => {
     return "";
   }
 });
+/** A button in the user's account, such as Delete or Buy: it holds no form to show. */
+const pressing = computed(() => props.question.fields.length === 0 && props.question.button !== "");
+const title = computed((): string => {
+  const place = site.value ? ` ${pressing.value ? "on" : "to"} ${site.value}` : "";
+  return pressing.value ? `Press “${props.question.button}”${place}?` : `Send this${place}?`;
+});
 const settled = computed(() => {
+  const nothing = pressing.value ? "The button was not pressed." : "Nothing was sent.";
   switch (props.question.status) {
     case "approved":
-      return { icon: Check, text: "Form approved" };
+      return { icon: Check, text: "Approved" };
     case "changed":
-      return { icon: PenLine, text: "Changes requested. You will be asked again before it is sent." };
+      return { icon: PenLine, text: `Changes requested. You will be asked again before ${pressing.value ? "the button is pressed" : "it is sent"}.` };
     case "declined":
-      return { icon: X, text: "Not approved. Nothing was sent." };
+      return { icon: X, text: `Not approved. ${nothing}` };
     case "expired":
-      return { icon: X, text: "Nobody answered in time. Nothing was sent." };
+      return { icon: X, text: `Nobody answered in time. ${nothing}` };
     default:
       return null;
   }
@@ -105,12 +112,12 @@ const outlineClass = "border border-border bg-card text-foreground hover:bg-acce
   <section
     v-else
     class="flex flex-col gap-3 px-3 py-3 text-xs text-foreground"
-    aria-label="Approve the form before it is sent"
+    :aria-label="pressing ? 'Approve the button before it is pressed' : 'Approve the form before it is sent'"
     data-testid="chat-browser-approval"
   >
     <div role="status">
       <h3 class="text-sm font-medium">
-        Send this form{{ site ? ` to ${site}` : "" }}?
+        {{ title }}
       </h3>
       <p class="mt-0.5 text-muted-foreground">
         {{ canDecide
@@ -120,28 +127,28 @@ const outlineClass = "border border-border bg-card text-foreground hover:bg-acce
     </div>
     <dl
       v-if="question.fields.length > 0"
-      class="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      class="grid max-h-72 grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-4 divide-y divide-border overflow-y-auto rounded-md border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       tabindex="0"
-      aria-label="What the form holds"
+      aria-label="What will be sent"
     >
       <div
         v-for="(field, index) in question.fields"
         :key="index"
-        class="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 px-2.5 py-1.5"
+        class="col-span-2 grid min-w-0 grid-cols-subgrid px-2.5 py-1.5"
       >
-        <dt class="break-words text-muted-foreground">
+        <dt class="min-w-0 break-words text-muted-foreground">
           {{ field.name || "Choice" }}
         </dt>
-        <dd class="whitespace-pre-wrap break-words">
+        <dd class="min-w-0 whitespace-pre-wrap break-words">
           {{ field.value }}
         </dd>
       </div>
     </dl>
     <p
-      v-if="question.button"
+      v-if="question.button && !pressing"
       class="text-muted-foreground"
     >
-      Approving presses <span class="font-medium text-foreground">“{{ question.button }}”</span>.
+      If you approve, the browser presses <span class="font-medium text-foreground">“{{ question.button }}”</span>.
     </p>
     <template v-if="canDecide && decide">
       <form
@@ -201,11 +208,12 @@ const outlineClass = "border border-border bg-card text-foreground hover:bg-acce
             v-if="sending === 'approved'"
             class="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
           />
-          <Send
+          <component
+            :is="pressing ? Check : Send"
             v-else
             class="h-3.5 w-3.5"
           />
-          Approve and send
+          {{ pressing ? "Approve" : "Approve and send" }}
         </button>
         <button
           type="button"
@@ -221,7 +229,7 @@ const outlineClass = "border border-border bg-card text-foreground hover:bg-acce
           :disabled="sending !== null"
           @click="answer('declined')"
         >
-          Don't send
+          {{ pressing ? "Don't press" : "Don't send" }}
         </button>
       </div>
       <p

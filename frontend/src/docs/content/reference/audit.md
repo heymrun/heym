@@ -106,7 +106,9 @@ Runs started by a schedule, a trigger node, a queue or an event are not audit li
 
 ### Credentials
 
-`credential.create` · `credential.update` · `credential.delete` · `credential.detail_view` · `credential.share_add` · `credential.share_remove` · `credential.team_share_add` · `credential.team_share_remove`
+`credential.create` · `credential.update` · `credential.delete` · `credential.detail_view` · `credential.session_saved` · `credential.share_add` · `credential.share_remove` · `credential.team_share_add` · `credential.team_share_remove`
+
+`credential.session_saved` is the end of a browser agent's run, when the website's current cookies replace the stored ones.
 
 `credential.detail_view` is audited because opening a credential decrypts it. A miss logs `outcome=denied`, which is what a credential-id enumeration attempt looks like.
 

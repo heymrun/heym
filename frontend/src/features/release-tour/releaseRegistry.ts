@@ -32,11 +32,11 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
       title: "Watch Chat use a website",
       blocks: [{
         type: "prose",
-        markdown: "Ask Chat to do something on a public website: open a page, scroll, search, filter, fill in a form, take a screenshot, or download an image or a file. While it works, the browser shows under the step with a pointer, so you see where it clicks, and one button shows it full screen. Screenshots and downloads are saved to Drive and appear in the reply, without a workflow. Before a form is sent, the browser pauses and shows you what it filled in: approve it, ask for a change, or decline. It never types passwords or payment details.",
+        markdown: "Ask Chat to do something on a public website: open a page, scroll, search, filter, fill in a form, take a screenshot, or download an image or a file. While it works, the browser shows under the step with a pointer, so you see where it clicks, and one button shows it full screen. Screenshots and downloads are saved to Drive and appear in the reply, without a workflow. Before a form is sent, the browser pauses and shows you what it filled in: approve it, ask for a change, or decline. For a website where you have an account, set up a browser agent: Chat shows how to copy your session cookies, keeps them away from every AI model, and from then on `@name` works there signed in as you. It never types passwords or payment details.",
       }],
       tour: {
         description: "Give Chat a task on a public website and watch it work, with a pointer that shows every click.",
-        useCases: ["Take a screenshot of a pricing page", "Download the first image on a page to Drive", "Fill in a contact form and check it before it is sent"],
+        useCases: ["Take a screenshot of a pricing page", "Fill in a contact form and check it before it is sent", "Work on a website signed in, with a browser agent"],
         tourVisual: "chat-browse-web",
         docTarget: { categoryId: "reference", slug: "file-analysis", title: "File Analysis" },
       },
