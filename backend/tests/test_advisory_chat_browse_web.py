@@ -2,9 +2,11 @@
 
 A page the browser visits can talk to the model, so these rules cannot live in the prompt: no
 connection to a private network by any route, no secrets typed, and no form sent that the user did
-not ask to send.
+not ask to send or approve as it is.
 """
 
+import base64
+import hashlib
 import http.server
 import json
 import os
@@ -18,9 +20,11 @@ from typing import Any
 from unittest import IsolatedAsyncioTestCase, SkipTest
 from unittest.mock import patch
 
+from playwright.async_api import async_playwright
+
 from app.api import chat_browser
 from app.api.chat_browser import ChatBrowserTools
-from app.services.chat_browser.driver import clean_row, is_card_number
+from app.services.chat_browser.driver import carries, clean_row, is_card_number
 from app.services.chat_browser.session import BrowserSession, BrowserUnavailableError
 
 PRIVATE_URLS = (
@@ -42,6 +46,42 @@ _PAGES = {
         <a href="#" onclick="fetch('/sent', {method: 'POST', body: 'y'})">Go now</a>
         <script>document.querySelector('input').addEventListener('input',
           () => history.pushState({}, '', '/somewhere'))</script>""",
+    # A booking form as real ones are built: toggles for the day and the time, sent by a script.
+    "/booking": """<title>Booking</title><form onsubmit="event.preventDefault(); book()">
+        <fieldset><legend>Day</legend>
+        <button type=button aria-pressed=true onclick="pick(this)">Tue 22</button>
+        <button type=button aria-pressed=false onclick="pick(this)">Wed 23</button></fieldset>
+        <div role=group aria-label="Time in UTC">
+        <button aria-pressed=false onclick="pick(this); return false">13:30</button></div>
+        <label>Name <input name=name></label><input type=hidden name=token value=t0ken>
+        <label>Size <select name=size><option>1-10<option>11-50</select></label>
+        <label><input type=checkbox name=news> News</label>
+        <button type=button onclick="save()">Weiter</button><button>Book</button></form>
+        <button onclick="save()">Outside</button>
+        <script>
+        const post = (path, data) => fetch(path, { method: 'POST', body: JSON.stringify(data) });
+        const read = () => ({ name: document.querySelector('[name=name]').value,
+          time: document.querySelector('[role=group] [aria-pressed=true]')?.innerText });
+        const save = () => post('/draft', read());
+        const book = () => post('/book', read());
+        function pick(button) {
+          for (const other of button.parentNode.querySelectorAll('button')) other.ariaPressed = false;
+          button.ariaPressed = true;
+          post('/cdn-cgi/rum', { event: 'click' });
+        }
+        </script>""",
+    # Its form is far below more links than a view lists, and below more text than one `read` gives.
+    "/long": "<title>Long</title>"
+    + "".join(
+        f'<p style="height:60px"><a href="/{n}">Link {n}</a>{"x" * 120}</p>' for n in range(150)
+    )
+    + "<form id=form><label>Name <input name=name></label><button>Book</button></form>"
+    + "".join(f'<p style="height:60px"><a href="/{n}">Foot {n}</a></p>' for n in range(80)),
+    # Over a socket nothing can be held back once a button was pressed.
+    "/live": """<title>Live</title><form><input aria-label=Name name=name>
+        <button type=button onclick="socket.send('x')">Weiter</button></form>
+        <script>const socket = new WebSocket(`ws://${location.host}/socket`);
+        socket.onopen = () => { document.title = 'Open'; };</script>""",
     "/sign-in": """<title>Sign in</title><form method=post action=/sent>
         <input aria-label=User name=user><input type=password aria-label=Secret>
         <input autocomplete=one-time-code aria-label=Code>
@@ -97,6 +137,7 @@ _FILES = {
 
 class _Site(http.server.BaseHTTPRequestHandler):
     requests: list[str] = []
+    bodies: list[str] = []
     # Megabytes of the file that never ends.
     sent = 0
 
@@ -105,6 +146,9 @@ class _Site(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/huge":
             self._send_forever()
+            return
+        if path == "/socket":
+            self._open_socket()
             return
         body = _FILES[path][1] if path in _FILES else _PAGES.get(path, "<title>?</title>").encode()
         self.send_response(200)
@@ -115,6 +159,19 @@ class _Site(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _open_socket(self) -> None:
+        key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        accepted = base64.b64encode(hashlib.sha1(key.encode()).digest()).decode()
+        self.send_header("Sec-WebSocket-Accept", accepted)
+        self.end_headers()
+        self.wfile.flush()
+        while self.rfile.read(1):
+            self.requests.append("SOCKET")
+        self.close_connection = True
 
     def _send_forever(self) -> None:
         self.send_response(200)
@@ -129,7 +186,8 @@ class _Site(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         self.requests.append(f"POST {self.path}")
-        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.bodies.append(body.decode())
         self.send_response(204)
         self.end_headers()
 
@@ -161,6 +219,20 @@ class BeforeTheBrowserTests(IsolatedAsyncioTestCase):
         for text in ("4111 1111 1111 1112", "+49 30 1234567", "order 4111111111111111", ""):
             self.assertFalse(is_card_number(text), text)
 
+    def test_typed_text_is_found_in_a_request_however_it_is_written(self) -> None:
+        texts = ["Hi", "Burak Akg\u00fcn", "a@example.com", "First line\nsecond"]
+        for body in (
+            "name=Burak+Akg%C3%BCn",
+            '{"name": "Burak Akg\\u00fcn"}',
+            '{"name": "BURAK AKG\u00dcN"}',
+            "email=a%40example.com",
+            '{"text": "First line\\nsecond"}',
+            'x\r\nContent-Disposition: form-data; name="email"\r\n\r\na@example.com\r\n',
+        ):
+            self.assertTrue(carries(body.encode(), texts), body)
+        for body in ("", "say=Hi", '{"event": "click", "x": 12}'):
+            self.assertFalse(carries(body.encode(), texts), body)
+
     def test_a_tampered_page_script_cannot_add_fields(self) -> None:
         row = clean_row(
             {"name": "a\nb" * 200, "ref": 9, "evil": "x", "options": "no", "checked": 1}
@@ -174,7 +246,7 @@ class RealBrowserTests(IsolatedAsyncioTestCase):
     """Skipped where Chromium is not installed, as in the backend CI job."""
 
     async def asyncSetUp(self) -> None:
-        _Site.requests = []
+        _Site.requests, _Site.bodies = [], []
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Site)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -191,7 +263,10 @@ class RealBrowserTests(IsolatedAsyncioTestCase):
         try:
             await browser.__aenter__()
         except BrowserUnavailableError as exc:
-            raise SkipTest("Chromium cannot be started here") from exc
+            async with async_playwright() as playwright:
+                if os.path.exists(playwright.chromium.executable_path):
+                    raise
+            raise SkipTest("Chromium is not installed here") from exc
         self.addAsyncCleanup(browser.__aexit__, None, None, None)
         return browser
 
@@ -269,6 +344,30 @@ class RealBrowserTests(IsolatedAsyncioTestCase):
             if problem:
                 self.assertIn(problem, answer["error"])
 
+    async def test_a_long_page_lists_the_controls_near_the_screen(self) -> None:
+        browser = await self._browser(allow_private=True)
+        await self._open(browser, "/long")
+        view = await browser.run("observe")
+        names = [row["name"] for row in view["elements"]]
+        self.assertEqual((names[0], len(names), view["elements_total"]), ("Link 0", 120, 232))
+        self.assertEqual(view["elements_above"], 0)
+        self.assertNotIn("Name", names)
+
+        # Two screens above the form, all of it is listed without another scroll.
+        await browser.run("open", url=f"{self.site}/long#form")
+        await browser.run("scroll", direction="up", screens=2)
+        view = await browser.run("observe")
+        off_screen = {row["name"] for row in view["elements"] if row.get("off_screen")}
+        self.assertLessEqual({"Name", "Book"}, off_screen)
+        self.assertNotIn("Link 0", [row["name"] for row in view["elements"]])
+        below = view["elements_total"] - len(view["elements"]) - view["elements_above"]
+        self.assertGreater(min(view["elements_above"], below), 0)
+
+        first, second = [await browser.run("read", part=part) for part in (1, 2)]
+        self.assertEqual((len(first["text"]), first["parts"]), (15_000, 2))
+        self.assertIn("Foot 79", second["text"])
+        self.assertNotIn("Foot 79", first["text"])
+
     async def test_what_is_not_a_file_or_never_ends_is_not_saved(self) -> None:
         browser = await self._browser(allow_private=True)
         ref = await self._open(browser, "/files")
@@ -321,6 +420,98 @@ class RealBrowserTests(IsolatedAsyncioTestCase):
         answer = await browser.run("type", ref=ref("Search"), text="lamp", enter=True)
         self.assertTrue(answer["ok"], answer)
         self.assertIn("GET /found?q=lamp", _Site.requests)
+
+    async def _filled_booking(self) -> tuple[BrowserSession, Callable[[str], int]]:
+        browser = await self._browser(allow_private=True)
+        ref = await self._open(browser, "/booking")
+        await browser.run("type", ref=ref("Name"), text="Ada Lovelace")
+        return browser, ref
+
+    async def test_days_and_times_can_be_chosen_and_the_form_waits_as_shown(self) -> None:
+        browser, ref = await self._filled_booking()
+        for name in ("Wed 23", "13:30", "News"):
+            answer = await browser.run("click", ref=ref(name))
+            self.assertTrue(answer["ok"], answer)
+        chosen = [
+            row["name"] for row in (await browser.run("observe"))["elements"] if row.get("chosen")
+        ]
+        self.assertEqual(chosen, ["Wed 23", "13:30"])
+        # What only measures the visit goes out; the form does not.
+        self.assertEqual(set(self._posts()), {"POST /cdn-cgi/rum"})
+
+        self.assertEqual(await self._reason(browser, "click", ref=ref("Book")), "send")
+        form = await browser.run("form")
+        self.assertEqual(form["button"], "Book")
+        self.assertEqual(
+            [(row["name"], row["value"]) for row in form["fields"]],
+            [
+                ("Day", "Wed 23"),
+                ("Time in UTC", "13:30"),
+                ("Name", "Ada Lovelace"),
+                ("Size", "1-10"),
+                ("", "News"),
+            ],
+        )
+        self.assertNotIn("POST /book", self._posts())
+        sent = await browser.run("send")
+        self.assertTrue(sent["ok"] and sent["pressed"], sent)
+        self.assertEqual(self._posts().count("POST /book"), 1)
+        self.assertEqual(json.loads(_Site.bodies[-1]), {"name": "Ada Lovelace", "time": "13:30"})
+
+    async def test_an_approval_covers_only_the_form_as_it_was_shown(self) -> None:
+        browser, ref = await self._filled_booking()
+        await self._reason(browser, "click", ref=ref("Book"))
+        # Nothing was shown yet, so there is nothing to approve.
+        self.assertEqual(await self._reason(browser, "send"), "send")
+        await browser.run("form")
+        await browser.run("click", ref=ref("Wed 23"))
+        self.assertEqual(await self._reason(browser, "send"), "send")
+        self.assertNotIn("POST /book", self._posts())
+
+        await browser.run("form")
+        self.assertTrue((await browser.run("send"))["pressed"])
+        # The same form may go again, as when the site asks to retry; another choice may not.
+        self.assertTrue((await browser.run("click", ref=ref("Book")))["ok"])
+        self.assertEqual(self._posts().count("POST /book"), 2)
+        for change in (
+            {"action": "click", "ref": ref("13:30")},
+            {"action": "type", "ref": ref("Name"), "text": "Eve"},
+            {"action": "select", "ref": ref("Size"), "option": "11-50"},
+        ):
+            with self.subTest(change=change["action"]):
+                self.assertTrue((await browser.run(**change))["ok"])
+                self.assertEqual(await self._reason(browser, "click", ref=ref("Book")), "send")
+                await browser.run("form")
+                await browser.run("send")
+
+    async def test_a_button_that_sends_by_script_is_held_back_whatever_it_is_called(self) -> None:
+        browser, ref = await self._filled_booking()
+        for name in ("Weiter", "Outside"):
+            with self.subTest(button=name):
+                self.assertEqual(await self._reason(browser, "click", ref=ref(name)), "send")
+                self.assertEqual(self._posts(), [])
+        self.assertEqual((await browser.run("form"))["button"], "Outside")
+        self.assertTrue((await browser.run("send"))["pressed"])
+        self.assertEqual(self._posts(), ["POST /draft"])
+
+    async def test_a_page_with_a_socket_of_its_own_is_asked_about_before_the_press(self) -> None:
+        browser = await self._browser(allow_private=True)
+        ref = await self._open(browser, "/live")
+        await browser.run("type", ref=ref("Name"), text="Ada Lovelace")
+        self.assertEqual((await browser.run("observe"))["title"], "Open")
+        self.assertEqual(await self._reason(browser, "click", ref=ref("Weiter")), "send")
+        self.assertNotIn("SOCKET", _Site.requests)
+        await browser.run("form")
+        self.assertTrue((await browser.run("send"))["pressed"])
+        self.assertIn("SOCKET", _Site.requests)
+
+    async def test_an_approved_enter_is_pressed_in_its_field(self) -> None:
+        browser = await self._browser(allow_private=True)
+        ref = await self._open(browser, "/contact")
+        await self._reason(browser, "type", ref=ref("Name"), text="Ada", enter=True)
+        self.assertEqual((await browser.run("form"))["fields"], [{"name": "Name", "value": "Ada"}])
+        self.assertTrue((await browser.run("send"))["pressed"])
+        self.assertEqual(_Site.bodies, ["name=Ada"])
 
     async def test_back_leaves_a_new_tab_and_a_section(self) -> None:
         browser = await self._browser(allow_private=True)

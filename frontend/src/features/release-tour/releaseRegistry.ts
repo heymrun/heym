@@ -32,7 +32,7 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
       title: "Watch Chat use a website",
       blocks: [{
         type: "prose",
-        markdown: "Ask Chat to do something on a public website: open a page, scroll, search, filter, fill in a form, take a screenshot, or download an image or a file. While it works, the browser shows under the step with a pointer, so you see where it clicks, and one button shows it full screen. Screenshots and downloads are saved to Drive and appear in the reply, without a workflow. Chat sends a form only when your message asks for it, and it never types passwords or payment details.",
+        markdown: "Ask Chat to do something on a public website: open a page, scroll, search, filter, fill in a form, take a screenshot, or download an image or a file. While it works, the browser shows under the step with a pointer, so you see where it clicks, and one button shows it full screen. Screenshots and downloads are saved to Drive and appear in the reply, without a workflow. Before a form is sent, the browser pauses and shows you what it filled in: approve it, ask for a change, or decline. It never types passwords or payment details.",
       }],
       tour: {
         description: "Give Chat a task on a public website and watch it work, with a pointer that shows every click.",

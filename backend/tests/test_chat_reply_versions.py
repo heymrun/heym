@@ -426,6 +426,7 @@ class RegenerateEndpointTests(IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["content"], "Summarize this")
         self.assertEqual(kwargs["attachments"], [{"file_id": "d"}])
         self.assertEqual(kwargs["user_id"], self.user.id)
+        self.assertEqual(kwargs["browser_approval"], self.body.browser_approval)
         # The shown answer is kept as version 1 before the new one runs.
         self.assertEqual(self.db.add.call_args.args[0].position, 1)
         self.assertEqual((self.reply.version, self.reply.version_count), (1, 1))

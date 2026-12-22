@@ -61,7 +61,7 @@ import {
   type ChatContextItem,
   type ExtractedChatContext,
 } from "@/lib/chatContext";
-import { isBrowserLive } from "@/lib/chatBrowser";
+import { isBrowserLive, isBrowserPaused } from "@/lib/chatBrowser";
 import { editableMessage, editedMessageContent } from "@/lib/chatMessageEdit";
 import { vCodeCopy } from "@/lib/codeCopy";
 import { estimateTokens } from "@/lib/contextEstimator";
@@ -397,7 +397,7 @@ watch(
     streamState.value.content,
     streamState.value.draft,
     streamState.value.progress,
-    streamState.value.toolCalls.filter((call) => call.browser).length,
+    streamState.value.toolCalls.map((call) => call.browser && (call.browser.question?.id ?? "open")).join(),
   ],
   () => {
     if (!isThisConvStreaming.value) return;
@@ -1444,6 +1444,8 @@ onUnmounted(() => {
                     :view="tc.browser"
                     :frame-url="chatApi.browserFrameUrl(chatStore.activeConversation.id, tc.browser.runId)"
                     :live="isBrowserLive(tc)"
+                    :can-decide="tc.browser.question?.userId === authStore.user?.id"
+                    :decide="(decision) => chatApi.decideBrowserSend(chatStore.activeConversation!.id, decision)"
                   />
                 </template>
               </div>
@@ -1464,7 +1466,7 @@ onUnmounted(() => {
               />
               <!-- eslint-enable vue/no-v-html -->
               <div
-                v-if="!streamState.content && streamState.images.length === 0 && (!liveDraft || streamState.progress)"
+                v-if="!streamState.content && streamState.images.length === 0 && (!liveDraft || streamState.progress) && !streamState.toolCalls.some(isBrowserPaused)"
                 class="flex items-center gap-2 text-muted-foreground"
               >
                 <span

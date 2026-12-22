@@ -21,10 +21,14 @@ COLLECT_JS = r"""(limit) => {
     const style = getComputedStyle(el);
     if (style.visibility === 'hidden' || style.display === 'none') continue;
     const onScreen = box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
-    rows.push({ el, onScreen });
+    const away = box.bottom <= 0 ? -box.bottom : Math.max(0, box.top - innerHeight);
+    rows.push({ el, onScreen, away, above: box.bottom <= 0 });
   }
-  rows.sort((a, b) => Number(b.onScreen) - Number(a.onScreen));
-  const kept = rows.slice(0, limit);
+  // A long page has more controls than fit: the nearest ones belong to what is being worked on.
+  const onScreenFirst = (a, b) => Number(b.onScreen) - Number(a.onScreen);
+  const near = new Set([...rows].sort((a, b) => onScreenFirst(a, b) || a.away - b.away).slice(0, limit));
+  const kept = rows.filter((row) => near.has(row)).sort(onScreenFirst);
+  const above = rows.filter((row) => row.above && !near.has(row)).length;
   const nameOf = (el) => {
     const by = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
       .map((id) => (document.getElementById(id) || {}).innerText || '').join(' ');
@@ -42,6 +46,7 @@ COLLECT_JS = r"""(limit) => {
     if (tag === 'input') row.type = type || 'text';
     if (!onScreen) row.off_screen = true;
     if (el.disabled) row.disabled = true;
+    if (el.matches('[aria-pressed=true],[aria-selected=true],[aria-checked=true]')) row.chosen = true;
     if (['checkbox', 'radio'].includes(type)) row.checked = el.checked;
     else if (tag === 'select') {
       row.value = clean((el.selectedOptions[0] || {}).text, 60);
@@ -52,7 +57,7 @@ COLLECT_JS = r"""(limit) => {
     if (tag === 'a') row.to = clean(el.getAttribute('href'), 120);
     return row;
   });
-  return { els: kept.map((row) => row.el), info, total: rows.length };
+  return { els: kept.map((row) => row.el), info, total: rows.length, above };
 }"""
 
 # The pictures of a page in its own order, so "the first image" means what people see. An inline
@@ -165,18 +170,91 @@ SEARCH_JS = r"""(el) => {
     || Boolean(form && (form.getAttribute('method') || '').toLowerCase() === 'get');
 }"""
 
-# Whether clicking `el` can send something: a button, or a link that only runs a script.
-BUTTON_JS = r"""(el) => {
+# What pressing a control inside a filled-in form means: "send" for one that sends it, "press" for a
+# button whose script may do anything, "change" for a choice, an opener or a link. The words are for
+# buttons that send by script; what they miss is held back when it leaves (see `driver`).
+PRESS_JS = r"""(el) => {
   const target = el.closest('button,input,a,[role=button]') || el;
   const role = (target.getAttribute('role') || '').toLowerCase();
-  if (target.hasAttribute('aria-haspopup') || target.hasAttribute('aria-expanded')) return false;
-  if (['tab', 'checkbox', 'radio', 'switch', 'option', 'combobox'].includes(role)) return false;
-  if (target.tagName === 'INPUT') return ['submit', 'image', 'button'].includes(target.type);
-  if (target.tagName === 'A') {
-    return role === 'button' || /^(#|javascript:|$)/i.test(target.getAttribute('href') || '');
-  }
-  return target.tagName === 'BUTTON' || role === 'button' || target.hasAttribute('onclick');
+  const type = target.tagName === 'A' ? '' : String(target.type || '').toLowerCase();
+  if (target.hasAttribute('aria-haspopup') || target.hasAttribute('aria-expanded')) return 'change';
+  if (['tab', 'checkbox', 'radio', 'switch', 'option', 'combobox'].includes(role)) return 'change';
+  if (target.tagName === 'INPUT' && !['submit', 'image', 'button'].includes(type)) return 'change';
+  if (target.tagName === 'A' && role !== 'button'
+    && !/^(#|javascript:|$)/i.test(target.getAttribute('href') || '')) return 'change';
+  if (!['BUTTON', 'INPUT', 'A'].includes(target.tagName) && role !== 'button'
+    && !target.hasAttribute('onclick')) return 'change';
+  // A day or a time in a calendar is a toggle, also where its author forgot type="button".
+  if (target.hasAttribute('aria-pressed')) return 'press';
+  if (['submit', 'image'].includes(type) && target.form) return 'send';
+  const words = [target.getAttribute('aria-label'), target.getAttribute('title'), target.innerText,
+    target.tagName === 'INPUT' ? target.value : ''].join(' ');
+  const SENDS = new RegExp('(?<!\\p{L})(?:submit|send|publish|apply|register|sign ?up|subscribe'
+    + '|book|reserve|request|confirm|place order|order now|buy|pay|checkout|purchase|donate|save'
+    + '|gönder|onayla|kaydet|kaydol|başvur|randevu al|rezervasyon yap|abone ol|üye ol|satın al|öde'
+    + '|senden|absenden|abschicken|bestätigen|buchen|reservieren|registrieren|bewerben|bestellen'
+    + '|kaufen|speichern|envoyer|soumettre|confirmer|réserver|valider|commander|acheter|enregistrer'
+    + '|enviar|confirmar|reservar|registrarse|suscribirse|comprar|guardar|invia|conferma|prenota'
+    + '|iscriviti|acquista|salva|verzenden|versturen|bevestigen|boeken)(?!\\p{L})', 'iu');
+  return SENDS.test(words) ? 'send' : 'press';
 }"""
+
+# What a form holds as it is filled in now, for the person who decides whether it is sent. `root`
+# is the form, or one field where the page has no form. Secrets are left out.
+FIELDS_JS = (
+    r"""(root) => {
+  const secret = """
+    + SECRET_JS
+    + r""";
+  const clean = (value, max) => String(value || '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const textOf = (ids) => ids.split(/\s+/).filter(Boolean)
+    .map((id) => (document.getElementById(id) || {}).innerText || '').join(' ');
+  // A label around its list holds the text of every option too.
+  const captionOf = (label) => {
+    const copy = label.cloneNode(true);
+    for (const inner of copy.querySelectorAll('select,textarea,button,script,style')) inner.remove();
+    return copy.textContent;
+  };
+  const labelOf = (el) => clean(el.getAttribute('aria-label')
+    || textOf(el.getAttribute('aria-labelledby') || '')
+    || (el.labels ? Array.from(el.labels).map(captionOf).join(' ') : '')
+    || el.getAttribute('placeholder') || (el.value === undefined ? el.innerText : '')
+    || (el.tagName === 'BUTTON' ? el.innerText : '') || el.getAttribute('name'), 120);
+  const groupOf = (el) => {
+    const box = el.closest('[role=group],[role=radiogroup],[role=grid],[role=listbox],fieldset');
+    if (!box) return '';
+    const legend = box.tagName === 'FIELDSET' ? box.querySelector('legend') : null;
+    return clean(box.getAttribute('aria-label') || textOf(box.getAttribute('aria-labelledby') || '')
+      || (legend ? legend.innerText : ''), 120);
+  };
+  const chosen = '[aria-pressed=true],[aria-selected=true],[aria-checked=true]';
+  const found = root.tagName !== 'FORM' ? [root]
+    : Array.from(document.querySelectorAll('input,select,textarea,[contenteditable=""],'
+      + '[contenteditable=true],' + chosen)).filter((el) => el.form === root || root.contains(el));
+  const rows = [];
+  for (const el of found) {
+    const type = String(el.type || '').toLowerCase();
+    if (el.disabled || type === 'hidden' || secret(el)) continue;
+    if (el.matches(chosen)) {
+      rows.push({ name: groupOf(el), value: labelOf(el) });
+    } else if (['checkbox', 'radio'].includes(type)) {
+      if (el.checked) rows.push({ name: groupOf(el), value: labelOf(el) || clean(el.value, 120) });
+    } else if (el.tagName === 'SELECT') {
+      const options = Array.from(el.selectedOptions).map((o) => o.text).join(', ');
+      if (options.trim()) rows.push({ name: labelOf(el), value: clean(options, 500) });
+    } else if (!['submit', 'button', 'reset', 'image'].includes(type)) {
+      const value = el.value === undefined ? el.innerText : el.value;
+      if (String(value || '').trim()) {
+        rows.push({ name: labelOf(el), value: String(value).trim().slice(0, 500) });
+      }
+    }
+  }
+  return rows.slice(0, 40);
+}"""
+)
+
+NAME_JS = r"""(el) => String(el.getAttribute('aria-label')
+  || (el.tagName === 'INPUT' ? el.value : '') || el.innerText || el.getAttribute('title') || '')"""
 
 FORM_JS = "(el) => el.form || el.closest('form')"
 IN_FORM_JS = "(el) => Boolean(el.form || el.closest('form'))"

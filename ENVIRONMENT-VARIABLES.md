@@ -178,7 +178,7 @@ The Playwright node's **Run Code** mode (`playwrightCode`) is off by default. Wh
 
 ## Chat browser
 
-Chat's `browse_web` tool does a task on a website in a browser the user can watch. It runs in the Playwright sandbox above (`HEYM_PLAYWRIGHT_SANDBOX` and its image), and one browser stays open for the length of a task, up to about 4 minutes. Every connection is limited to public addresses unless `HEYM_HTTP_ALLOW_PRIVATE_URLS=true`.
+Chat's `browse_web` tool does a task on a website in a browser the user can watch. It runs in the Playwright sandbox above (`HEYM_PLAYWRIGHT_SANDBOX` and its image), and one browser stays open for the length of a task: up to about 4 minutes, plus the time it waits for the user to approve a form (up to 10 minutes for each question, 20 in all). A waiting browser counts as open. Every connection is limited to public addresses unless `HEYM_HTTP_ALLOW_PRIVATE_URLS=true`.
 
 | Variable | Description | Default |
 |----------|-------------|---------|

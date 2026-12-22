@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { applyBrowserEvent, isBrowserLive, parseBrowserEvent, shownAddress } from "@/lib/chatBrowser";
+import {
+  applyBrowserEvent,
+  browserState,
+  isBrowserLive,
+  isBrowserPaused,
+  parseBrowserEvent,
+  shownAddress,
+} from "@/lib/chatBrowser";
 import type { BrowserEvent, ToolCall } from "@/types/chat";
 
 const RUN = "0b9f3a52-6c1d-4e8f-9a77-2d5c1e4b8f60";
@@ -26,6 +33,22 @@ function frame(number: number, url = "https://example.com/pricing?plan=team"): B
 function step(index: number, status = "running", elapsed_ms = 0, run_id = RUN): BrowserEvent {
   const event = parseBrowserEvent({ type: "browser_step", run_id, index, text: `Step ${index}`, status, elapsed_ms });
   if (!event) throw new Error("the step did not parse");
+  return event;
+}
+
+const QUESTION = {
+  type: "browser_question",
+  run_id: RUN,
+  question_id: "22222222-6c1d-4e8f-9a77-2d5c1e4b8f60",
+  user_id: "user-1",
+  url: "https://example.com/book",
+  button: "Book demo",
+  fields: [{ name: "Day", value: "Wed 23" }, { value: 5 }, null],
+};
+
+function question(status: string): BrowserEvent {
+  const event = parseBrowserEvent({ ...QUESTION, status });
+  if (!event) throw new Error("the question did not parse");
   return event;
 }
 
@@ -60,6 +83,23 @@ describe("parseBrowserEvent", () => {
     expect(parseBrowserEvent({ type: "browser_step", run_id: RUN, index: 1 })).toBeNull();
   });
 
+  it("reads the question before a form is sent, and drops one it could not answer", () => {
+    expect(question("waiting")).toEqual({
+      type: "browser_question",
+      runId: RUN,
+      question: {
+        id: QUESTION.question_id,
+        userId: "user-1",
+        url: "https://example.com/book",
+        button: "Book demo",
+        fields: [{ name: "Day", value: "Wed 23" }, { name: "", value: "" }, { name: "", value: "" }],
+        status: "waiting",
+      },
+    });
+    expect(parseBrowserEvent({ ...QUESTION, status: "sent" })).toBeNull();
+    expect(parseBrowserEvent({ ...QUESTION, status: "waiting", question_id: "../1" })).toBeNull();
+  });
+
   it("ignores other events and run ids that could change the frame address", () => {
     expect(parseBrowserEvent({ type: "progress", run_id: RUN })).toBeNull();
     expect(parseBrowserEvent({ type: "browser_frame", run_id: "../../files/1" })).toBeNull();
@@ -90,6 +130,18 @@ describe("applyBrowserEvent", () => {
     const [first] = applyBrowserEvent([call("1", "browse_web", "running")], step(0));
     expect(first.browser).toMatchObject({ number: 0, url: "" });
     expect(isBrowserLive(first)).toBe(true);
+  });
+
+  it("is paused while a form waits, and keeps the question when new pictures come", () => {
+    const running = [call("1", "browse_web", "running")];
+    const [asked] = [frame(1), question("waiting"), frame(2), step(3)].reduce(applyBrowserEvent, running);
+    expect(asked.browser).toMatchObject({ number: 2, question: { status: "waiting" } });
+    expect(browserState(asked.browser!, true)).toBe("Paused");
+    expect([asked, { ...asked, status: "cancelled" as const }].map(isBrowserPaused)).toEqual([true, false]);
+    expect(browserState(asked.browser!, false)).toBe("Finished");
+    const [answered] = applyBrowserEvent([asked], question("approved"));
+    expect(answered.browser?.question?.status).toBe("approved");
+    expect(browserState(answered.browser!, true)).toBe("Live");
   });
 
   it("starts a new list for another run of the same step", () => {

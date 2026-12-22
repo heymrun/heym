@@ -125,12 +125,15 @@ A dashboard chat turn that carries `allow_build` (Heym's Chat tab, Heym Work's C
 
 - `driver.py`, `egress.py` and `page_scripts.py` are sent into the sandbox as source (`script.py`). They may import the standard library, Playwright and each other, nothing else from `app`.
 - Every connection of the browser goes through `EgressProxy`. Do not add an action or a launch option that reaches the network another way.
-- The driver enforces the rules for passwords, card numbers and sending forms (`send_form`); the prompt only explains them. A hostile page can steer the model, so a rule that lives only in the prompt does not hold. `tests/test_advisory_chat_browse_web.py` guards this against a real Chromium.
+- The driver enforces the rules for passwords, card numbers and sending forms; the prompt only explains them. A hostile page can steer the model, so a rule that lives only in the prompt does not hold. `tests/test_advisory_chat_browse_web.py` guards this against a real Chromium.
+- A client that can show the question sends `browser_approval` with the message (Chat tab, Heym Work). The run then pauses in the same browser before a form is sent, and an approval presses the control the driver held back (`_send`), never a new one the model picks. Other clients (MCP, A2A) keep `send_form`. Both ways hold the press in the driver.
+- `approval.py` keeps a question and its answer as files on the shared workspace disk, because the answer and Stop may reach another worker process. Only the user who started the run may answer, and the first answer counts.
 - `scope.py` decides which sites a run may open by address (named in the task, visited, or linked by a page) and which files it may save. Without it a model that is missing a feature goes looking for a proxy service that has it.
 - Files reach Drive only through the `download` action, which counts bytes in the proxy. Downloads a page starts by itself are dropped, and programs and scripts are refused.
 - In a team conversation the files of a run carry the conversation as `session_id` and start shared with the team, in the same commit (`store_outputs(team_id=...)`). Files from `create_file` stay private; keep the two apart.
-- Pictures never enter the chat stream: its events are stored and replayed. `browser_frame` carries numbers, `browser_step` one action with its time, and the frame route serves the newest picture to whoever may open the conversation.
-- Heym Work shows the same events with `ChatBrowserView.vue` and its lightbox, so keep those components presentational.
+- The model acts only on what the page view lists. Keep the controls nearest to the screen in it (`COLLECT_JS`) and say truthfully what is left out: a wrong hint such as "more further down" makes a model scroll in circles. A run ends through `_closing()`, whose last round offers only `finish`, so what was found is reported.
+- Pictures never enter the chat stream: its events are stored and replayed. `browser_frame` carries numbers, `browser_step` one action with its time, `browser_question` the form that waits and how it was answered, and the frame route serves the newest picture to whoever may open the conversation.
+- Heym Work shows the same events with `ChatBrowserView.vue`, its lightbox and `ChatBrowserApproval.vue`, so keep those components presentational.
 
 ### Credentials over MCP (URL elicitation)
 MCP `heym_chat` turns run with `CredentialPromptMode.ASK_AND_LINK`: credential questions travel as text, and credentials are created or updated only through `request_credential_form` (`backend/app/services/credential_setup.py`), which opens Heym's form at `/credentials/setup/<id>`. Chat tab, Chat with Heym and Heym Work turns keep `ASK_AND_CREATE` and the in-chat dialog.

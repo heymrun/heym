@@ -59,10 +59,15 @@ class KnownSites:
     """The sites a run has a reason to open: named in the task, visited, or linked by a page."""
 
     def __init__(self, task: str, url: str) -> None:
-        text = task.lower()
-        self._words = set(_WORD.findall(text))
+        self._words: set[str] = set()
         self._sites: set[str] = set()
-        self.add(*_HOST.findall(text), *_HOST.findall(url.lower()))
+        self.mention(task)
+        self.add(*_HOST.findall(url.lower()))
+
+    def mention(self, text: str) -> None:
+        """Take in what the user wrote: the task, or a change they asked for."""
+        self._words.update(_WORD.findall(text.lower()))
+        self.add(*_HOST.findall(text.lower()))
 
     def add(self, *hosts: str) -> None:
         self._sites.update(_labels(host)[0] for host in hosts if host)

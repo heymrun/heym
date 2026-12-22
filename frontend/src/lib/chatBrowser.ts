@@ -1,10 +1,11 @@
-import type { BrowserEvent, BrowserStep, BrowserView, ToolCall } from "@/types/chat";
+import type { BrowserDecision, BrowserEvent, BrowserQuestion, BrowserStep, BrowserView, ToolCall } from "@/types/chat";
 
 /** The chat tool that does a task in a browser people can watch. */
 export const BROWSE_WEB_TOOL = "browse_web";
 
 const RUN_ID = /^[0-9a-f-]{36}$/i;
 const VIEWPORT = { width: 1280, height: 720 };
+const QUESTION_STATES = ["waiting", "approved", "changed", "declined", "expired"] as const;
 
 function count(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0;
@@ -20,7 +21,25 @@ function parseStep(raw: Record<string, unknown>): BrowserStep | null {
   };
 }
 
-/** A browser event of the chat stream (`browser_frame`, `browser_step`, `browser_closed`), or null. */
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function parseQuestion(raw: Record<string, unknown>): BrowserQuestion | null {
+  const status = QUESTION_STATES.find((state) => state === raw.status);
+  if (!status || !RUN_ID.test(text(raw.question_id))) return null;
+  const fields = (Array.isArray(raw.fields) ? raw.fields : []) as Record<string, unknown>[];
+  return {
+    id: text(raw.question_id),
+    userId: text(raw.user_id),
+    url: text(raw.url),
+    button: text(raw.button),
+    fields: fields.map((field) => ({ name: text(field?.name), value: text(field?.value) })),
+    status,
+  };
+}
+
+/** A `browser_*` event of the chat stream, or null when it is not one. */
 export function parseBrowserEvent(raw: Record<string, unknown>): BrowserEvent | null {
   const runId = typeof raw.run_id === "string" && RUN_ID.test(raw.run_id) ? raw.run_id : null;
   if (!runId) return null;
@@ -28,6 +47,10 @@ export function parseBrowserEvent(raw: Record<string, unknown>): BrowserEvent | 
   if (raw.type === "browser_step") {
     const step = parseStep(raw);
     return step && { type: "browser_step", runId, step };
+  }
+  if (raw.type === "browser_question") {
+    const question = parseQuestion(raw);
+    return question && { type: "browser_question", runId, question };
   }
   if (raw.type !== "browser_frame") return null;
   const pointer = (raw.pointer ?? {}) as Record<string, unknown>;
@@ -62,7 +85,10 @@ function withStep(steps: BrowserStep[], step: BrowserStep): BrowserStep[] {
 }
 
 function nextView(view: BrowserView, event: Exclude<BrowserEvent, { type: "browser_closed" }>): BrowserView {
-  if (event.type === "browser_frame") return { ...event.view, steps: view.steps };
+  if (event.type === "browser_frame") {
+    return { ...event.view, steps: view.steps, ...(view.question && { question: view.question }) };
+  }
+  if (event.type === "browser_question") return { ...view, question: event.question };
   return { ...view, steps: withStep(view.steps, event.step) };
 }
 
@@ -84,6 +110,22 @@ export function applyBrowserEvent(toolCalls: ToolCall[], event: BrowserEvent): T
 /** Whether the browser still works: neither closed itself nor ended with its step. */
 export function isBrowserLive(call: ToolCall): boolean {
   return call.status === "running" && call.browser !== undefined && !call.browser.closed;
+}
+
+/** Whether a step's browser waits for its user before it sends a form. */
+export function isBrowserPaused(call: ToolCall): boolean {
+  return isBrowserLive(call) && call.browser?.question?.status === "waiting";
+}
+
+/** What a browser does right now, in one word. */
+export function browserState(view: BrowserView, live: boolean): "Live" | "Paused" | "Finished" {
+  if (!live) return "Finished";
+  return view.question?.status === "waiting" ? "Paused" : "Live";
+}
+
+/** The user's answer as the decision route takes it. */
+export function decisionBody(decision: BrowserDecision): { question_id: string; decision: string; note: string } {
+  return { question_id: decision.questionId, decision: decision.kind, note: decision.note };
 }
 
 /** The address as the view shows it: host and path, without the scheme and the query. */

@@ -4,7 +4,14 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS
 
@@ -225,6 +232,20 @@ class ChatFileAttachment(BaseModel):
     )
 
 
+class BrowserDecisionRequest(BaseModel):
+    """The user's answer to a browser that waits before it sends a form."""
+
+    question_id: uuid.UUID
+    decision: Literal["approved", "changed", "declined"]
+    note: str = Field(default="", max_length=2_000, description="What to change in the form.")
+
+    @model_validator(mode="after")
+    def _change_says_what(self) -> "BrowserDecisionRequest":
+        if self.decision == "changed" and not self.note.strip():
+            raise ValueError("Say what to change.")
+        return self
+
+
 class MessageCreate(BaseModel):
     content: str
     credential_id: str
@@ -251,6 +272,14 @@ class MessageCreate(BaseModel):
     target_workflow_id: uuid.UUID | None = Field(
         default=None,
         description="The workflow an AI edit changes. Needs allow_build or allow_skill_write.",
+    )
+    browser_approval: bool = Field(
+        default=False,
+        description=(
+            "The client shows the question `browse_web` asks before it sends a form, and answers "
+            "it with POST /chats/{id}/browser/{run_id}/decision. Without it a form stays unsent "
+            "unless the message asks for it to be sent."
+        ),
     )
     edit_message_id: uuid.UUID | None = Field(
         default=None,
@@ -297,6 +326,7 @@ class ReplyRegenerate(BaseModel):
     )
     allow_skill_write: bool = False
     target_workflow_id: uuid.UUID | None = None
+    browser_approval: bool = Field(default=False, description="As for a new message.")
 
 
 class ReplyRegenerateResponse(BaseModel):

@@ -29,15 +29,15 @@ logger = logging.getLogger(__name__)
 MAX_SESSIONS_ENV = "HEYM_CHAT_BROWSER_MAX_SESSIONS"
 _DEFAULT_MAX_SESSIONS = 4
 # Longer than any run; what is older was left behind by a process that ended.
-_STALE_SECONDS = 15 * 60
+_STALE_SECONDS = 60 * 60
 
 
-def _root() -> Path:
+def browser_root() -> Path:
     return workspace.sandbox_root() / "browser"
 
 
 def _frame_path(conversation_id: uuid.UUID, run_id: uuid.UUID) -> Path:
-    return _root() / "frames" / conversation_id.hex / f"{run_id.hex}.jpg"
+    return browser_root() / "frames" / conversation_id.hex / f"{run_id.hex}.jpg"
 
 
 def read_frame(conversation_id: uuid.UUID, run_id: uuid.UUID) -> bytes | None:
@@ -71,12 +71,10 @@ class FrameFile:
 
 
 def sweep_stale_frames(now: float | None = None) -> None:
-    """Remove pictures of runs whose process ended before it could."""
+    """Remove pictures and questions of runs whose process ended before it could."""
     cutoff = (now or time.time()) - _STALE_SECONDS
-    frames = _root() / "frames"
-    if not frames.is_dir():
-        return
-    for folder in frames.iterdir():
+    kept = [browser_root() / name for name in ("frames", "questions")]
+    for folder in [item for root in kept if root.is_dir() for item in root.iterdir()]:
         try:
             if folder.stat().st_mtime < cutoff:
                 shutil.rmtree(folder, ignore_errors=True)
@@ -106,7 +104,7 @@ def session_slot() -> Iterator[bool]:
     if fcntl is None:
         yield True
         return
-    folder = _root() / "slots"
+    folder = browser_root() / "slots"
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     for number in range(max_sessions()):
         handle = os.open(folder / str(number), os.O_RDWR | os.O_CREAT, 0o600)

@@ -2,10 +2,11 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { Globe, Maximize2 } from "lucide-vue-next";
 
-import type { BrowserView } from "@/types/chat";
+import type { BrowserDecision, BrowserView } from "@/types/chat";
+import ChatBrowserApproval from "@/components/Chat/ChatBrowserApproval.vue";
 import ChatBrowserLightbox from "@/components/Chat/ChatBrowserLightbox.vue";
 import ChatBrowserPicture from "@/components/Chat/ChatBrowserPicture.vue";
-import { shownAddress } from "@/lib/chatBrowser";
+import { browserState, shownAddress } from "@/lib/chatBrowser";
 
 /** The browser of a `browse_web` step: its address, whether it still works, and its newest picture. */
 interface Props {
@@ -13,6 +14,9 @@ interface Props {
   /** Where this run's newest picture is; the frame number only makes the browser ask again. */
   frameUrl: string;
   live: boolean;
+  /** Whether this person may answer when the browser asks before it sends a form, and how. */
+  canDecide?: boolean;
+  decide?: (decision: BrowserDecision) => Promise<void>;
 }
 
 const props = defineProps<Props>();
@@ -23,6 +27,7 @@ let loading: HTMLImageElement | null = null;
 let left = false;
 
 const address = computed((): string => shownAddress(props.view));
+const state = computed(() => browserState(props.view, props.live));
 
 /** Load the newest frame, then show it, so the picture never blinks. One request at a time. */
 function load(): void {
@@ -62,9 +67,13 @@ onBeforeUnmount(() => {
       <span class="flex shrink-0 items-center gap-1.5 text-[11px]">
         <span
           class="h-1.5 w-1.5 rounded-full"
-          :class="live ? 'animate-pulse bg-emerald-500 motion-reduce:animate-none' : 'bg-muted-foreground/50'"
+          :class="{
+            'animate-pulse bg-emerald-500 motion-reduce:animate-none': state === 'Live',
+            'bg-amber-500': state === 'Paused',
+            'bg-muted-foreground/50': state === 'Finished',
+          }"
         />
-        {{ live ? "Live" : "Finished" }}
+        {{ state }}
       </span>
       <button
         v-if="shown"
@@ -82,11 +91,21 @@ onBeforeUnmount(() => {
       :src="shown"
       :live="live"
     />
+    <ChatBrowserApproval
+      v-if="live && view.question"
+      class="border-t border-border"
+      :run-id="view.runId"
+      :question="view.question"
+      :can-decide="canDecide"
+      :decide="decide"
+    />
     <ChatBrowserLightbox
       v-if="fullScreen"
       :view="view"
       :src="shown"
       :live="live"
+      :can-decide="canDecide"
+      :decide="decide"
       @close="fullScreen = false"
     />
   </figure>

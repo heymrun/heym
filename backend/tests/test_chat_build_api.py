@@ -133,20 +133,24 @@ class SendMessageBuildTests(unittest.IsolatedAsyncioTestCase):
         conversation = self._conversation(running=False)
 
         process_chat = await self._send(
-            conversation, _body(allow_build=True, target_workflow_id=target), self._db(conversation)
+            conversation,
+            _body(allow_build=True, target_workflow_id=target, browser_approval=True),
+            self._db(conversation),
         )
 
         self.assertEqual(
             process_chat.call_args.kwargs["build"], BuildRequest(target_workflow_id=target)
         )
+        self.assertTrue(process_chat.call_args.kwargs["browser_approval"])
 
-    async def test_a_queued_turn_stores_build_mode_and_target(self) -> None:
+    async def test_a_queued_turn_stores_what_its_client_can_do(self) -> None:
         target = uuid.uuid4()
         conversation = self._conversation(running=True)
         db = self._db(conversation)
         db.refresh = AsyncMock(side_effect=self._stamp)
 
-        await self._send(conversation, _body(allow_build=True, target_workflow_id=target), db)
+        body = _body(allow_build=True, target_workflow_id=target, browser_approval=True)
+        await self._send(conversation, body, db)
 
         item = next(
             c.args[0]
@@ -155,6 +159,7 @@ class SendMessageBuildTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(item.allow_build)
         self.assertEqual(item.build_target_workflow_id, target)
+        self.assertTrue(item.browser_approval)
 
     @staticmethod
     async def _stamp(obj: Any, *_args: Any, **_kwargs: Any) -> None:
@@ -176,6 +181,7 @@ class QueuedBuildTurnTests(unittest.IsolatedAsyncioTestCase):
             attachment=None,
             allow_build=True,
             build_target_workflow_id=target,
+            browser_approval=True,
             created_at=datetime.now(timezone.utc),
         )
         db = AsyncMock()
@@ -193,6 +199,7 @@ class QueuedBuildTurnTests(unittest.IsolatedAsyncioTestCase):
             turn = await chats._dequeue_next_turn(str(conv_id))
 
         self.assertEqual(turn.build, BuildRequest(target_workflow_id=target))
+        self.assertTrue(turn.browser_approval)
 
 
 class RunChatTurnBuildTests(unittest.IsolatedAsyncioTestCase):

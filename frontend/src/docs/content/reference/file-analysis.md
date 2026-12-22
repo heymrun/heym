@@ -89,12 +89,22 @@ You can watch it. While the step runs, Heym shows the browser under it with a ne
 
 - **Downloads**: it saves an image, a linked file or what a download button gives, up to 25 MB for one file, 10 files and 60 MB in all. It saves only what your task asks for: a download that a page starts by itself is dropped, and programs, installers and scripts are never saved. In a team conversation, such as a Space in Heym Work, files and screenshots start shared with the team.
 - **Sites**: it opens the site you name and the sites its pages link to. It does not go to other services to get at a page.
-- **Forms**: Chat fills in ordinary forms and sends one only when your message asks for it. Otherwise it stops at the filled form, shows you a screenshot and asks. If you then say yes, it opens the page and fills the form in again.
+- **Forms**: Chat fills in ordinary forms, with their dates, times and options, and asks you before anything is sent; see [Approving a form](#approving-a-form).
 - **Passwords and payment**: it never types passwords, one-time codes or card details, and it does not solve CAPTCHAs. When a page needs one of them, it stops and tells you.
 - **Sign-in**: every task starts in a fresh browser that is signed in nowhere, and nothing is kept when it closes.
-- **Limits**: one task takes up to 30 actions and 4 minutes, with up to 5 screenshots. When actions keep failing, it stops and tells you what is missing.
+- **Limits**: one task takes up to 30 actions and 4 minutes, with up to 5 screenshots. The time it waits for your approval does not count. When actions keep failing, it stops and tells you what is missing.
 
-MCP and A2A clients can use it too. They get the answer, the screenshots and the files, without the live view.
+#### Approving a form
+
+When a form is filled in and ready, the browser pauses on the page and shows you what the form holds and which button it is about to press. The question appears under the browser in the chat and beside the picture in the full-screen view. In Heym Work it appears in the chat and in the panel on the right. You answer it in either place:
+
+- **Approve and send** presses the button, and Chat tells you what the site answered.
+- **Request changes** takes a note such as "choose 15:00 instead". Chat makes the change in the form that is already filled in, then asks you again.
+- **Don't send** ends the task. Nothing is sent.
+
+The browser stays open while it waits, so it never starts over after your answer. It waits up to 10 minutes for each answer; after that it closes and nothing is sent. Reloading the page keeps the question. In a shared conversation, only the person whose message started the task can answer. Your approval covers the form you were shown: when the page changes it before it is sent, you are asked again.
+
+MCP and A2A clients can use `browse_web` too. They get the answer, the screenshots and the files, without the live view and its buttons. For them, a form is sent only when the message asks for it. Otherwise Chat shows a screenshot of the filled-in form and asks in its reply, and after a yes it opens the page and fills the form in again.
 
 A conversation keeps its working folder between messages, so a follow-up such as "now add a column for Q4" starts from the results already computed. The folder is deleted when you delete the conversation, when you ask Chat to clear it, or after 30 days without use. Your Drive files stay where they are.
 
@@ -127,7 +137,7 @@ Read large files in chunks or with `nrows` and `usecols`, and save intermediate 
 - File contents are treated as data. Instructions written inside a file are not followed.
 - `create_file` renders documents inside the sandbox too. The renderer loads no web address and no file outside the session's folders, so text in a document cannot reach the network or the server's files.
 - `load_url` refuses loopback, private, link-local and cloud metadata addresses before a browser starts, as the [HTTP node](../nodes/http-node.md) does; `HEYM_HTTP_ALLOW_PRIVATE_URLS=true` allows internal addresses on a trusted self-hosted instance. The check covers the address Chat is given. Pages the browser is redirected to afterwards are not checked, so a hosted instance should also limit the browser sandbox's network, as for the [Playwright node](../nodes/playwright-node.md). Page text is treated as data, every page read is recorded in the audit log (host and path, without the query string), and the browser runs in the same throwaway sandbox as the Playwright node.
-- `browse_web` checks every connection the browser makes, not only the first address: redirects, page scripts, images and WebSockets go through a proxy inside the sandbox that refuses private, loopback, link-local and metadata addresses. Downloads take the same way. `HEYM_HTTP_ALLOW_PRIVATE_URLS=true` lifts this on a trusted instance. The model that uses the page sees only the task and the page, never your conversation, files, memory or credentials, so text on a page has nothing to extract. The rules for forms, passwords, card numbers, sites and files are enforced in code, not by the prompt. Each task is recorded in the audit log with host and path, and only people who can open the conversation can load its live view.
+- `browse_web` checks every connection the browser makes, not only the first address: redirects, page scripts, images and WebSockets go through a proxy inside the sandbox that refuses private, loopback, link-local and metadata addresses. Downloads take the same way. `HEYM_HTTP_ALLOW_PRIVATE_URLS=true` lifts this on a trusted instance. The model that uses the page sees only the task and the page, never your conversation, files, memory or credentials, so text on a page has nothing to extract. The rules for forms, passwords, card numbers, sites and files are enforced in code, not by the prompt. Each task is recorded in the audit log with host and path, and so is each answer to a form that waits for approval. Only people who can open the conversation can load its live view.
 
 An Agent reads the contents of the files it receives. When the same agent also reads outside input (mail, chat, webhooks) and has tools that send data out, a crafted message could make it share those contents. Keep those agents narrow, or add a [human review](./human-in-the-loop.md) step before anything is sent.
 
