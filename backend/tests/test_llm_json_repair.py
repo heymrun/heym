@@ -88,6 +88,17 @@ class TestExecuteRepair(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["text"], GOOD)
         self.assertEqual(client.chat.completions.create.call_count, 1)
 
+    async def test_a_fenced_reply_with_a_code_block_in_a_string_needs_no_repair(self) -> None:
+        code_value = "Example:\n```python\nprint(1)\n```"
+        payload = json.dumps({"name": code_value, "age": 31})
+        result, client = await self._run(
+            [_reply(f"```json\n{payload}\n```")], repair_json_output=True
+        )
+        self.assertEqual(result["text"], payload)
+        self.assertEqual(json.loads(result["text"])["name"], code_value)
+        self.assertEqual(client.chat.completions.create.call_count, 1)
+        self.assertNotIn("json_repairs", result)
+
     async def test_a_reply_missing_a_required_field_is_repaired(self) -> None:
         result, client = await self._run(
             [_reply('{"name": "Anna"}'), _reply(GOOD)], repair_json_output=True

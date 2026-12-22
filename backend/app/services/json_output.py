@@ -28,9 +28,15 @@ class OutputCheck:
 def unwrap_json_fence(text: str) -> str:
     """Models wrap JSON in a code fence; a reply with several fenced blocks stays untouched."""
     match = _FENCED_JSON.match(text.strip())
-    if match is None or "```" in match.group(1):
+    if match is None:
         return text
-    return match.group(1)
+    inner = match.group(1)
+    if "```" in inner:
+        try:
+            json.loads(inner)
+        except json.JSONDecodeError:
+            return text
+    return inner
 
 
 def echoes_schema(parsed: Any, schema: dict[str, Any]) -> bool:
