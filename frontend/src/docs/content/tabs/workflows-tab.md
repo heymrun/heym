@@ -107,6 +107,7 @@ Use the workflow search field beside **Status**, or press **Ctrl+F** (or **Cmd+F
   and the active destination remains highlighted while you scroll.
 - Dropping a workflow back into its current folder is disabled and marked **Already in Folder**.
 - Rename a folder, or change its description, from its rename action or the right-click context menu
+- Or ask [Chat](./chat-tab.md#organizing-workflows-in-folders): it creates, renames, moves and deletes folders and puts workflows in them
 
 ## Creating Workflows
 

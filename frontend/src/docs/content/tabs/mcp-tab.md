@@ -75,19 +75,20 @@ When it is on, `heym_chat` appears in `tools/list` alongside your workflow tools
 
 - Build a workflow, test-run it with sample inputs, fix it, and finish when a run passes (see [Build mode](#build-mode))
 - Inspect and run your existing workflows
-- Delete workflows and Drive files you own, after you confirm (see [Cleaning up](#cleaning-up))
+- Create, rename and move workflow folders, and put workflows in them (see [Chat › Organizing Workflows in Folders](./chat-tab.md#organizing-workflows-in-folders))
+- Delete workflows, workflow folders and Drive files you own, after you confirm (see [Cleaning up](#cleaning-up))
 - Report analytics, recent executions, and upcoming cron schedules
 - Explain where workflows fail and why they are slow: the workflows that ran most, failed most and are slowest, and the node types with the most time, errors and calls, over the last 1, 3 or 6 hours, 24 hours, 7 or 30 days, or all time
 - Report the run history of one workflow: how many times it ran, status counts, when it ran, and on request the inputs, outputs, and per-node errors of a single run
 - Report what is running right now: how many executions are active, their workflow names, how long each has been running, the node each is currently on, and a link to the live run
 - Read boards, columns, and card details directly with board tools, and create cards on request. See the [Board tab](./board-tab.md).
-- List your dashboards (Heym Work's pages) with the widgets on each, find which dashboard a workflow is on, add a new widget to a dashboard and build its workflow, put an existing workflow on a dashboard as a widget, rename or delete a widget, or tidy a dashboard's layout (see [Dashboard › From Chat and MCP](./dashboard-tab.md#from-chat-and-mcp))
+- List your dashboards (Heym Work's pages) with the widgets on each, find which dashboard a workflow is on, rename a dashboard, add a new widget to a dashboard and build its workflow, put an existing workflow on a dashboard as a widget, rename or delete a widget, or tidy a dashboard's layout (see [Dashboard › From Chat and MCP](./dashboard-tab.md#from-chat-and-mcp))
 - Inspect data tables and rows, create tables, add or remove columns, insert, update or delete rows, and wire tables into workflows
 - List your knowledge bases ([vector stores](./vectorstores-tab.md)) and the documents in each, and answer questions from their content with the source documents: when a knowledge base's name or description fits a question, `heym_chat` searches it before running a workflow
 - Create, edit and run prompt and agent [eval suites](./evals-tab.md#from-chat-and-mcp), including an agent's baseline: reported, built from runs, or stated as numbers. The result lists the Evals link of every suite saved in the call.
 - Create or update your credentials on Heym's own page (see [Credentials](#credentials))
 - Read teams and global variables, and search the documentation
-- When [Heym Work](../reference/heym-work.md) is connected, answer from it as you: the world's corners and their data tables, how many flows you have and how they last ran, your skills with counts and details, Discover searches and their results, start a new Discover search, and search Heym Work's documentation (see [Chat › Asking About Heym Work](./chat-tab.md#asking-about-heym-work))
+- When [Heym Work](../reference/heym-work.md) is connected, answer from it as you: the world's corners and their data tables, how many flows you have and how they last ran, your skills with counts and details, Discover searches and their results, start a new Discover search, organize your files in Drive folders, and search Heym Work's documentation (see [Chat › Asking About Heym Work](./chat-tab.md#asking-about-heym-work))
 - Approve, edit, or refuse pending human-in-the-loop reviews
 
 Capabilities added to the Chat tab later become available through `heym_chat` automatically — there is no per-capability toggle to keep in sync.
@@ -126,7 +127,7 @@ The page only opens for the Heym account that started the request, so a forwarde
 
 ### Cleaning up
 
-Ask `heym_chat` to delete copies, test workflows or Drive files you no longer need. It also offers this when a build leaves a test version behind. Nothing is deleted in that call: the result lists the items as a question. Reply with your choice and the same `conversation_id`, and the assistant deletes only those. See [Chat › Cleaning Up Copies](./chat-tab.md#cleaning-up-copies) for what the question shows and what cannot be deleted.
+Ask `heym_chat` to delete copies, test workflows, workflow folders or Drive files you no longer need. It also offers this when a build leaves a test version behind. A folder without workflows goes as soon as you ask. Anything else is not deleted in that call: the result lists the items as a question. Reply with your choice and the same `conversation_id`, and the assistant deletes only those. See [Chat › Cleaning Up Copies](./chat-tab.md#cleaning-up-copies) for what the question shows and what cannot be deleted.
 
 The answer comes from your MCP client. Check that it shows you the question instead of answering for you. Tasks sent over [A2A](../reference/a2a.md) and messages from the [Heym node](../nodes/heym-node.md) can ask for a deletion, but the assistant never offers one there, so a finished task does not wait for an answer.
 

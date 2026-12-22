@@ -1,6 +1,6 @@
 """Dashboards in chat: which dashboards a user can open, the widgets on each, creating a
-dashboard, placing a workflow on one as a widget, renaming and deleting widgets, and tidying a
-dashboard's layout. ``chat_dashboard_builds`` builds and changes several widgets at once.
+dashboard and renaming it, placing a workflow on one as a widget, renaming and deleting widgets,
+and tidying a dashboard's layout. ``chat_dashboard_builds`` builds and changes several widgets at once.
 
 Heym Work shows these dashboards as its pages, so ``list_dashboards`` is also the page to widget
 map there. The tools follow the Dashboards routes' access rules: a dashboard is reached by
@@ -41,6 +41,7 @@ from app.db.models import (
 from app.models.dashboard_schemas import (
     WIDGET_TITLE_MAX_LENGTH,
     DashboardCreateRequest,
+    DashboardUpdateRequest,
     WidgetLayout,
 )
 from app.services.audit_log import audit
@@ -64,6 +65,7 @@ from app.services.workflow_dsl_prompt import DASHBOARD_WIDGET_PROMPT_HINT
 
 LIST_DASHBOARDS_TOOL = "list_dashboards"
 CREATE_DASHBOARD_TOOL = "create_dashboard"
+RENAME_DASHBOARD_TOOL = "rename_dashboard"
 ADD_DASHBOARD_WIDGET_TOOL = "add_dashboard_widget"
 RENAME_DASHBOARD_WIDGET_TOOL = "rename_dashboard_widget"
 DELETE_DASHBOARD_WIDGET_TOOL = "delete_dashboard_widget"
@@ -72,6 +74,7 @@ DASHBOARD_TOOL_NAMES = frozenset(
     {
         LIST_DASHBOARDS_TOOL,
         CREATE_DASHBOARD_TOOL,
+        RENAME_DASHBOARD_TOOL,
         ADD_DASHBOARD_WIDGET_TOOL,
         RENAME_DASHBOARD_WIDGET_TOOL,
         DELETE_DASHBOARD_WIDGET_TOOL,
@@ -94,6 +97,7 @@ CREATE_NEEDS_BUILD_ERROR = (
 
 # What a ``dashboard`` stream event says changed.
 DASHBOARD_CREATED = "created"
+DASHBOARD_RENAMED = "renamed"
 WIDGET_ADDED = "widget_added"
 WIDGET_UPDATED = "widget_updated"
 WIDGET_REMOVED = "widget_removed"
@@ -135,6 +139,27 @@ DASHBOARD_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": RENAME_DASHBOARD_TOOL,
+            "description": "Rename a dashboard, which is a page in Heym Work, for everyone who opens it. Only its owner can. Its widgets, links and shares stay. Resolve dashboard_id with list_dashboards. To rename a widget on it, use rename_dashboard_widget.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "dashboard_id": {
+                        "type": "string",
+                        "description": "UUID of the dashboard, from list_dashboards.",
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "The dashboard's new name.",
+                    },
+                },
+                "required": ["dashboard_id", "name"],
             },
         },
     },
@@ -242,6 +267,7 @@ DASHBOARD_TOOL_SCHEMAS: list[dict[str, Any]] = [
 _STEP_LABELS = {
     LIST_DASHBOARDS_TOOL: "Reading dashboards...",
     CREATE_DASHBOARD_TOOL: "Creating dashboard...",
+    RENAME_DASHBOARD_TOOL: "Renaming dashboard...",
     ADD_DASHBOARD_WIDGET_TOOL: "Adding widget to dashboard...",
     RENAME_DASHBOARD_WIDGET_TOOL: "Renaming widget...",
     DELETE_DASHBOARD_WIDGET_TOOL: "Deleting widget...",
@@ -249,6 +275,8 @@ _STEP_LABELS = {
 }
 WIDGET_ID_ERROR = "widget_id must be a widget id from list_dashboards"
 DASHBOARD_ID_ERROR = "dashboard_id must be a dashboard id from list_dashboards"
+DASHBOARD_NAME_ERROR = "name must be a short, non-empty dashboard name (at most 255 characters)"
+RENAME_NEEDS_OWNER_ERROR = "Only the dashboard's owner can rename it."
 
 
 def dashboard_tool_label(name: str) -> str:
@@ -300,6 +328,8 @@ def dashboard_change_events(name: str, data: object) -> list[dict[str, Any]]:
     widget = data.get("widget") or {}
     if name == CREATE_DASHBOARD_TOOL:
         return [dashboard_event(DASHBOARD_CREATED, dashboard_id, title=dashboard.get("name"))]
+    if name == RENAME_DASHBOARD_TOOL:
+        return [dashboard_event(DASHBOARD_RENAMED, dashboard_id, title=dashboard.get("name"))]
     if name == ADD_DASHBOARD_WIDGET_TOOL:
         action = WIDGET_ADDED
     elif name == RENAME_DASHBOARD_WIDGET_TOOL:
@@ -513,7 +543,7 @@ async def create_dashboard_for_chat(
     try:
         name = DashboardCreateRequest(name=_text_arg(args.get("name"))).name
     except ValidationError:
-        return {"error": "name must be a short, non-empty dashboard name (at most 255 characters)"}
+        return {"error": DASHBOARD_NAME_ERROR}
     team = await conversation_team(db, user, team_id)
     dashboard = Dashboard(owner_id=user.id, name=name)
     db.add(dashboard)
@@ -647,6 +677,38 @@ def _dashboard_ref(dashboard: Dashboard, public_base_url: str) -> dict[str, str]
         "id": str(dashboard.id),
         "name": dashboard.name,
         "url": dashboard_url(public_base_url, dashboard.id),
+    }
+
+
+async def rename_dashboard_for_chat(
+    db: AsyncSession, user: User, args: dict[str, Any], public_base_url: str
+) -> dict[str, Any]:
+    """Rename a dashboard through the Dashboard tab's own route, which only its owner may use."""
+    from app.api.dashboards import _get_dashboard_for_user, update_dashboard
+
+    dashboard_id = _uuid_arg(args.get("dashboard_id"))
+    if dashboard_id is None:
+        return {"error": DASHBOARD_ID_ERROR}
+    try:
+        body = DashboardUpdateRequest(name=_text_arg(args.get("name")))
+    except ValidationError:
+        return {"error": DASHBOARD_NAME_ERROR}
+    try:
+        dashboard, permission = await _get_dashboard_for_user(db, dashboard_id, user, write=False)
+        if permission != PERMISSION_OWNER:
+            return {"error": RENAME_NEEDS_OWNER_ERROR}
+        previous_name = dashboard.name
+        renamed = await update_dashboard(dashboard_id, body, current_user=user, db=db)
+    except HTTPException as exc:
+        return {"error": str(exc.detail)}
+    return {
+        "renamed": True,
+        "previous_name": previous_name,
+        "dashboard": {
+            "id": str(renamed.id),
+            "name": renamed.name,
+            "url": dashboard_url(public_base_url, renamed.id),
+        },
     }
 
 
@@ -803,6 +865,8 @@ async def call_dashboard_tool(
         return await create_dashboard_for_chat(
             db, user, args, public_base_url, can_build=can_build, team_id=team_id
         )
+    if name == RENAME_DASHBOARD_TOOL:
+        return await rename_dashboard_for_chat(db, user, args, public_base_url)
     if name == RENAME_DASHBOARD_WIDGET_TOOL:
         return await rename_dashboard_widget_for_chat(db, user, args, public_base_url)
     if name == DELETE_DASHBOARD_WIDGET_TOOL:
@@ -825,6 +889,8 @@ def summarize_dashboard_tool(name: str, data: object) -> str:
     dashboard = data.get("dashboard") or {}
     if name == CREATE_DASHBOARD_TOOL:
         return f"Created dashboard {dashboard.get('name')!r}"
+    if name == RENAME_DASHBOARD_TOOL:
+        return f"Renamed dashboard {data.get('previous_name')!r} to {dashboard.get('name')!r}"
     if name == RENAME_DASHBOARD_WIDGET_TOOL:
         return f"Renamed widget to {widget.get('title')!r} on dashboard {dashboard.get('name')!r}"
     if name == DELETE_DASHBOARD_WIDGET_TOOL:
