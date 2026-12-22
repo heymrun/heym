@@ -11,7 +11,9 @@ from dataclasses import dataclass
 AGENT_NAME = "Heym Agent"
 
 AGENT_CAPABILITIES = (
-    "list, inspect and run workflows; build a new workflow or change one it built earlier in "
+    "list, inspect and run workflows; create, rename, move and delete workflow folders and put "
+    "workflows in them (deleting a folder with workflows inside is confirmed first); build a new "
+    "workflow or change one it built earlier in "
     "the conversation, test-run it with sample inputs (at most 5 test runs per message) and "
     "fix it until a run passes; create, edit and run prompt and agent eval suites, including "
     "an agent's baseline; insert knowledge into an agent's persistent memory graph, turning "
@@ -25,7 +27,7 @@ AGENT_CAPABILITIES = (
     "and delete tasks, and find them by assignee, column, priority, due date, label or "
     "review state; "
     "list dashboards (Heym Work's pages) with the widgets "
-    "on each and which dashboard a workflow is on, create a dashboard, build several new "
+    "on each and which dashboard a workflow is on, create a dashboard, rename a dashboard, build several new "
     "widgets on a dashboard at once, change several widgets in one go, add a new widget to a "
     "dashboard and build its workflow, or put an existing workflow on a dashboard as a widget, "
     "rename or delete a widget and tidy a dashboard's layout; inspect data tables, add or "
@@ -35,7 +37,8 @@ AGENT_CAPABILITIES = (
     "answer questions with the source documents; "
     "when Heym Work is linked, answer from it for Work members: the world's corners and "
     "their data tables, flows, skills with counts and details, Discover searches and "
-    "results, start a new Discover search, and search Work's documentation; "
+    "results, start a new Discover search, create, rename, move and delete Drive folders and "
+    "put files in them, and search Work's documentation; "
     "read schedules, teams and global variables; search "
     "the Heym documentation; and create or update the user's credentials on a secure Heym "
     "page the user opens in their browser, so keys and tokens never pass through the client."
@@ -84,6 +87,14 @@ AGENT_SKILLS: tuple[AgentSkillInfo, ...] = (
         "List, inspect and run the user's workflows.",
         ("workflows", "automation"),
         ("Run the invoice parser on this PDF link.", "Which workflows post to Slack?"),
+    ),
+    AgentSkillInfo(
+        "folders",
+        "Workflow folders",
+        "Create, rename, move and delete workflow folders, and put workflows in them. Deleting a "
+        "folder with workflows inside is confirmed first.",
+        ("workflows", "folders"),
+        ("Create an Invoices folder and move my invoice workflows into it.",),
     ),
     AgentSkillInfo(
         "build-workflows",
@@ -136,7 +147,7 @@ AGENT_SKILLS: tuple[AgentSkillInfo, ...] = (
     AgentSkillInfo(
         "dashboards",
         "Dashboards",
-        "List and create dashboards, build or change several widgets at once, add, rename or "
+        "List, create and rename dashboards, build or change several widgets at once, add, rename or "
         "delete widgets and tidy a layout.",
         ("dashboards", "widgets"),
         (

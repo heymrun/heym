@@ -20,13 +20,14 @@ You can also start a conversation from the chat box on the [Workflows tab](./wor
 - **Long-running agent** – Chat keeps working on the backend even if the browser closes, so you can come back from another device and continue the same conversation
 - **Workflow creation** – Ask Chat to create or change a workflow, and it saves the workflow, test-runs it with sample inputs, fixes what failed, and finishes when a run passes. See [Creating Workflows](#creating-workflows)
 - **Cleaning up** – Chat changes the workflow or file it made before instead of adding another one, and deletes copies and test leftovers after you confirm. See [Cleaning Up Copies](#cleaning-up-copies)
+- **Workflow folders** – Ask Chat to create, rename or move a folder, put workflows in it, or delete it. See [Organizing Workflows in Folders](#organizing-workflows-in-folders)
 - **Kanban boards** – Ask naturally to add, assign, move, update or comment on a task, list your overdue tasks or what waits for a review, or create and arrange boards and columns. When you have multiple boards and do not name one, Chat presents a board picker before creating a card. See [Board › From Chat and MCP](./board-tab.md#from-chat-and-mcp)
 - **Queued follow-ups** – Send more messages while an answer is streaming. Queued messages are persisted, can be edited or deleted before they start, and run in order after the active response
 - **Send now** – Click **Send now** beside a queued message to stop the active reply and send that message immediately. The partial reply stays in the conversation, followed by your message and the new answer. The message keeps its files and chosen model; the other queued messages remain and resume in order afterward
 - **Changing direction** – After **Send now**, your latest message controls the task. A cancelled question stays as context and is not another pending job. Interrupted requests appear as **cancelled** in Traces and run history, including ones stopped before the model answers
 - **Planning pauses** – When Chat needs planning details, it asks clarification questions and pauses queued follow-ups until you answer. After the planning answer finishes, queued messages resume
 - **Credentials** – When a workflow Chat creates or edits needs a credential, Chat asks which one to use, offers to create a new one in the conversation, or lets you continue without. You can also ask Chat to create a credential or to update one you own; it opens the credential form in the conversation. The model sees the credential's name and type, never its values, for credentials you own and ones shared with you. LLM and Agent nodes Chat adds run on the credential and model selected for the chat, shared credentials included; when Chat edits a workflow, its existing LLM and Agent nodes keep their credential and model. See [AI Assistant › Credentials](../reference/ai-assistant.md#credentials)
-- **Dashboards** – Ask which [dashboards](./dashboard-tab.md) you have, what is on one, or which dashboard a workflow is on, ask Chat to create a dashboard and build its widgets (several at once, in parallel), change several widgets in one message, add a new widget to a dashboard (it puts an empty widget there, then builds and tests its workflow), put an existing workflow on a dashboard as a widget, rename or delete a widget, or tidy a dashboard's layout. Heym Work shows these dashboards as its pages. See [Dashboard › From Chat and MCP](./dashboard-tab.md#from-chat-and-mcp)
+- **Dashboards** – Ask which [dashboards](./dashboard-tab.md) you have, what is on one, or which dashboard a workflow is on, ask Chat to create a dashboard and build its widgets (several at once, in parallel), rename a dashboard, change several widgets in one message, add a new widget to a dashboard (it puts an empty widget there, then builds and tests its workflow), put an existing workflow on a dashboard as a widget, rename or delete a widget, or tidy a dashboard's layout. Heym Work shows these dashboards as its pages. See [Dashboard › From Chat and MCP](./dashboard-tab.md#from-chat-and-mcp)
 - **Data tables** – When a workflow Chat creates or edits stores records, Chat asks which [data table](./datatable-tab.md) to use or offers to create one with the columns the workflow needs. It can also inspect rows, add or remove columns, and insert, update or delete rows directly on tables you own or can write. Give it a table name or DataTable link. Column removal and clearing all rows ask for confirmation; adding columns preserves existing data. See [AI Assistant › Data tables](../reference/ai-assistant.md#data-tables)
 - **Agent memory** – Ask Chat to add notes, facts or a document to an agent's memory, such as "add these product facts to the support agent's memory". The agent's own model extracts entities and relationships into its [persistent memory graph](../reference/agent-persistent-memory.md#from-chat-and-mcp), at most 24,000 characters per insert. If you ask without giving the text, Chat asks for it in a free-text question. If the agent's persistent memory is off, the insert turns it on as a normal save
 - **Knowledge bases** – Ask a question your documents answer, such as "what does our refund policy say about digital goods?", and Chat searches the [vector stores](./vectorstores-tab.md) whose name or description fits before it runs a workflow, then answers from the matching passages and names the documents it used. It searches the stores you own and the ones shared with you directly or through a team, the same way the Vector Stores tab's search does. You can also ask which knowledge bases you have or which documents are in one. A good description on each store helps Chat pick the right one. See [Vector Stores › From Chat and MCP](./vectorstores-tab.md#from-chat-and-mcp)
@@ -97,6 +98,28 @@ In a new conversation Chat looks for a workflow of yours with the same name befo
 
 This is best for requests where you want the work done as a reusable automation, not just a one-off answer.
 
+## Organizing Workflows in Folders
+
+Ask Chat to arrange your workflows in the folders of the [Workflows tab](./workflows-tab.md#folders). Heym Work shows the same folders on Home.
+
+- "Create a Reports folder and move my weekly and monthly report workflows into it"
+- "Rename the Reports folder to Finance reports"
+- "Move the Finance reports folder into Finance"
+- "Which folder is the invoice workflow in?"
+- "Take the lead scorer out of its folder"
+
+When a folder with that name is already in the same place, Chat uses it instead of making a second one. A workflow someone shared with you can go in your folder too; its owner's folders stay as they are.
+
+Deleting a folder deletes your workflows inside it and the folders in it, as **Delete** on the Workflows tab does:
+
+- A folder without workflows goes as soon as you ask.
+- When there are workflows inside, Chat asks first. The question names every workflow that would be deleted, where they are used and who they are shared with. Pick the folder to confirm. If its contents change before you answer, Chat asks again.
+- Workflows that others shared with you are never deleted. They leave the folder and stay in your list.
+- Chat keeps the whole folder when one of the workflows has a run that is still going, queued or waiting for a review.
+- Delete a folder with more than 20 workflows on the Workflows tab.
+
+To keep the workflows, say so: "delete the Old folder but keep its workflows". Chat moves them out first.
+
 ## Cleaning Up Copies
 
 Ask Chat to remove workflows or [Drive](./drive-tab.md) files you no longer need, such as "delete the test copies of the weekly report". When a request is done and leaves a replaced version or a test file behind, Chat also offers to remove it.
@@ -157,10 +180,12 @@ reads invoices”.
 | **Flows** | How many flows you have (all of them count as active, since each one's trigger is live), each flow's trigger, steps and last run. For a flow running right now, Chat asks [what is running](#asking-what-is-running). |
 | **Skills** | How many skills you have, how many are yours and how many are shared with you, the count per folder, and one skill's details: its `SKILL.md`, its files and what Discover said about it. |
 | **Discover** | Your recent searches and what each found, and a new search from a link or a description. A search runs in the background in Heym Work; ask about it again to read its results, and import a result on Heym Work's Discover screen. |
+| **Drive folders** | The folders in Heym Work's Drive and how many files each holds. Chat also creates, renames, moves and deletes them and puts your files in them, for example “create a Contracts folder and move my PDFs into it”. When a folder with files is deleted, Chat asks first; the files stay in Drive. |
 | **Documentation** | Heym Work's own articles, with links into Heym Work. |
 
 Heym Work applies your Heym Work role, the same as on its screens: a Viewer can ask about the
-world and the documentation, and Flows, Skills and Discover need an Editor or an Owner. Someone
+world, the documentation and which Drive folders there are. Flows, Skills, Discover and changes to
+Drive folders need an Editor or an Owner. Someone
 who is not a Heym Work member, or an install whose license is not active, can only search Heym
 Work's documentation. A deactivated Heym account gets nothing. If Heym Work does not answer,
 Chat says so instead of guessing.

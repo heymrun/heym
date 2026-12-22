@@ -18,11 +18,15 @@ Folders form a tree. Each folder has:
 | `GET /folders/tree` | Full tree (children + workflows) |
 | `GET /folders/{id}` | Single folder with contents |
 | `POST /folders` | Create folder (`parent_id` optional) |
-| `PUT /folders/{id}` | Update name or `parent_id` |
+| `PUT /folders/{id}` | Update name or `parent_id` (`null` moves it to the root) |
 | `DELETE /folders/{id}` | Delete folder (cascade) |
 | `PUT /folders/{folder_id}/workflows/{workflow_id}` | Move workflow into folder |
 | `DELETE /folders/workflows/{workflow_id}/folder` | Remove workflow from folder |
 | `GET /folders/{id}/export` | Download folder + all subfolders as ZIP |
+
+### From Chat and MCP
+
+[Chat](../tabs/chat-tab.md#organizing-workflows-in-folders) and MCP clients through [`heym_chat`](../tabs/mcp-tab.md) can create, rename, move and delete folders and move workflows between them. Before a folder with workflows inside is deleted, Chat names every workflow that would go with it and waits for your confirmation.
 
 ### Tree Structure
 

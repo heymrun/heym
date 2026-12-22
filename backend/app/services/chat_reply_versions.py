@@ -51,6 +51,7 @@ READ_ONLY_CHAT_TOOLS = frozenset(
         "get_data_table",
         "list_data_table_rows",
         "list_dashboards",
+        "list_workflow_folders",
         "list_knowledge_bases",
         "search_knowledge_base",
         "list_boards",

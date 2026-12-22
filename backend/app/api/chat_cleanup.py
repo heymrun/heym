@@ -1,10 +1,11 @@
-"""`delete_workflows` and `delete_drive_files`: one chat turn's delete tools.
+"""`delete_workflows`, `delete_workflow_folders` and `delete_drive_files`: a chat turn's delete tools.
 
 They are part of a build turn (`ChatBuildSession`), so the Chat tab, Heym Work, MCP `heym_chat`,
 A2A and the Heym node have them inside a turn, and MCP `tools/list` never shows them. Deletion
 goes through the same endpoints' code as the Workflows and Drive tabs, which checks ownership and
-unfinished runs, publishes the event and writes the audit line. The rules, and why a turn cannot
-both ask and delete, are in `app/services/chat_cleanup.py`.
+unfinished runs, publishes the event and writes the audit line. A folder's workflows are deleted one
+by one through that code, and the emptied folder last. The rules, and why a turn cannot both ask and
+delete, are in `app/services/chat_cleanup.py`.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from fastapi import HTTPException
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.chat_folders import delete_emptied_folder
 from app.api.files import delete_file_endpoint
 from app.api.workflows import delete_workflow
 from app.db.models import (
@@ -42,6 +44,7 @@ from app.services.chat_build_mode import BuildToolOutcome, tool_error
 from app.services.chat_cleanup import (
     CLEANUP_TOOL_NAMES,
     DELETE_DRIVE_FILES_TOOL,
+    DELETE_FOLDERS_TOOL,
     DELETE_WORKFLOWS_TOOL,
     ID_ARGUMENT,
     MAX_CLEANUP_ITEMS,
@@ -58,7 +61,11 @@ from app.services.chat_cleanup import (
 )
 from app.services.file_origin import CHAT_CONVERSATION_KEY, SESSION_KEY
 from app.services.workflow_access import workflow_access_clause
-from app.services.workflow_lifecycle import has_unfinished_workflow_executions
+from app.services.workflow_folder_tree import FiledWorkflow, FolderTree, load_folder_tree
+from app.services.workflow_lifecycle import (
+    close_expired_reviews,
+    has_unfinished_workflow_executions,
+)
 from app.services.workflow_status import compute_trigger_status
 
 NOT_FOUND = "Not found, or it belongs to someone else. Only its owner can delete it."
@@ -66,9 +73,20 @@ WIDGET_WORKFLOW = "It is a dashboard widget's workflow: use delete_dashboard_wid
 TURN_TARGET = "This turn changes that workflow, so it cannot be deleted here."
 NOT_ASKED = "The user was not asked about it yet. Call the tool again without confirmed."
 OFFERS_OFF = "Delete only when the message asks for it."
+FOLDER_NOT_FOUND = "Not found. Use an id from list_workflow_folders."
+FOLDER_WIDGET_WORKFLOW = "It holds a dashboard widget's workflow. Move that one out first."
+FOLDER_TURN_TARGET = "This turn changes a workflow inside it, so it cannot be deleted here."
+FOLDER_FOREIGN_WORKFLOW = "It holds a workflow that belongs to someone else."
+FOLDER_CHANGED = "Something was added to it meanwhile, so the folder stays. Look into it again."
+MAX_FOLDER_WORKFLOWS = 20
 MADE_HERE_WORKFLOWS = 10
 MADE_HERE_FILES = 30
 _USES_SHOWN = 3
+_NOUNS = {
+    DELETE_WORKFLOWS_TOOL: "workflows",
+    DELETE_DRIVE_FILES_TOOL: "Drive files",
+    DELETE_FOLDERS_TOOL: "folders",
+}
 _TRIGGER_TEXT = {
     "scheduled": "runs on a schedule",
     "listening": "trigger is on",
@@ -76,7 +94,7 @@ _TRIGGER_TEXT = {
 }
 
 
-def _schema(name: str, noun: str, id_help: str) -> dict[str, Any]:
+def _schema(name: str, noun: str, id_help: str, *, note: str = "") -> dict[str, Any]:
     return {
         "type": "function",
         "function": {
@@ -84,7 +102,7 @@ def _schema(name: str, noun: str, id_help: str) -> dict[str, Any]:
             "description": (
                 f"Delete {noun} permanently, after the user confirms. The first call deletes "
                 "nothing and makes Heym ask the user below your reply; call again with confirmed "
-                "true only after they agreed in their next message."
+                f"true only after they agreed in their next message.{note}"
             ),
             "parameters": {
                 "type": "object",
@@ -124,6 +142,12 @@ def _schema(name: str, noun: str, id_help: str) -> dict[str, Any]:
 CLEANUP_TOOL_SCHEMAS = [
     _schema(DELETE_WORKFLOWS_TOOL, "workflows", "Workflow ids, from list_workflows or this chat."),
     _schema(DELETE_DRIVE_FILES_TOOL, "Heym Drive files", "File ids, from list_files or this chat."),
+    _schema(
+        DELETE_FOLDERS_TOOL,
+        "workflow folders, with the folders and the user's own workflows inside,",
+        "Folder ids, from list_workflow_folders.",
+        note=" A folder without workflows that the user asked to delete goes right away.",
+    ),
 ]
 
 
@@ -148,6 +172,10 @@ def _size(size: int | None) -> str:
     if value < 1024 * 1024:
         return f"{value / 1024:.0f} KB"
     return f"{value / (1024 * 1024):.1f} MB"
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
 def _named(prefix: str, names: Sequence[str]) -> str:
@@ -192,10 +220,13 @@ class ChatCleanupTools:
         return cleanup_instructions(offers=self.offers)
 
     def step_label(self, name: str, args: dict[str, Any] | None = None) -> str:
-        noun = "workflows" if name == DELETE_WORKFLOWS_TOOL else "Drive files"
+        noun = _NOUNS[name]
         # Without an earlier question a "confirmed" call only asks, so the row must not say more.
         if (args or {}).get("confirmed") is True and self.asked.ids.get(name):
             return f"Deleting {noun}..."
+        if name == DELETE_FOLDERS_TOOL:
+            # It asks, or deletes a folder without workflows; the label fits both.
+            return "Folder deletion..."
         return f"Checking {noun} to delete..."
 
     @staticmethod
@@ -213,6 +244,8 @@ class ChatCleanupTools:
             return tool_error(f"Pass {ID_ARGUMENT[name]}: the ids to delete.")
         if len(ids) > MAX_CLEANUP_ITEMS:
             return tool_error(f"Delete at most {MAX_CLEANUP_ITEMS} at a time.")
+        if name == DELETE_FOLDERS_TOOL:
+            return await self._call_folders(args, ids)
         rows = await self._rows(name, _uuids(ids))
         refused = [{"id": i, "reason": NOT_FOUND} for i in ids if i not in rows]
         allowed: dict[str, Workflow | GeneratedFile] = {}
@@ -235,7 +268,12 @@ class ChatCleanupTools:
                     if item_id not in agreed
                 ]
                 return await self._delete(name, agreed, refused)
-        return await self._propose(name, args, allowed, refused)
+        items = (
+            await self._workflow_items(list(allowed.values()))
+            if name == DELETE_WORKFLOWS_TOOL
+            else await self._file_items(list(allowed.values()))
+        )
+        return self._propose(name, args, items, refused)
 
     async def _rows(
         self, name: str, ids: Sequence[uuid.UUID]
@@ -259,27 +297,22 @@ class ChatCleanupTools:
             return TURN_TARGET
         return None
 
-    async def _propose(
+    def _propose(
         self,
         name: str,
         args: dict[str, Any],
-        rows: dict[str, Workflow | GeneratedFile],
+        items: Sequence[CleanupItem],
         refused: list[dict[str, str]],
     ) -> BuildToolOutcome:
         suggested = args.get("suggested") is True
         if suggested and not self.offers:
             return tool_error(OFFERS_OFF)
-        if not rows:
+        if not items:
             return BuildToolOutcome(
                 result=json.dumps({"status": "error", "refused": refused}),
                 summary="Nothing to delete",
                 status="error",
             )
-        items = (
-            await self._workflow_items(list(rows.values()))
-            if name == DELETE_WORKFLOWS_TOOL
-            else await self._file_items(list(rows.values()))
-        )
         proposal = self.proposals.setdefault(name, CleanupProposal(tool=name))
         proposal.merge(items, question=str(args.get("question") or "").strip(), suggested=suggested)
         payload = {
@@ -322,22 +355,131 @@ class ChatCleanupTools:
                 refused.append({"id": item_id, "name": item_name, "reason": str(exc.detail)})
                 continue
             deleted.append({"id": item_id, "name": item_name})
-        payload = {
-            "status": "deleted" if deleted else "error",
-            "deleted": deleted,
-            "refused": refused,
+        return _deletion_outcome(deleted, refused)
+
+    async def _call_folders(self, args: dict[str, Any], ids: Sequence[str]) -> BuildToolOutcome:
+        """Ask about folders that hold workflows; delete the agreed ones and the empty ones."""
+        tree = await load_folder_tree(self.db, self.user.id)
+        refused: list[dict[str, Any]] = [
+            {"id": i, "reason": FOLDER_NOT_FOUND}
+            for i in ids
+            if not any(found in tree.folders for found in _uuids([i]))
+        ]
+        items: dict[uuid.UUID, CleanupItem] = {}
+        for folder_id in _outermost(tree, _uuids(ids)):
+            reason = self._folder_refusal(tree, folder_id)
+            if reason is None:
+                items[folder_id] = await self._folder_item(tree, folder_id)
+            else:
+                name = tree.folders[folder_id].name
+                refused.append({"id": str(folder_id), "name": name, "reason": reason})
+        confirmed = args.get("confirmed") is True
+        agreed = {
+            folder_id
+            for folder_id, item in items.items()
+            if confirmed and self.asked.asked_exactly(DELETE_FOLDERS_TOOL, item)
         }
-        if not deleted:
-            summary = f"Not deleted: {refused[0]['reason']}" if refused else "Nothing deleted"
-        else:
-            summary = "Deleted " + ", ".join(f'"{item["name"]}"' for item in deleted)
-            if refused:
-                summary += f" · {len(refused)} not deleted"
-        return BuildToolOutcome(
-            result=json.dumps(payload, ensure_ascii=False),
-            summary=summary[:300],
-            status="success" if deleted else "error",
+        ready = agreed | {
+            folder_id
+            for folder_id in items
+            if not tree.workflows_in(folder_id) and args.get("suggested") is not True
+        }
+        # Otherwise the whole call asks, so a step is a question or a deletion, never both.
+        if ready and (agreed or len(ready) == len(items)):
+            refused += [
+                {"id": item.id, "name": item.name, "reason": NOT_ASKED}
+                for folder_id, item in items.items()
+                if folder_id not in ready
+            ]
+            return await self._delete_folders(tree, [i for i in items if i in ready], refused)
+        return self._propose(DELETE_FOLDERS_TOOL, args, list(items.values()), refused)
+
+    def _folder_refusal(self, tree: FolderTree, folder_id: uuid.UUID) -> str | None:
+        own = _own_workflows(tree, folder_id)
+        if len(own) > MAX_FOLDER_WORKFLOWS:
+            return (
+                f"It holds {len(own)} workflows. Chat deletes a folder with at most "
+                f"{MAX_FOLDER_WORKFLOWS}; delete this one in the Workflows tab, or move "
+                "workflows out first."
+            )
+        if any(workflow.owner_id != self.user.id for workflow in own):
+            return FOLDER_FOREIGN_WORKFLOW
+        if any(workflow.kind == "dashboard_widget" for workflow in own):
+            return FOLDER_WIDGET_WORKFLOW
+        if any(workflow.id == self.target_workflow_id for workflow in own):
+            return FOLDER_TURN_TARGET
+        return None
+
+    async def _folder_item(self, tree: FolderTree, folder_id: uuid.UUID) -> CleanupItem:
+        """The folder with everything its deletion takes; `asked_exactly` compares this text."""
+        own = _own_workflows(tree, folder_id)
+        stays = [workflow for workflow in tree.workflows_in(folder_id) if workflow.shared]
+        below = len(tree.inside(folder_id)) - 1
+        details = (
+            [f"deletes {_count(len(own), 'workflow')}: {', '.join(w.name for w in own)}"]
+            if own
+            else ["deletes no workflow"]
         )
+        if below:
+            details.append(f"{_count(below, 'folder')} inside")
+        if stays:
+            details.append(_named("shared workflows stay:", [workflow.name for workflow in stays]))
+        if own:
+            ids = [workflow.id for workflow in own]
+            uses = await self._workflow_uses(ids, inside=ids)
+            shares = await self._workflow_shares(ids)
+            for prefix, names in (("used by", uses), ("shared with", shares)):
+                distinct = list(dict.fromkeys(name for i in ids for name in names[i]))
+                if distinct:
+                    details.append(_named(prefix, distinct))
+        return CleanupItem(str(folder_id), tree.folders[folder_id].name, tuple(details))
+
+    async def _delete_folders(
+        self,
+        tree: FolderTree,
+        folder_ids: Sequence[uuid.UUID],
+        refused: list[dict[str, Any]],
+    ) -> BuildToolOutcome:
+        deleted: list[dict[str, Any]] = []
+        for folder_id in folder_ids:
+            entry: dict[str, Any] = {
+                "id": str(folder_id),
+                "name": tree.folders[folder_id].name,
+                "workflows_deleted": [],
+            }
+            reason = await self._delete_folder(tree, folder_id, entry["workflows_deleted"])
+            if reason is None:
+                deleted.append(entry)
+            else:
+                refused.append({**entry, "reason": reason})
+        return _deletion_outcome(deleted, refused)
+
+    async def _delete_folder(
+        self, tree: FolderTree, folder_id: uuid.UUID, gone: list[str]
+    ) -> str | None:
+        """Delete the folder with the workflows in `tree`; the reason when it stays."""
+        own = _own_workflows(tree, folder_id)
+        for workflow in own:
+            await close_expired_reviews(self.db, workflow.id)
+            if await has_unfinished_workflow_executions(self.db, workflow.id):
+                return (
+                    f'Nothing was deleted: "{workflow.name}" has unfinished runs. Pause its '
+                    "triggers, then wait for its runs to finish."
+                )
+        try:
+            for workflow in own:
+                await delete_workflow(workflow.id, current_user=self.user, db=self.db)
+                self.deleted_workflow_ids.add(workflow.id)
+                gone.append(workflow.name)
+            emptied = await delete_emptied_folder(
+                self.db, self.user, folder_id, tree.inside(folder_id)
+            )
+            reason = None if emptied else FOLDER_CHANGED
+        except HTTPException as exc:
+            reason = str(exc.detail)
+        if reason and gone:
+            return f"Its workflows {', '.join(gone)} were deleted, the folder was not: {reason}"
+        return reason
 
     async def _workflow_items(self, workflows: Sequence[Workflow]) -> list[CleanupItem]:
         ids = [workflow.id for workflow in workflows]
@@ -380,7 +522,9 @@ class ChatCleanupTools:
             items.append(CleanupItem(str(file.id), file.filename, tuple(details)))
         return items
 
-    async def _mentions(self, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, list[str]]:
+    async def _mentions(
+        self, ids: Sequence[uuid.UUID], *, inside: Sequence[uuid.UUID] = ()
+    ) -> dict[uuid.UUID, list[str]]:
         """Names of the workflows this user can open whose nodes name one of `ids`.
 
         An id in a node is how an Execute node, an agent's sub-workflows or a file input refer
@@ -391,7 +535,7 @@ class ChatCleanupTools:
             result = await self.db.execute(
                 select(Workflow.name)
                 .where(
-                    Workflow.id != item_id,
+                    Workflow.id.not_in([item_id, *inside]),
                     workflow_access_clause(self.user.id, is_admin=False),
                     cast(Workflow.nodes, String).contains(str(item_id)),
                 )
@@ -400,13 +544,19 @@ class ChatCleanupTools:
             found[item_id] = [str(name) for name in result.scalars().all()]
         return found
 
-    async def _workflow_uses(self, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, list[str]]:
-        """Where each workflow is used; other people's pages, boards and alerts stay unnamed."""
-        uses = await self._mentions(ids)
+    async def _workflow_uses(
+        self, ids: Sequence[uuid.UUID], *, inside: Sequence[uuid.UUID] = ()
+    ) -> dict[uuid.UUID, list[str]]:
+        """Where each workflow is used; other people's pages, boards and alerts stay unnamed.
+
+        Workflows in `inside` are deleted together with these, so they do not count as uses.
+        """
+        uses = await self._mentions(ids, inside=inside)
         errors = await self.db.execute(
             select(Workflow.error_workflow_id, Workflow.name)
             .where(
                 Workflow.error_workflow_id.in_(ids),
+                Workflow.id.not_in(list(inside)),
                 workflow_access_clause(self.user.id, is_admin=False),
             )
             .order_by(Workflow.name)
@@ -537,6 +687,9 @@ class ChatCleanupTools:
     async def _waiting(self) -> dict[str, list[tuple[str, str]]]:
         waiting: dict[str, list[tuple[str, str]]] = {}
         for tool, ids in self.asked.ids.items():
+            if tool == DELETE_FOLDERS_TOOL:
+                waiting[tool] = await self._waiting_folders(ids)
+                continue
             rows = await self._rows(tool, _uuids(sorted(ids)))
             waiting[tool] = [
                 (item_id, _name(row))
@@ -544,6 +697,55 @@ class ChatCleanupTools:
                 if self.asked.asked_about(tool, item_id, _name(row))
             ]
         return waiting
+
+    async def _waiting_folders(self, ids: Iterable[str]) -> list[tuple[str, str]]:
+        tree = await load_folder_tree(self.db, self.user.id)
+        items = [
+            await self._folder_item(tree, folder_id)
+            for folder_id in _uuids(sorted(ids))
+            if folder_id in tree.folders
+        ]
+        return [
+            (item.id, item.name)
+            for item in items
+            if self.asked.asked_exactly(DELETE_FOLDERS_TOOL, item)
+        ]
+
+
+def _own_workflows(tree: FolderTree, folder_id: uuid.UUID) -> list[FiledWorkflow]:
+    """The workflows that go with the folder."""
+    return [workflow for workflow in tree.workflows_in(folder_id) if not workflow.shared]
+
+
+def _outermost(tree: FolderTree, folder_ids: Sequence[uuid.UUID]) -> list[uuid.UUID]:
+    """The known folders among these that are not inside another one of them."""
+    known = [folder_id for folder_id in folder_ids if folder_id in tree.folders]
+    return [
+        folder_id
+        for folder_id in known
+        if not any(other != folder_id and folder_id in tree.inside(other) for other in known)
+    ]
+
+
+def _deletion_outcome(
+    deleted: Sequence[dict[str, Any]], refused: Sequence[dict[str, Any]]
+) -> BuildToolOutcome:
+    payload = {
+        "status": "deleted" if deleted else "error",
+        "deleted": list(deleted),
+        "refused": list(refused),
+    }
+    if not deleted:
+        summary = f"Not deleted: {refused[0]['reason']}" if refused else "Nothing deleted"
+    else:
+        summary = "Deleted " + ", ".join(f'"{item["name"]}"' for item in deleted)
+        if refused:
+            summary += f" · {len(refused)} not deleted"
+    return BuildToolOutcome(
+        result=json.dumps(payload, ensure_ascii=False),
+        summary=summary[:300],
+        status="success" if deleted else "error",
+    )
 
 
 def _name(row: Workflow | GeneratedFile) -> str:
