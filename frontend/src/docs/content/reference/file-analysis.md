@@ -16,7 +16,7 @@ The sandbox has pandas, openpyxl, xlrd, pdfplumber, pypdf, python-docx, Pillow, 
 
 ## Tools
 
-The model works with three tools, plus three more in Chat:
+The model works with three tools, plus four more in Chat:
 
 | Tool | What it does |
 |------|--------------|
@@ -25,6 +25,7 @@ The model works with three tools, plus three more in Chat:
 | `run_python` | Runs Python on the files it names and returns what the code prints |
 | `create_file` | Chat only: makes a PDF, Word, Excel, CSV, Markdown, HTML or text file and saves it to Drive |
 | `load_url` | Chat only: opens a web page in a browser and reads all of its visible text |
+| `browse_web` | Chat only: does a task on a website in a browser you can watch, takes screenshots, and downloads images and files to Drive |
 | `clear_workspace` | Chat only: deletes the conversation's working folder |
 
 `inspect_file` reads only what a summary needs:
@@ -80,6 +81,21 @@ Ask for a change and Chat writes the file again under the same name. The new ver
 
 Give Chat an address and it reads the page with `load_url`: a browser opens the page, waits for it to load, and returns its title and all of its visible text, so pages built with JavaScript are read too. Chat sees the first 20,000 characters; the whole page is kept in the conversation's working folder, so "now turn that page into a PDF" makes the file from the full text without sending it through the model again. A link to a file, such as a PDF, is not read this way: download it and attach it instead.
 
+### Using a website
+
+When a page has to be used and not only read, Chat calls `browse_web`: "open example.com, scroll to the pricing table and send me a screenshot", "search this catalogue for running shoes under 100 euros", "find the images on this page and download the first one". A browser opens the page and the model you picked for the chat works through the task one action at a time: it opens links, clicks, types, chooses from lists, scrolls, goes back, takes screenshots and downloads files. No workflow is needed for a task you want done once.
+
+You can watch it. While the step runs, Heym shows the browser under it with a new picture about once a second and a mouse pointer that shows where it clicks. The button in its corner shows the browser over the whole screen; **Escape** brings you back. Heym Work opens the same view in the panel on the right, in Chat and in Spaces, with every step and its time under the picture. **Stop** closes the browser at once. The view belongs to the running step and is not stored; screenshots and downloads are saved to Drive with the source **Chat** and appear in the reply.
+
+- **Downloads**: it saves an image, a linked file or what a download button gives, up to 25 MB for one file, 10 files and 60 MB in all. It saves only what your task asks for: a download that a page starts by itself is dropped, and programs, installers and scripts are never saved. In a team conversation, such as a Space in Heym Work, files and screenshots start shared with the team.
+- **Sites**: it opens the site you name and the sites its pages link to. It does not go to other services to get at a page.
+- **Forms**: Chat fills in ordinary forms and sends one only when your message asks for it. Otherwise it stops at the filled form, shows you a screenshot and asks. If you then say yes, it opens the page and fills the form in again.
+- **Passwords and payment**: it never types passwords, one-time codes or card details, and it does not solve CAPTCHAs. When a page needs one of them, it stops and tells you.
+- **Sign-in**: every task starts in a fresh browser that is signed in nowhere, and nothing is kept when it closes.
+- **Limits**: one task takes up to 30 actions and 4 minutes, with up to 5 screenshots. When actions keep failing, it stops and tells you what is missing.
+
+MCP and A2A clients can use it too. They get the answer, the screenshots and the files, without the live view.
+
 A conversation keeps its working folder between messages, so a follow-up such as "now add a column for Q4" starts from the results already computed. The folder is deleted when you delete the conversation, when you ask Chat to clear it, or after 30 days without use. Your Drive files stay where they are.
 
 ## In workflows
@@ -111,12 +127,13 @@ Read large files in chunks or with `nrows` and `usecols`, and save intermediate 
 - File contents are treated as data. Instructions written inside a file are not followed.
 - `create_file` renders documents inside the sandbox too. The renderer loads no web address and no file outside the session's folders, so text in a document cannot reach the network or the server's files.
 - `load_url` refuses loopback, private, link-local and cloud metadata addresses before a browser starts, as the [HTTP node](../nodes/http-node.md) does; `HEYM_HTTP_ALLOW_PRIVATE_URLS=true` allows internal addresses on a trusted self-hosted instance. The check covers the address Chat is given. Pages the browser is redirected to afterwards are not checked, so a hosted instance should also limit the browser sandbox's network, as for the [Playwright node](../nodes/playwright-node.md). Page text is treated as data, every page read is recorded in the audit log (host and path, without the query string), and the browser runs in the same throwaway sandbox as the Playwright node.
+- `browse_web` checks every connection the browser makes, not only the first address: redirects, page scripts, images and WebSockets go through a proxy inside the sandbox that refuses private, loopback, link-local and metadata addresses. Downloads take the same way. `HEYM_HTTP_ALLOW_PRIVATE_URLS=true` lifts this on a trusted instance. The model that uses the page sees only the task and the page, never your conversation, files, memory or credentials, so text on a page has nothing to extract. The rules for forms, passwords, card numbers, sites and files are enforced in code, not by the prompt. Each task is recorded in the audit log with host and path, and only people who can open the conversation can load its live view.
 
 An Agent reads the contents of the files it receives. When the same agent also reads outside input (mail, chat, webhooks) and has tools that send data out, a crafted message could make it share those contents. Keep those agents narrow, or add a [human review](./human-in-the-loop.md) step before anything is sent.
 
 ## Requirements
 
-File analysis needs a sandbox backend on the Heym instance (Docker, or [Kubernetes](../getting-started/running-and-deployment.md#kubernetes)), like the Code node. `load_url` uses the Playwright node's browser sandbox. Runs that read Drive files run on the main instance of a [cluster](./cluster.md).
+File analysis needs a sandbox backend on the Heym instance (Docker, or [Kubernetes](../getting-started/running-and-deployment.md#kubernetes)), like the Code node. `load_url` and `browse_web` use the Playwright node's browser sandbox. An operator can limit how many browsers run at once with `HEYM_CHAT_BROWSER_MAX_SESSIONS` (default 4) or turn `browse_web` off with `HEYM_CHAT_BROWSER_ENABLED=false`. Runs that read Drive files run on the main instance of a [cluster](./cluster.md).
 
 ## Related
 

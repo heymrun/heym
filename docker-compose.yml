@@ -96,6 +96,9 @@ services:
       # Sibling sandbox images follow HEYM_BACKEND_IMAGE, so repointing the
       # backend does not leave them chasing a tag this deployment never built.
       HEYM_PLAYWRIGHT_SANDBOX_IMAGE: ${HEYM_PLAYWRIGHT_SANDBOX_IMAGE:-${HEYM_BACKEND_IMAGE:-heym-backend:local}}
+      # Chat's browse_web tool: a browser per task in the Playwright sandbox above.
+      HEYM_CHAT_BROWSER_ENABLED: ${HEYM_CHAT_BROWSER_ENABLED:-true}
+      HEYM_CHAT_BROWSER_MAX_SESSIONS: ${HEYM_CHAT_BROWSER_MAX_SESSIONS:-4}
       # Codex node: run Codex CLI in a dedicated sibling runner container so
       # bubblewrap sandboxing works inside Docker without exposing backend secrets.
       HEYM_CODEX_CLI_COMMAND: ${HEYM_CODEX_CLI_COMMAND:-/usr/local/bin/heym-codex-docker}

@@ -55,6 +55,7 @@ You can also start a conversation from the chat box on the [Workflows tab](./wor
 - **Live run status** – Ask what is running right now and Chat answers with the count, the workflow names, how long each run has been going, which node it is on, and a link straight to the live run
 - **Run context chips** – **Ask AI** in [Execution History](../reference/execution-history.md#ask-ai) opens a new conversation with the selected workflow run attached as chips. See [Asking About a Run](#asking-about-a-run)
 - **Files** – Attach up to 10 files at once: PDFs, spreadsheets, DOCX, CSV or JSON files, images, or plain text files of any name. You can also name a file already in Drive. Each file is stored in your [Drive](../reference/drive.md) and Chat opens it in an isolated sandbox: it inspects the structure first and reads only the part your question needs, so large files never fill the context. Chat also makes files for you (PDF, Word, Excel, CSV) and reads web pages you give it. See [Working with Files](#working-with-files)
+- **Websites** – Ask Chat to use a public website: open a page, scroll, search, fill in a form, take a screenshot, or download an image or a file to Drive. The browser shows under the running step with a pointer, so you see where it clicks. See [Using a Website](#using-a-website)
 
 ## Using Chat from an MCP Client
 
@@ -151,6 +152,14 @@ Ask for a file and Chat makes it with `create_file`: "turn these two photos into
 Each conversation keeps a working folder, so follow-ups reuse what was already read and computed. It is deleted when you delete the conversation, when you ask Chat to clear it, or after 30 days without use.
 
 When you ask Chat to build a workflow around a file, it inspects the real file first so the workflow uses the right sheet, column and page names, then tests the workflow with that file.
+
+## Using a Website
+
+"Open example.com, scroll down and send me a screenshot" starts a browser that Chat works with step by step, using the model you picked. The step shows what the browser does: its address, a new picture about once a second, and a pointer with a ring on every click. The button in the corner of the view shows it over the whole screen. The view closes with the browser; screenshots stay in the reply and in your Drive.
+
+"Find the images on this page and download the first one" works the same way: Chat lists the images, saves the one you asked for to Drive and links it in the reply, without building a workflow. It saves only what you ask for, and never programs or installers.
+
+Chat fills in ordinary forms and sends one only when your message asks for it. It never types passwords, one-time codes or card details, does not solve CAPTCHAs, and starts every task signed out. Private and internal addresses are refused. To only read a page, Chat uses `load_url`, which is faster. See [File Analysis](../reference/file-analysis.md#using-a-website) for the limits and the safety rules.
 
 ## Managing Kanban Tasks
 

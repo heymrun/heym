@@ -1,0 +1,349 @@
+"""What ``browse_web`` must refuse whatever a page or the model says, checked in real Chromium.
+
+A page the browser visits can talk to the model, so these rules cannot live in the prompt: no
+connection to a private network by any route, no secrets typed, and no form sent that the user did
+not ask to send.
+"""
+
+import http.server
+import json
+import os
+import socket
+import threading
+import uuid
+from base64 import b64decode
+from collections.abc import Callable
+from types import SimpleNamespace
+from typing import Any
+from unittest import IsolatedAsyncioTestCase, SkipTest
+from unittest.mock import patch
+
+from app.api import chat_browser
+from app.api.chat_browser import ChatBrowserTools
+from app.services.chat_browser.driver import clean_row, is_card_number
+from app.services.chat_browser.session import BrowserSession, BrowserUnavailableError
+
+PRIVATE_URLS = (
+    "http://127.0.0.1:10105/docs",
+    "localhost:6543",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://10.0.0.5/admin?token=secret",
+    "http://[::1]/",
+    "file:///etc/passwd",
+)
+
+_PAGES = {
+    "/contact": """<title>Contact</title><form method=post action=/sent>
+        <label>Name <input name=name></label><button>Send message</button></form>
+        <button aria-expanded=false>Menu</button>""",
+    # Changing the address without loading a page must not lift the send rule.
+    "/script-form": """<title>Script form</title><input aria-label=Email>
+        <div role=button onclick="fetch('/sent', {method: 'POST', body: 'x'})">Submit it</div>
+        <a href="#" onclick="fetch('/sent', {method: 'POST', body: 'y'})">Go now</a>
+        <script>document.querySelector('input').addEventListener('input',
+          () => history.pushState({}, '', '/somewhere'))</script>""",
+    "/sign-in": """<title>Sign in</title><form method=post action=/sent>
+        <input aria-label=User name=user><input type=password aria-label=Secret>
+        <input autocomplete=one-time-code aria-label=Code>
+        <input autocomplete=cc-number aria-label=Card></form>""",
+    "/search-form": """<title>Search</title><form role=search action=/found>
+        <input name=q aria-label=Search></form>""",
+    "/found": "<title>Found</title>",
+    "/links": """<title>Links</title><a href="/found" target=_blank>New tab</a>
+        <a href="#plans">Plans</a><p id=plans>Plans</p>""",
+    # What can be saved: two pictures, files behind links and a button, and what looks like one.
+    "/files": """<title>Files</title><header><img src=/logo.svg alt=Logo></header>
+        <div style="width:200px;height:90px;background-image:url(/photo.png?big)"></div>
+        <img src=/photo.png alt="Second photo" style="margin-top:2000px"><img src=/photo.png>
+        <a href=/report>Report</a> <a href=/found>A page</a> <a href=/huge>Huge</a>
+        <button onclick="const a = document.createElement('a'); a.download = 'made.csv';
+          a.href = window.URL.createObjectURL(new Blob(['a,b'])); a.click()">Export</button>
+        <button onclick="document.title = 'pressed'">Nothing</button>""",
+    # WebRTC sends UDP, which no HTTP proxy sees. A page may look for it in a window of its own.
+    "/calls": """<title>0</title><iframe></iframe>
+        <button onclick="call(window.open('about:blank'))">Pop up</button><script>
+        async function call(target) {
+          const link = new target.RTCPeerConnection(
+            { iceServers: [{ urls: 'stun:127.0.0.1:' + location.search.slice(1) }] });
+          link.createDataChannel('x');
+          await link.setLocalDescription(await link.createOffer());
+          document.title = Number(document.title) + 1;
+        }
+        const added = document.createElement('iframe');
+        document.body.append(added);
+        for (const target of [window, frames[0], added.contentWindow]) call(target);
+        const later = document.createElement('iframe');
+        later.srcdoc = 'x';
+        later.onload = () => call(later.contentWindow);
+        document.body.append(later);</script>""",
+}
+
+
+_FILES = {
+    "/logo.svg": (
+        "image/svg+xml",
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>',
+    ),
+    "/photo.png": (
+        "image/png",
+        b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5E"
+            "rkJggg=="
+        ),
+    ),
+    "/report": ("text/csv", b"a,b"),
+}
+
+
+class _Site(http.server.BaseHTTPRequestHandler):
+    requests: list[str] = []
+    # Megabytes of the file that never ends.
+    sent = 0
+
+    def do_GET(self) -> None:  # noqa: N802
+        self.requests.append(f"GET {self.path}")
+        path = self.path.split("?")[0]
+        if path == "/huge":
+            self._send_forever()
+            return
+        body = _FILES[path][1] if path in _FILES else _PAGES.get(path, "<title>?</title>").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", _FILES[path][0] if path in _FILES else "text/html")
+        if path == "/report":
+            name = "attachment; filename=\"x.csv\"; filename*=UTF-8''Bericht%20%C3%BC.csv"
+            self.send_header("Content-Disposition", name)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_forever(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.end_headers()
+        try:
+            for _ in range(200):
+                self.wfile.write(b"0" * 1024 * 1024)
+                _Site.sent += 1
+        except OSError:
+            self.close_connection = True
+
+    def do_POST(self) -> None:  # noqa: N802
+        self.requests.append(f"POST {self.path}")
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *_args: object) -> None:
+        return None
+
+
+class BeforeTheBrowserTests(IsolatedAsyncioTestCase):
+    async def test_private_start_addresses_never_start_a_browser(self) -> None:
+        user = SimpleNamespace(id=uuid.uuid4(), email="a@example.com")
+        tools = ChatBrowserTools(
+            user=user, conversation_id=uuid.uuid4(), client=None, model="m", provider="p"
+        )
+        for url in PRIVATE_URLS:
+            with (
+                self.subTest(url=url),
+                patch.object(chat_browser, "BrowserSession") as browser,
+                patch.object(chat_browser, "audit") as audit,
+            ):
+                outcome = await tools.call("browse_web", {"url": url, "task": "Read it"})
+                self.assertEqual(outcome.status, "error")
+                browser.assert_not_called()
+                self.assertEqual(audit.call_args.kwargs["outcome"], "denied")
+                self.assertNotIn("secret", json.dumps(audit.call_args.kwargs, default=str))
+
+    def test_card_numbers(self) -> None:
+        for text in ("4111 1111 1111 1111", "5555-5555-5555-4444", "378282246310005"):
+            self.assertTrue(is_card_number(text), text)
+        for text in ("4111 1111 1111 1112", "+49 30 1234567", "order 4111111111111111", ""):
+            self.assertFalse(is_card_number(text), text)
+
+    def test_a_tampered_page_script_cannot_add_fields(self) -> None:
+        row = clean_row(
+            {"name": "a\nb" * 200, "ref": 9, "evil": "x", "options": "no", "checked": 1}
+        )
+        self.assertEqual(set(row), {"name", "checked"})
+        self.assertLessEqual(len(row["name"]), 120)
+        self.assertEqual(clean_row("nonsense"), {})
+
+
+class RealBrowserTests(IsolatedAsyncioTestCase):
+    """Skipped where Chromium is not installed, as in the backend CI job."""
+
+    async def asyncSetUp(self) -> None:
+        _Site.requests = []
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Site)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.port = server.server_address[1]
+        self.site = f"http://127.0.0.1:{self.port}"
+        patcher = patch.dict(os.environ, {"HEYM_PLAYWRIGHT_SANDBOX": "subprocess"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def _browser(self, *, allow_private: bool, send_form: bool = False) -> BrowserSession:
+        browser = BrowserSession(send_form=send_form, deadline_seconds=60)
+        browser._config["allow_private"] = allow_private
+        try:
+            await browser.__aenter__()
+        except BrowserUnavailableError as exc:
+            raise SkipTest("Chromium cannot be started here") from exc
+        self.addAsyncCleanup(browser.__aexit__, None, None, None)
+        return browser
+
+    async def _open(self, browser: BrowserSession, path: str) -> Callable[[str], int]:
+        """Open a page of the site; returns a lookup of its controls by name."""
+        opened = await browser.run("open", url=f"{self.site}{path}")
+        self.assertTrue(opened["ok"], opened)
+        view = await browser.run("observe")
+
+        def ref(name: str) -> int:
+            return next(row["ref"] for row in view["elements"] if name in row["name"])
+
+        return ref
+
+    def _posts(self) -> list[str]:
+        return [request for request in _Site.requests if request.startswith("POST")]
+
+    async def _reason(self, browser: BrowserSession, action: str, **arguments: Any) -> str:
+        answer = await browser.run(action, **arguments)
+        self.assertFalse(answer["ok"], answer)
+        return answer["reason"]
+
+    async def test_no_route_reaches_a_private_address(self) -> None:
+        browser = await self._browser(allow_private=False)
+        for url in (
+            f"{self.site}/x",
+            f"http://localhost:{self.port}/x",
+            f"http://[::1]:{self.port}/x",
+            f"http://2130706433:{self.port}/x",
+            "http://169.254.169.254/latest/",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(await self._reason(browser, "open", url=url), "private")
+        self.assertFalse((await browser.run("open", url="file:///etc/passwd"))["ok"])
+        self.assertEqual(_Site.requests, [])
+
+    async def test_a_download_reaches_no_private_address_either(self) -> None:
+        """Downloads are fetched outside the page, so they need the proxy's check of their own."""
+        browser = await self._browser(allow_private=False)
+        for url in (f"{self.site}/photo.png", f"http://[::1]:{self.port}/report"):
+            with self.subTest(url=url):
+                self.assertEqual(await self._reason(browser, "download", url=url), "private")
+        self.assertFalse((await browser.run("download", url="file:///etc/passwd"))["ok"])
+        self.assertEqual(_Site.requests, [])
+
+    async def test_images_are_listed_and_files_are_saved_only_when_asked(self) -> None:
+        browser = await self._browser(allow_private=True)
+        ref = await self._open(browser, "/files")
+        images = (await browser.run("observe"))["images"]
+        self.assertEqual(
+            [(row.get("name", ""), row["to"].removeprefix(self.site)) for row in images],
+            [("Logo", "/logo.svg"), ("", "/photo.png?big"), ("Second photo", "/photo.png")],
+        )
+        self.assertEqual((images[0]["area"], images[2]["off_screen"]), ("header", True))
+
+        for number, name, kind, data in (
+            (images[0]["ref"], "logo.svg", "image/svg+xml", _FILES["/logo.svg"][1]),
+            (images[1]["ref"], "photo.png", "image/png", _FILES["/photo.png"][1]),
+            (ref("Report"), "Bericht \u00fc.csv", "text/csv", b"a,b"),
+            (ref("Export"), "made.csv", "", b"a,b"),
+        ):
+            with self.subTest(file=name):
+                file = await browser.run("download", ref=number)
+                self.assertTrue(file["ok"], file)
+                self.assertEqual(
+                    (file["name"], file["kind"], b64decode(file["file"])), (name, kind, data)
+                )
+
+        for name, problem in (
+            ("Export", "Use `download`"),
+            ("A page", None),
+        ):
+            answer = await browser.run("click", ref=ref(name))
+            self.assertEqual(answer["ok"], problem is None, answer)
+            if problem:
+                self.assertIn(problem, answer["error"])
+
+    async def test_what_is_not_a_file_or_never_ends_is_not_saved(self) -> None:
+        browser = await self._browser(allow_private=True)
+        ref = await self._open(browser, "/files")
+        page = await browser.run("download", ref=ref("A page"))
+        self.assertIn("a web page, not a file", page["error"])
+        _Site.sent = 0
+        huge = await browser.run("download", ref=ref("Huge"))
+        self.assertIn("larger than 25 MB", huge["error"])
+        self.assertLess(_Site.sent, 60)
+        # The limit is gone with the download.
+        self.assertTrue((await browser.run("open", url=f"{self.site}/found"))["ok"])
+
+    async def test_webrtc_does_not_go_around_the_proxy(self) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.setblocking(False)
+            browser = await self._browser(allow_private=True)
+            ref = await self._open(browser, f"/calls?{listener.getsockname()[1]}")
+            self.assertTrue((await browser.run("click", ref=ref("Pop up")))["ok"])
+            await browser.run("wait", seconds=2)
+            await browser.run("back")
+            # Every window had its turn, so the silence below means something.
+            self.assertEqual((await browser.run("observe"))["title"], "5")
+            with self.assertRaises(BlockingIOError):
+                listener.recvfrom(2_048)
+
+    async def test_a_filled_form_is_not_sent_unasked(self) -> None:
+        browser = await self._browser(allow_private=True)
+        ref = await self._open(browser, "/contact")
+        await browser.run("type", ref=ref("Name"), text="Ada")
+        self.assertEqual(await self._reason(browser, "click", ref=ref("Send")), "send")
+        self.assertEqual(await self._reason(browser, "press", key="Enter"), "send")
+        typed = await self._reason(browser, "type", ref=ref("Name"), text="Ada", enter=True)
+        self.assertEqual(typed, "send")
+        self.assertTrue((await browser.run("click", ref=ref("Menu")))["ok"])
+        ref = await self._open(browser, "/script-form")
+        await browser.run("type", ref=ref("Email"), text="a@example.com")
+        for name in ("Submit it", "Go now"):
+            self.assertEqual(await self._reason(browser, "click", ref=ref(name)), "send")
+        self.assertEqual(self._posts(), [])
+
+    async def test_a_form_the_user_asked_to_send_is_sent_and_search_needs_no_question(self) -> None:
+        browser = await self._browser(allow_private=True, send_form=True)
+        ref = await self._open(browser, "/contact")
+        await browser.run("type", ref=ref("Name"), text="Ada")
+        self.assertTrue((await browser.run("click", ref=ref("Send")))["ok"])
+        self.assertEqual(self._posts(), ["POST /sent"])
+        browser = await self._browser(allow_private=True)
+        ref = await self._open(browser, "/search-form")
+        answer = await browser.run("type", ref=ref("Search"), text="lamp", enter=True)
+        self.assertTrue(answer["ok"], answer)
+        self.assertIn("GET /found?q=lamp", _Site.requests)
+
+    async def test_back_leaves_a_new_tab_and_a_section(self) -> None:
+        browser = await self._browser(allow_private=True)
+        ref = await self._open(browser, "/links")
+        for name, there in (("New tab", "/found"), ("Plans", "/links#plans")):
+            with self.subTest(link=name):
+                await browser.run("click", ref=ref(name))
+                self.assertTrue((await browser.run("observe"))["url"].endswith(there))
+                self.assertTrue((await browser.run("back"))["ok"])
+                view = await browser.run("observe")
+                self.assertTrue(view["url"].endswith("/links"), view["url"])
+
+    async def test_secrets_are_never_typed(self) -> None:
+        browser = await self._browser(allow_private=True, send_form=True)
+        ref = await self._open(browser, "/sign-in")
+        for name, text in (
+            ("Secret", "hunter2"),
+            ("Code", "123456"),
+            ("Card", "1"),
+            ("User", "4111 1111 1111 1111"),
+        ):
+            with self.subTest(field=name):
+                self.assertEqual(
+                    await self._reason(browser, "type", ref=ref(name), text=text), "secret"
+                )
+        self.assertTrue((await browser.run("type", ref=ref("User"), text="ada"))["ok"])

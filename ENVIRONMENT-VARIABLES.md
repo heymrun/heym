@@ -176,6 +176,15 @@ The Playwright node's **Run Code** mode (`playwrightCode`) is off by default. Wh
 | `HEYM_PLAYWRIGHT_SANDBOX_IMAGE` | Sibling runner image. Compose defaults to `HEYM_BACKEND_IMAGE`; GHCR release image defaults to `ghcr.io/heymrun/heym:<version>`. Empty falls back to `HEYM_CODEX_DOCKER_IMAGE`, then container inspect. | — |
 | `HEYM_PLAYWRIGHT_SANDBOX_PYTHON` | Interpreter inside the sibling image. Empty auto-detects `/app/backend/.venv/bin/python` (GHCR) or `/app/.venv/bin/python` (Compose). | auto |
 
+## Chat browser
+
+Chat's `browse_web` tool does a task on a website in a browser the user can watch. It runs in the Playwright sandbox above (`HEYM_PLAYWRIGHT_SANDBOX` and its image), and one browser stays open for the length of a task, up to about 4 minutes. Every connection is limited to public addresses unless `HEYM_HTTP_ALLOW_PRIVATE_URLS=true`.
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `HEYM_CHAT_BROWSER_ENABLED` | Offer `browse_web` in Chat. `false` removes the tool; reading pages with `load_url` stays. | `true` |
+| `HEYM_CHAT_BROWSER_MAX_SESSIONS` | Browsers open at the same time on this instance. A further request is told to try again later. | `4` |
+
 ## Agent Python tool sandbox
 
 | Variable | Description | Default |

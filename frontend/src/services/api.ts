@@ -220,6 +220,7 @@ import type {
   ToolCallTerminalStatus,
   WorkflowPreview,
 } from "@/types/chat";
+import { parseBrowserEvent } from "@/lib/chatBrowser";
 import { parseChatWidgetChange } from "@/lib/chatWidgetChange";
 import { parseEvalSuiteSaved } from "@/lib/evalSuitePreview";
 import { postResultStream } from "@/services/resultStream";
@@ -4322,6 +4323,10 @@ export const chatApi = {
     await api.post(`/chats/${conversationId}/queue/${itemId}/send-now`);
   },
 
+  /** Where the newest picture of a `browse_web` run is, for an `<img>`; the session cookie opens it. */
+  browserFrameUrl: (id: string, runId: string): string =>
+    `${API_URL}/api/chats/${encodeURIComponent(id)}/browser/${encodeURIComponent(runId)}/frame`,
+
   cancelStream: async (id: string): Promise<void> => {
     await api.post(`/chats/${id}/cancel`);
   },
@@ -4400,6 +4405,10 @@ export const chatApi = {
             typeof parsed.message === "string"
           ) {
             onLive?.({ type: "tool_progress", id: parsed.id, message: parsed.message });
+          }
+          else if (["browser_frame", "browser_step", "browser_closed"].includes(parsed.type)) {
+            const event = parseBrowserEvent(parsed);
+            if (event) onLive?.(event);
           }
           else if (parsed.type === "assistant_done") {
             onAssistantDone?.({

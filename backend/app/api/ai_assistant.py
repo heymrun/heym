@@ -248,6 +248,7 @@ from app.services.workflow_run_history_tool import get_workflow_run_history
 from app.services.workflow_save import WorkflowSnapshot, add_workflow_version
 
 if TYPE_CHECKING:
+    from app.api.chat_browser import ChatBrowserTools
     from app.api.chat_build import ChatBuildSession
     from app.api.chat_files import ChatFileTools
 
@@ -3734,6 +3735,7 @@ async def stream_dashboard_chat(
     build: "ChatBuildSession | None" = None,
     files: "ChatFileTools | None" = None,
     work: "ChatWorkTools | None" = None,
+    browser: "ChatBrowserTools | None" = None,
     repeat_guard: EarlierReply | None = None,
     team_id: uuid.UUID | None = None,
 ) -> AsyncGenerator[str, None]:
@@ -3742,6 +3744,7 @@ async def stream_dashboard_chat(
     With `build`, the turn may save, test-run and finish workflows (chat build mode).
     With `files`, it may open Drive files in the file sandbox.
     With `work`, it may ask the linked Heym Work.
+    With `browser`, it may do tasks on websites in a browser the user watches.
     With `repeat_guard`, a regenerated reply whose earlier version took actions is offered
     read-only tools only, and any other call it makes is refused without running.
     With `team_id`, the conversation is that team's, and a workflow the turn creates starts
@@ -3846,6 +3849,8 @@ async def stream_dashboard_chat(
             tools = [*tools, *files.schemas()]
         if work is not None:
             tools = [*tools, *work.schemas()]
+        if browser is not None:
+            tools = [*tools, *browser.schemas()]
         if repeat_guard is not None:
             tools = repeat_guard.filter_tools(tools)
         return {
@@ -4160,6 +4165,8 @@ async def stream_dashboard_chat(
                     if files is not None and files.handles(name)
                     else work
                     if work is not None and work.handles(name)
+                    else browser
+                    if browser is not None and browser.handles(name)
                     else None
                 )
                 if args_error is not None:

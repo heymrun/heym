@@ -21,6 +21,7 @@ import type { Message, WorkflowPreview } from "@/types/chat";
 import ChatAnnotateLayer from "@/components/Chat/ChatAnnotateLayer.vue";
 import ChatAnnotationQuotes from "@/components/Chat/ChatAnnotationQuotes.vue";
 import ChatAnnotationTray from "@/components/Chat/ChatAnnotationTray.vue";
+import ChatBrowserView from "@/components/Chat/ChatBrowserView.vue";
 import ChatToolCall from "@/components/Chat/ChatToolCall.vue";
 import ChatBubbleResizer from "@/components/Chat/ChatBubbleResizer.vue";
 import ChatContextBadge from "@/components/Chat/ChatContextBadge.vue";
@@ -60,6 +61,7 @@ import {
   type ChatContextItem,
   type ExtractedChatContext,
 } from "@/lib/chatContext";
+import { isBrowserLive } from "@/lib/chatBrowser";
 import { editableMessage, editedMessageContent } from "@/lib/chatMessageEdit";
 import { vCodeCopy } from "@/lib/codeCopy";
 import { estimateTokens } from "@/lib/contextEstimator";
@@ -391,7 +393,12 @@ watch(messages, () => {
 });
 
 watch(
-  () => [streamState.value.content, streamState.value.draft, streamState.value.progress],
+  () => [
+    streamState.value.content,
+    streamState.value.draft,
+    streamState.value.progress,
+    streamState.value.toolCalls.filter((call) => call.browser).length,
+  ],
   () => {
     if (!isThisConvStreaming.value) return;
     void followMessages();
@@ -1407,7 +1414,11 @@ onUnmounted(() => {
             <div
               :class="[
                 'min-w-0 rounded-2xl rounded-tl-sm px-4 py-2.5 text-sm leading-relaxed bg-muted text-foreground break-words',
-                streamState.workflowPreview ? 'w-[min(92%,920px)] max-w-[920px]' : 'max-w-[88%] sm:max-w-[72%]',
+                streamState.workflowPreview
+                  ? 'w-[min(92%,920px)] max-w-[920px]'
+                  : streamState.toolCalls.some((call) => call.browser)
+                    ? 'w-[min(92%,44rem)]'
+                    : 'max-w-[88%] sm:max-w-[72%]',
               ]"
             >
               <div
@@ -1428,6 +1439,12 @@ onUnmounted(() => {
                   />
                   <!-- eslint-enable vue/no-v-html -->
                   <ChatToolCall :tool-call="tc" />
+                  <ChatBrowserView
+                    v-if="tc.browser && chatStore.activeConversation"
+                    :view="tc.browser"
+                    :frame-url="chatApi.browserFrameUrl(chatStore.activeConversation.id, tc.browser.runId)"
+                    :live="isBrowserLive(tc)"
+                  />
                 </template>
               </div>
               <!-- eslint-disable vue/no-v-html -->

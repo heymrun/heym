@@ -20,14 +20,27 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
     releaseId: "2026.42",
     publishedAt: new Date("2026-12-07T12:00:00Z"),
-    headline: "Partial workflow edits and AI Fix, Prompt Suite imports, knowledge bases in clarification cards, regenerated replies, suggested prompts, and files and web pages in Chat",
+    headline: "A browser in Chat you can watch, partial workflow edits and AI Fix, Prompt Suite imports, regenerated replies, suggested prompts, and files and web pages in Chat",
     releaseTour: {
       label: "New in Heym",
       introTitle: "New in this release",
-      introDescription: "Fix a failed run with one click, change parts of a large workflow without rewriting it, import past runs into Prompt Suites, choose or create a vector store while planning a RAG request, regenerate a reply, take the suggested next message, and have Chat make files and read web pages.",
-      sectionOrder: ["assistant-changes", "prompt-history", "clarify-knowledge-bases", "chat-regenerate-next-prompt", "chat-files-and-pages"],
+      introDescription: "Watch Chat work on a website, fix a failed run with one click, change parts of a large workflow without rewriting it, import past runs into Prompt Suites, regenerate a reply, take the suggested next message, and have Chat make files and read web pages.",
+      sectionOrder: ["chat-browse-web", "assistant-changes", "prompt-history", "chat-regenerate-next-prompt", "chat-files-and-pages"],
     },
     sections: [{
+      id: "chat-browse-web",
+      title: "Watch Chat use a website",
+      blocks: [{
+        type: "prose",
+        markdown: "Ask Chat to do something on a public website: open a page, scroll, search, filter, fill in a form, take a screenshot, or download an image or a file. While it works, the browser shows under the step with a pointer, so you see where it clicks, and one button shows it full screen. Screenshots and downloads are saved to Drive and appear in the reply, without a workflow. Chat sends a form only when your message asks for it, and it never types passwords or payment details.",
+      }],
+      tour: {
+        description: "Give Chat a task on a public website and watch it work, with a pointer that shows every click.",
+        useCases: ["Take a screenshot of a pricing page", "Download the first image on a page to Drive", "Fill in a contact form and check it before it is sent"],
+        tourVisual: "chat-browse-web",
+        docTarget: { categoryId: "reference", slug: "file-analysis", title: "File Analysis" },
+      },
+    }, {
       id: "assistant-changes",
       title: "Fix and edit only what needs to change",
       blocks: [{
@@ -52,19 +65,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Save a tricky support question", "Check a prompt change against past replies", "Review cases that used tools"],
         tourVisual: "prompt-history",
         docTarget: { categoryId: "tabs", slug: "evals-tab", title: "Evals" },
-      },
-    }, {
-      id: "clarify-knowledge-bases",
-      title: "Choose a knowledge base",
-      blocks: [{
-        type: "prose",
-        markdown: "Heym Chat, AI Builder and Heym Work Chat offer accessible knowledge bases when a RAG request needs a source. **Create Vector Store** opens the same form as the Vector Stores or Knowledge page. Saving selects the new store in the clarification card so you can submit your answers and continue. AI Assistant replies also use tighter spacing between paragraphs and list items.",
-      }],
-      tour: {
-        description: "Choose an existing knowledge base or create one from the clarification card.",
-        useCases: ["Point a RAG workflow at the company handbook", "Choose a shared store for a policy question", "Create a vector store while planning a new workflow"],
-        tourVisual: "clarify-knowledge-bases",
-        docTarget: { categoryId: "tabs", slug: "vectorstores-tab", title: "Vector Stores" },
       },
     }, {
       id: "chat-regenerate-next-prompt",

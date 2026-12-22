@@ -1,5 +1,7 @@
 import type { ChatLiveEvent, ToolCall } from "@/types/chat";
 
+import { applyBrowserEvent } from "@/lib/chatBrowser";
+
 /** What a running chat turn shows before its answer: the text being written and a progress line. */
 export interface ChatLiveState {
   draft: string;
@@ -8,7 +10,7 @@ export interface ChatLiveState {
   toolCalls: ToolCall[];
 }
 
-/** The live state after one `draft`, `progress` or `tool_progress` event. */
+/** The live state after one `draft`, `progress`, `tool_progress` or browser event. */
 export function applyChatLiveEvent<T extends ChatLiveState>(state: T, event: ChatLiveEvent): T {
   if (event.type === "draft") {
     // Each model round writes a new draft; text from an earlier round was its narration.
@@ -17,6 +19,9 @@ export function applyChatLiveEvent<T extends ChatLiveState>(state: T, event: Cha
   }
   if (event.type === "progress") {
     return { ...state, progress: event.message || null };
+  }
+  if (event.type !== "tool_progress") {
+    return { ...state, toolCalls: applyBrowserEvent(state.toolCalls, event) };
   }
   return {
     ...state,
