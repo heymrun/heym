@@ -1,5 +1,6 @@
 """Checking a model's JSON reply before a node accepts it."""
 
+import json
 import unittest
 
 from app.services.json_output import (
@@ -36,8 +37,6 @@ class TestParsing(unittest.TestCase):
         self.assertEqual(check.text, GOOD)
 
     def test_a_json_string_holding_json_is_accepted_like_the_node_does(self) -> None:
-        import json
-
         check = check_json_output(json.dumps(GOOD), RESPONSE_FORMAT)
         self.assertTrue(check.ok)
         self.assertEqual(check.text, GOOD)
@@ -62,8 +61,6 @@ class TestParsing(unittest.TestCase):
         self.assertFalse(check_json_output(reply, RESPONSE_FORMAT).ok)
 
     def test_a_fenced_reply_with_a_code_block_in_a_string_value_passes(self) -> None:
-        import json
-
         code_value = "Example:\n```python\nprint(1)\n```"
         payload = json.dumps({"email_address": code_value, "consumed": False})
         check = check_json_output(f"```json\n{payload}\n```", RESPONSE_FORMAT)
@@ -72,8 +69,6 @@ class TestParsing(unittest.TestCase):
         self.assertEqual(json.loads(check.text)["email_address"], code_value)
 
     def test_two_fenced_blocks_and_truncated_fenced_replies_stay_untouched(self) -> None:
-        import json
-
         code_value = "Example:\n```python\nprint(1)\n```"
         nested_payload = json.dumps({"email_address": code_value, "consumed": False})
         two_blocks_with_nested = f"```json\n{{}}\n```\n\n```json\n{nested_payload}\n```"
@@ -121,8 +116,6 @@ class TestSchema(unittest.TestCase):
         self.assertTrue(check.ok)
 
     def test_a_reply_that_is_the_schema_itself_is_rejected(self) -> None:
-        import json
-
         check = check_json_output(json.dumps(SCHEMA), RESPONSE_FORMAT)
         self.assertFalse(check.ok)
         self.assertIn("schema", check.error or "")
