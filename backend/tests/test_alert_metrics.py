@@ -302,10 +302,10 @@ class TestTokenCostHandler(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(observation.observed_value, 0.0)
         self.assertIn("mystery-model", observation.context["unpriced_models"])
 
-    async def test_system_scope_with_no_workflows_still_counts_user_spend(self):
-        """LLM calls outside a workflow carry workflow_id NULL and must still count."""
+    async def test_empty_scope_short_circuits_without_querying(self):
+        """Without a workflow there is no workflow spend; Chat calls must not stand in for it."""
         db = MagicMock()
-        db.execute = AsyncMock(side_effect=[_rows_result([("gpt-5", 10, 10, 20, None)])])
+        db.execute = AsyncMock()
         config = parse_alert_config(
             "token_cost",
             {"window_minutes": 60, "metric": "total_tokens", "threshold": 1},
@@ -313,5 +313,6 @@ class TestTokenCostHandler(unittest.IsolatedAsyncioTestCase):
         observation = await token_cost.evaluate(
             _ctx(db, config, workflow_ids=[], window_minutes=60)
         )
-        self.assertEqual(observation.observed_value, 20.0)
-        db.execute.assert_awaited_once()
+        self.assertEqual(observation.observed_value, 0.0)
+        self.assertFalse(observation.breached)
+        db.execute.assert_not_awaited()
