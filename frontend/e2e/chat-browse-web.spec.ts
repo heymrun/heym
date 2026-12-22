@@ -6,6 +6,9 @@ const CONVERSATION_ID = "11111111-1111-4111-8111-111111111151";
 const CREDENTIAL_ID = "22222222-2222-4222-8222-222222222251";
 const REPLY_ID = "33333333-3333-4333-8333-333333333351";
 const RUN_ID = "0b9f3a52-6c1d-4e8f-9a77-2d5c1e4b8f60";
+const FIRST = "55555555-5555-4555-8555-555555555551";
+const LATE = "55555555-5555-4555-8555-555555555553";
+const SECOND = "55555555-5555-4555-8555-555555555552";
 const FILE_ID = "0b7e2c1a-5f4d-4c3b-9a2e-1d0c9b8a7f6e";
 const STAMP = "2026-12-22T10:00:00Z";
 const ANSWER = `Here are the plans.\n\n![example.com.png](/api/files/${FILE_ID}/download)`;
@@ -38,7 +41,27 @@ async function push(page: Page, events: StreamEvent[]): Promise<void> {
   await page.evaluate((sent) => window.browseStream.emit(sent), events);
 }
 
-async function openRunningChat(page: Page): Promise<{ frames: string[]; finish: () => void; browserGone: () => void }> {
+function question(id: string, user_id: string, status: string, day = "Wed 23"): StreamEvent {
+  return {
+    type: "browser_question", run_id: RUN_ID, question_id: id, user_id, status,
+    url: "https://example.com/book?ref=1", button: "Book demo", message_id: REPLY_ID,
+    fields: [
+      { name: "Work email", value: "ada@example.com" },
+      { name: "Day", value: day },
+      { name: "What would you like to see?", value: "Agents in production.\nHow approvals work." },
+    ],
+  };
+}
+
+interface RunningChat {
+  userId: string;
+  frames: string[];
+  decisions: Record<string, unknown>[];
+  finish: () => void;
+  browserGone: () => void;
+}
+
+async function openRunningChat(page: Page): Promise<RunningChat> {
   await prepareAuthenticatedPage(page);
   const site = await page.context().newPage();
   await site.setViewportSize({ width: 1280, height: 720 });
@@ -47,6 +70,7 @@ async function openRunningChat(page: Page): Promise<{ frames: string[]; finish: 
   await site.close();
 
   const frames: string[] = [];
+  const decisions: Record<string, unknown>[] = [];
   let running = true;
   let gone = false;
   const messages: Record<string, unknown>[] = [
@@ -87,6 +111,10 @@ async function openRunningChat(page: Page): Promise<{ frames: string[]; finish: 
     if (path.endsWith("/frame")) {
       frames.push(path);
       await (gone ? route.fulfill({ status: 404, json: { detail: "No browser is running" } }) : route.fulfill({ contentType: "image/jpeg", body: jpeg }));
+    } else if (path.endsWith(`/browser/${RUN_ID}/decision`)) {
+      decisions.push(route.request().postDataJSON());
+      const late = decisions.at(-1)?.question_id === LATE;
+      await (late ? route.fulfill({ status: 409, json: { detail: "The browser is no longer waiting for this answer." } }) : route.fulfill({ status: 204 }));
     } else if (path === "/api/chats") {
       await route.fulfill({ json: { conversations: [conversation()] } });
     } else if (path === `/api/chats/${CONVERSATION_ID}`) {
@@ -101,8 +129,11 @@ async function openRunningChat(page: Page): Promise<{ frames: string[]; finish: 
   });
   await page.goto(`/chats/${CONVERSATION_ID}`);
   await expect(page.getByText("Open example.com and find the plans")).toBeVisible();
+  const me = (await (await page.request.get("/api/auth/me")).json()) as { id: string };
   return {
+    userId: me.id,
     frames,
+    decisions,
     browserGone: () => { gone = true; },
     finish: () => {
       running = false;
@@ -185,6 +216,96 @@ test("the browser opens full screen, stays live there, and Escape closes only th
   await expect(full).toHaveCount(0);
   await expect(open).toBeFocused();
   await expect(view.getByText("Live", { exact: true })).toBeVisible();
+});
+
+test("the browser asks before it sends a form, takes a change, and asks again", async ({ page }, testInfo) => {
+  const chat = await openRunningChat(page);
+  const view = page.getByTestId("chat-browser-view");
+  await expect.poll(async () => {
+    await push(page, [started, frame(1), step(3, "Waiting for approval"), question(FIRST, chat.userId, "waiting")]);
+    return view.count();
+  }).toBe(1);
+  const card = view.getByTestId("chat-browser-approval");
+  await expect(card.getByRole("heading", { name: "Send this to example.com?" })).toBeVisible();
+  await expect(card.getByText("Wed 23")).toBeVisible();
+  await expect(card.getByText("“Book demo”")).toBeVisible();
+  await expect(view.getByText("Paused", { exact: true })).toBeVisible();
+  // The question is what the user came for: it is in view without scrolling.
+  await expect(card.getByRole("button", { name: "Approve and send" })).toBeInViewport();
+  await expect(page.getByText("Preparing response...")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("approval.png") });
+
+  await card.getByRole("button", { name: "Request changes" }).click();
+  const note = card.getByLabel("What should change?");
+  await expect(note).toBeFocused();
+  await expect(card.getByRole("button", { name: "Send changes" })).toBeInViewport({ ratio: 1 });
+  await expect(card.getByRole("button", { name: "Send changes" })).toBeDisabled();
+  await note.fill("Choose Thursday instead");
+  await page.screenshot({ path: testInfo.outputPath("approval-change.png") });
+  await note.press("Enter");
+  await expect.poll(() => chat.decisions).toEqual([
+    { question_id: FIRST, decision: "changed", note: "Choose Thursday instead" },
+  ]);
+  await expect(card.getByRole("button", { name: "Send changes" })).toBeDisabled();
+  await push(page, [question(FIRST, chat.userId, "changed")]);
+  await expect(view.getByText("Changes requested. You will be asked again before it is sent.")).toBeVisible();
+  await expect(view.getByText("Live", { exact: true })).toBeVisible();
+
+  await push(page, [frame(2), question(SECOND, chat.userId, "waiting", "Thu 24")]);
+  await expect(card.getByText("Thu 24")).toBeVisible();
+  await view.getByRole("button", { name: "Show the browser full screen" }).click();
+  const full = page.getByRole("dialog", { name: "The browser, full screen" });
+  const approve = full.getByRole("button", { name: "Approve and send" });
+  await expect(approve).toBeVisible();
+  await expect(full.getByRole("img", { name: /The browser on/ })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("approval-full-screen.png") });
+  // Tab reaches the buttons and stays inside.
+  await page.keyboard.press("Shift+Tab");
+  await expect(full.getByRole("button", { name: "Don't send" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(full.getByRole("button", { name: "Close full screen" })).toBeFocused();
+  await approve.click();
+  await expect.poll(() => chat.decisions.at(-1)).toEqual({ question_id: SECOND, decision: "approved", note: "" });
+  await push(page, [question(SECOND, chat.userId, "approved")]);
+  await expect(full.getByTestId("chat-browser-approval-settled")).toHaveText("Approved");
+  await page.keyboard.press("Escape");
+  await expect(view.getByTestId("chat-browser-approval-settled")).toHaveText("Approved");
+  expect(chat.decisions).toHaveLength(2);
+});
+
+test("a button in a browser agent's account is asked about by its name", async ({ page }) => {
+  const chat = await openRunningChat(page);
+  const view = page.getByTestId("chat-browser-view");
+  const act = (status: string): StreamEvent => ({ ...question(FIRST, chat.userId, status), button: "Delete order", fields: [] });
+  await expect.poll(async () => {
+    await push(page, [started, frame(1), act("waiting")]);
+    return view.count();
+  }).toBe(1);
+  const card = view.getByRole("region", { name: "Approve the button before it is pressed" });
+  await expect(card.getByRole("heading", { name: "Press “Delete order” on example.com?" })).toBeVisible();
+  await expect(card.getByText(/form/i)).toHaveCount(0);
+  await card.getByRole("button", { name: "Don't press" }).click();
+  await expect.poll(() => chat.decisions).toEqual([{ question_id: FIRST, decision: "declined", note: "" }]);
+  await push(page, [act("declined")]);
+  await expect(view.getByText("Not approved. The button was not pressed.")).toBeVisible();
+});
+
+test("a late answer says so, and somebody else's browser has no buttons", async ({ page }) => {
+  const chat = await openRunningChat(page);
+  const card = page.getByTestId("chat-browser-approval");
+  await expect.poll(async () => {
+    await push(page, [started, frame(1), question(LATE, chat.userId, "waiting")]);
+    return card.count();
+  }).toBe(1);
+  await card.getByRole("button", { name: "Don't send" }).click();
+  await expect(card.getByRole("alert")).toHaveText("The browser is no longer waiting for this answer.");
+  await expect(card.getByRole("button", { name: "Don't send" })).toBeEnabled();
+
+  await push(page, [question(SECOND, "66666666-6666-4666-8666-666666666651", "waiting", "Thu 24")]);
+  await expect(card.getByText("until the person who asked for this decides")).toBeVisible();
+  await expect(card.getByRole("button")).toHaveCount(0);
+  await push(page, [{ type: "browser_closed", run_id: RUN_ID, message_id: REPLY_ID }]);
+  await expect(card).toHaveCount(0);
 });
 
 test("a replayed turn shows no empty frame for a browser that closed before", async ({ page }) => {

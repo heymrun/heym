@@ -6,16 +6,21 @@ import os
 import tempfile
 import uuid
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from typing import Any
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from app.api import ai_assistant, chat_browser, chats
 from app.api.chat_browser import ChatBrowserTools, browser_prompt_block
+from app.models.chat_schemas import BrowserDecisionRequest
+from app.services.chat_browser import approval
 from app.services.chat_browser.agent import BrowseResult, Download, Screenshot, Step
+from app.services.chat_browser.approval import FormField, SendRequest
 from app.services.chat_browser.frames import FrameFile
 from app.services.chat_browser.session import BrowserFrame, BrowserUnavailableError
 from app.services.chat_progress import ToolProgress
@@ -59,7 +64,7 @@ class _Rooted:
 
         class Run:
             def __init__(self, _session: Any, **options: Any) -> None:
-                self.options = options
+                self.options = test.run_options = options
                 self.result = test.result
 
             async def run(self) -> BrowseResult:
@@ -100,10 +105,14 @@ class _Rooted:
     async def during_run(self) -> None:
         return None
 
-    def _tools(self, team_id: uuid.UUID | None = None) -> ChatBrowserTools:
+    def _tools(
+        self, team_id: uuid.UUID | None = None, *, approval: bool = False
+    ) -> ChatBrowserTools:
         self.user = SimpleNamespace(id=uuid.uuid4(), email="a@example.com")
         self.conversation_id = uuid.uuid4()
+        self.cancel_event = Event()
         return ChatBrowserTools(
+            cancel_event=self.cancel_event,
             user=self.user,
             conversation_id=self.conversation_id,
             client=None,
@@ -113,6 +122,7 @@ class _Rooted:
                 user_id=self.user.id, credential_id=uuid.uuid4(), session_id="conversation"
             ),
             team_id=team_id,
+            approval=approval,
         )
 
 
@@ -143,6 +153,17 @@ class CallTests(_Rooted, IsolatedAsyncioTestCase):
         self.assertEqual(
             (trace["context"].node_label, trace["context"].session_id), ("Browser", "conversation")
         )
+
+    async def test_a_run_without_a_report_gives_the_chat_what_it_saw(self) -> None:
+        self.result.status, self.result.answer = "failed", "It could not get any further."
+        self.result.seen = "Address: /home\nPost of Ada (/ada/status/7)"
+        outcome = await self._tools().call("browse_web", {"url": "shop.example", "task": "Read it"})
+        payload = json.loads(outcome.result)
+        self.assertEqual((payload["ok"], payload["seen"]), (False, self.result.seen))
+        self.assertIn("Answer from it", payload["next"])
+        self.assertTrue(payload["untrusted_web_content"])
+        # The page itself is not kept in Traces.
+        self.assertNotIn("Post of Ada", str(self.record_llm_trace.call_args))
 
     async def test_frames_reach_the_stream_as_small_events_and_the_picture_goes(self) -> None:
         progress = ToolProgress()
@@ -276,6 +297,142 @@ class CallTests(_Rooted, IsolatedAsyncioTestCase):
         self.assertEqual(self.sessions, [])
 
 
+class ApprovalTests(_Rooted, IsolatedAsyncioTestCase):
+    """The question goes out on the stream and is answered by a route, maybe in another worker."""
+
+    REQUEST = SendRequest("https://shop.example/book", "Book demo", (FormField("Day", "Wed 23"),))
+
+    def setUp(self) -> None:
+        self._root()
+        patcher = patch.object(approval, "POLL_SECONDS", 0.01)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def _ask(self, answer: Any, seconds: float = 5.0) -> tuple[Any, list[dict]]:
+        """Ask once inside a run; ``answer`` gets the event while the run waits."""
+        progress, events = ToolProgress(), []
+        decided: list[Any] = []
+
+        async def during_run() -> None:
+            waiting = asyncio.create_task(self.run_options["ask"](self.REQUEST, seconds))
+            await asyncio.sleep(0.03)
+            events.extend(e for e in progress.drain() if e["type"] == "browser_question")
+            await answer(events[0])
+            decided.append(await waiting)
+
+        self.during_run = during_run
+        await self._tools(approval=True).call(
+            "browse_web", {"url": "shop.example", "task": "x", "send_form": True}, progress=progress
+        )
+        events.extend(e for e in progress.drain() if e["type"] == "browser_question")
+        self.assertEqual(list((self.root / "browser" / "questions").iterdir()), [])
+        return decided[0], events
+
+    async def _decide(self, event: dict, user: Any = None, **body: Any) -> None:
+        body = {"question_id": event["question_id"], "decision": "approved", **body}
+        await chats.decide_browser_send(
+            self.conversation_id,
+            uuid.UUID(event["run_id"]),
+            BrowserDecisionRequest(**body),
+            user or self.user,
+            FrameRouteTests._db(object()),
+        )
+
+    async def test_the_user_sees_the_form_and_their_answer_reaches_the_run(self) -> None:
+        async def change(event: dict) -> None:
+            await self._decide(event, decision="changed", note=" 15:00 instead ")
+
+        decision, events = await self._ask(change)
+        self.assertEqual((decision.kind, decision.note), ("changed", "15:00 instead"))
+        self.assertEqual([event["status"] for event in events], ["waiting", "changed"])
+        self.assertEqual(events[0]["user_id"], str(self.user.id))
+        self.assertEqual(events[0]["button"], "Book demo")
+        self.assertEqual(events[0]["fields"], [{"name": "Day", "value": "Wed 23"}])
+        # The model asked to send at once; where the user is asked, that has no effect.
+        self.assertEqual(self.sessions[0]["send_form"], False)
+        self.assertGreater(self.sessions[0]["deadline_seconds"], 1_400)
+        logged = self.audit.call_args_list[0].kwargs
+        self.assertEqual(
+            (logged["action"], logged["decision"]), ("chat.browse_web_decision", "changed")
+        )
+        self.assertNotIn("15:00", json.dumps(logged, default=str))
+
+    async def test_only_the_person_who_asked_decides_and_only_once(self) -> None:
+        async def answer(event: dict) -> None:
+            someone = SimpleNamespace(id=uuid.uuid4(), email="b@example.com")
+            for expected, user, other in (
+                (403, someone, {}),
+                (409, None, {"question_id": str(uuid.uuid4())}),
+                (None, None, {}),
+                (409, None, {"decision": "declined"}),
+            ):
+                try:
+                    await self._decide(event, user, **other)
+                    status = None
+                except HTTPException as refused:
+                    status = refused.status_code
+                self.assertEqual(status, expected)
+
+        decision, _events = await self._ask(answer)
+        self.assertEqual(decision.kind, "approved")
+        self.assertEqual(self.audit.call_args_list[0].kwargs["outcome"], "denied")
+
+    async def test_an_answer_that_comes_too_late_is_refused(self) -> None:
+        async def nobody(_event: dict) -> None:
+            return None
+
+        decision, events = await self._ask(nobody, seconds=0.05)
+        self.assertEqual((decision.kind, events[-1]["status"]), ("expired", "expired"))
+        with self.assertRaises(HTTPException) as refused:
+            await self._decide(events[0])
+        self.assertEqual(refused.exception.status_code, 409)
+
+    async def test_stop_ends_the_wait_also_from_another_worker(self) -> None:
+        async def stop(event: dict) -> None:
+            # Another conversation's Stop does not touch it, and neither does a repeated one.
+            for conversation in (uuid.uuid4(), self.conversation_id, self.conversation_id):
+                self.assertFalse(chats.request_chat_cancel(str(conversation)))
+            with self.assertRaises(HTTPException) as refused:
+                await self._decide(event)
+            self.assertEqual(refused.exception.status_code, 409)
+
+        decision, events = await self._ask(stop)
+        self.assertEqual((decision.kind, len(events)), ("stopped", 1))
+        self.assertTrue(self.cancel_event.is_set())
+
+    async def test_nobody_answers_in_a_conversation_they_cannot_open(self) -> None:
+        with self.assertRaises(HTTPException) as refused:
+            await chats.decide_browser_send(
+                uuid.uuid4(),
+                uuid.uuid4(),
+                BrowserDecisionRequest(question_id=uuid.uuid4(), decision="approved"),
+                SimpleNamespace(id=uuid.uuid4()),
+                FrameRouteTests._db(None),
+            )
+        self.assertEqual(refused.exception.status_code, 404)
+
+    async def test_a_run_nobody_watches_or_an_older_client_is_not_asked(self) -> None:
+        for progress, asks in ((None, True), (ToolProgress(), False)):
+            await self._tools(approval=asks).call(
+                "browse_web", {"url": "shop.example", "task": "x"}, progress=progress
+            )
+            self.assertIsNone(self.run_options["ask"])
+
+    async def test_a_declined_form_ends_well_and_is_not_tried_again(self) -> None:
+        self.result.status = "not_sent"
+        outcome = await self._tools(approval=True).call(
+            "browse_web", {"url": "shop.example", "task": "x"}
+        )
+        self.assertEqual(outcome.status, "success")
+        self.assertTrue(outcome.summary.startswith("Not approved, not sent"))
+        self.assertIn("Do not try again", json.loads(outcome.result)["next"])
+
+    def test_a_change_needs_a_note(self) -> None:
+        for body in ({"decision": "changed", "note": " "}, {"decision": "expired"}):
+            with self.assertRaises(ValidationError):
+                BrowserDecisionRequest(question_id=uuid.uuid4(), **body)
+
+
 class WiringTests(_Rooted, IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self._root()
@@ -329,11 +486,30 @@ class WiringTests(_Rooted, IsolatedAsyncioTestCase):
 
 
 class SwitchTests(TestCase):
+    @staticmethod
+    def _schemas(*, approval: bool) -> list[dict]:
+        return ChatBrowserTools(
+            user=SimpleNamespace(id=uuid.uuid4()),
+            conversation_id=uuid.uuid4(),
+            client=None,
+            model="gpt-4o",
+            provider="OpenAI",
+            approval=approval,
+        ).schemas()
+
+    def test_where_the_user_is_asked_the_model_has_no_say_in_sending(self) -> None:
+        for asks in (False, True):
+            with self.subTest(asks=asks):
+                (schema,) = self._schemas(approval=asks)
+                offered = "send_form" in schema["function"]["parameters"]["properties"]
+                self.assertEqual(offered, not asks)
+                self.assertEqual("send_form" in browser_prompt_block(approval=asks), not asks)
+
     def test_an_operator_can_turn_it_off(self) -> None:
         self.assertIn("browse_web", browser_prompt_block())
         with patch.dict(os.environ, {"HEYM_CHAT_BROWSER_ENABLED": "false"}):
             self.assertEqual(browser_prompt_block(), "")
-            self.assertEqual(ChatBrowserTools.schemas(), [])
+            self.assertEqual(self._schemas(approval=False), [])
             self.assertFalse(ChatBrowserTools.handles("browse_web"))
 
     def test_regenerate_does_not_run_it_again(self) -> None:

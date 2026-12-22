@@ -5,6 +5,7 @@ import { Check, KeyRound, Pencil } from "lucide-vue-next";
 import type { ClarifyCredentialRef } from "@/types/clarify";
 import type { Credential } from "@/types/credential";
 
+import BrowserCookieGuide from "@/components/Credentials/BrowserCookieGuide.vue";
 import Button from "@/components/ui/Button.vue";
 import { credentialsPortKey, usePort } from "@/ports";
 import { CREDENTIAL_TYPE_LABELS } from "@/types/credential";
@@ -15,6 +16,8 @@ const props = defineProps<{
   editId?: string;
   saved?: ClarifyCredentialRef;
   disabled?: boolean;
+  /** Who will use a browser agent set up here, said before it is. */
+  browserAgentNote?: string;
 }>();
 
 const emit = defineEmits<{ (e: "saved", credential: Credential): void }>();
@@ -30,7 +33,12 @@ const loadError = ref("");
 
 const ready = computed((): boolean => !!dialogComponent.value && (!props.editId || !!editing.value));
 
+const needsCookies = computed(
+  (): boolean => !props.saved && !props.disabled && (props.create ?? editing.value)?.type === "browser_session",
+);
+
 const buttonLabel = computed((): string => {
+  if (props.create?.type === "browser_session") return "Set up the browser agent…";
   if (props.create) return `Create ${CREDENTIAL_TYPE_LABELS[props.create.type]} credential…`;
   return editing.value ? `Update ${editing.value.name}…` : "Update credential…";
 });
@@ -60,6 +68,18 @@ function onSaved(credential: Credential): void {
 
 <template>
   <div class="flex flex-wrap items-center gap-2">
+    <div
+      v-if="needsCookies"
+      class="mb-1 w-full"
+    >
+      <BrowserCookieGuide />
+      <p
+        v-if="props.create && props.browserAgentNote"
+        class="mt-2 text-xs text-muted-foreground"
+      >
+        {{ props.browserAgentNote }}
+      </p>
+    </div>
     <Button
       type="button"
       variant="outline"

@@ -30,7 +30,12 @@ from app.api.ai_assistant import (
     resolve_model_binding,
     stream_dashboard_chat,
 )
-from app.api.chat_browser import ChatBrowserTools, browser_prompt_block
+from app.api.chat_browser import (
+    ChatBrowserTools,
+    browser_agents_block,
+    browser_prompt_block,
+    decide_send,
+)
 from app.api.chat_build import ChatBuildSession
 from app.api.chat_files import ChatFileTools
 from app.api.chat_knowledge_bases import (
@@ -52,6 +57,7 @@ from app.db.models import (
 )
 from app.db.session import async_session_maker
 from app.models.chat_schemas import (
+    BrowserDecisionRequest,
     ChatProjectRename,
     ContextSummaryResponse,
     ConversationCreate,
@@ -88,6 +94,7 @@ from app.services.chat_access import (
     conversation_delete_clause,
 )
 from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS, stored_attachments
+from app.services.chat_browser.approval import stop_questions
 from app.services.chat_browser.frames import read_frame
 from app.services.chat_build_mode import BuildRequest
 from app.services.chat_cleanup import AskedReply, saved_workflow_ids
@@ -217,6 +224,8 @@ class ChatTurn:
     # Off for A2A and the Heym node: an unasked cleanup question would leave a finished task
     # waiting for an answer.
     offer_cleanup: bool = True
+    # The client can show and answer the browser's question before a form is sent.
+    browser_approval: bool = False
 
 
 @dataclass(frozen=True)
@@ -509,8 +518,10 @@ def request_chat_cancel(conv_id: str) -> bool:
 
     Sets the cooperative cancel Event (checked at tool boundaries) AND cancels the
     asyncio task so an in-flight LLM/tool `await` is interrupted right away instead of
-    finishing the current request first.
+    finishing the current request first. A browser that waits for its user is stopped in
+    whichever worker it runs: it would wait for minutes.
     """
+    stop_questions(conv_id)
     found = False
     event = _cancel_events.get(conv_id)
     if event is not None:
@@ -857,7 +868,8 @@ async def _run_chat_turn(
                 credential_mode=turn.credential_mode,
                 allow_knowledge_base_creation=turn.build is not None and not turn.build.skill_only,
                 build_reference=build.reference() if build is not None else "",
-                file_rules=files.instructions() + browser_prompt_block(),
+                file_rules=files.instructions()
+                + browser_prompt_block(approval=turn.browser_approval),
                 conversation_instructions=(
                     (conversation_row.instructions or "") if conversation_row else ""
                 ),
@@ -872,6 +884,11 @@ async def _run_chat_turn(
             if turn.credential_form is not None:
                 forms_block = await turn.credential_form.conversation_forms_prompt()
                 parts = replace(parts, full_system_prompt=parts.full_system_prompt + forms_block)
+            agents_block = await browser_agents_block(
+                db, user.id, turn.content, called_only=team_id is not None
+            )
+            if agents_block:
+                parts = replace(parts, full_system_prompt=parts.full_system_prompt + agents_block)
             workspace_block = await asyncio.to_thread(files.workspace_block)
             if workspace_block:
                 parts = replace(
@@ -937,6 +954,7 @@ async def _run_chat_turn(
                     cancel_event=cancel_event,
                     trace_context=trace_context,
                     team_id=team_id,
+                    approval=turn.browser_approval,
                 ),
                 repeat_guard=earlier,
                 team_id=team_id,
@@ -1214,6 +1232,7 @@ async def _dequeue_next_turn(conv_id: str, item_id: uuid.UUID | None = None) -> 
             attachments=queued_attachments,
             build=queued_build,
             author_id=item.author_user_id,
+            browser_approval=item.browser_approval,
         )
         queued_item_id = item.id
         await db.delete(item)
@@ -1267,6 +1286,7 @@ async def _process_chat(
     public_base_url: str,
     build: BuildRequest | None = None,
     regenerate_of: uuid.UUID | None = None,
+    browser_approval: bool = False,
 ) -> None:
     """Background coroutine: streams assistant replies and drains queued messages.
 
@@ -1284,6 +1304,7 @@ async def _process_chat(
         attachments=attachments,
         build=build,
         regenerate_of=regenerate_of,
+        browser_approval=browser_approval,
     )
 
     last_turn: ChatTurn | None = None
@@ -2359,6 +2380,7 @@ async def send_message(
             allow_build=build is not None and not build.skill_only,
             allow_skill_write=build is not None and build.skill_only,
             build_target_workflow_id=build.target_workflow_id if build is not None else None,
+            browser_approval=body.browser_approval,
             author_user_id=current_user.id,
             created_at=queued_at,
             updated_at=queued_at,
@@ -2453,6 +2475,7 @@ async def send_message(
             attachments=attachments_data,
             public_base_url=public_base_url,
             build=build,
+            browser_approval=body.browser_approval,
         )
     )
     _chat_tasks[conv_id_str] = task
@@ -2562,6 +2585,7 @@ async def regenerate_reply(
             public_base_url=build_public_base_url(http_request),
             build=build,
             regenerate_of=reply.id,
+            browser_approval=body.browser_approval,
         )
     )
     _chat_tasks[conv_id_str] = task
@@ -2856,6 +2880,23 @@ async def browser_frame(
         media_type="image/jpeg",
         headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
     )
+
+
+@router.post("/{conversation_id}/browser/{run_id}/decision", status_code=status.HTTP_204_NO_CONTENT)
+async def decide_browser_send(
+    conversation_id: uuid.UUID,
+    run_id: uuid.UUID,
+    body: BrowserDecisionRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Approve, change or decline the form a running `browse_web` waits with.
+
+    The browser goes on where it paused. Only the user whose message started it can answer, and the
+    first answer counts: a later one gets 409.
+    """
+    await _get_conversation_or_404(conversation_id, current_user.id, db)
+    await asyncio.to_thread(decide_send, current_user, conversation_id, run_id, body)
 
 
 @router.patch("/{conversation_id}/read", status_code=status.HTTP_204_NO_CONTENT)

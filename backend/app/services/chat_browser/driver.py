@@ -11,9 +11,15 @@ Two rules live here rather than in the prompt, because a page can talk to the mo
 * The browser reaches the network only through ``EgressProxy``, which checks and pins every
   connection it opens, so redirects, subresources and page scripts are covered too.
 * Secrets are never typed, and a filled form is sent only when the run was started with
-  ``send_form``.
+  ``send_form`` or the user approved the form as it is filled in now (the ``send`` command). Choices
+  in a form, such as a day in a calendar, are free: while one is pressed, a request that would send
+  the form is held back.
 
 A file is downloaded only by the ``download`` action. One that a page starts by itself is dropped.
+
+A browser agent starts with ``cookies`` in its configuration and is signed in with them. It reports
+them whenever they change, and a button that acts in the user's account, such as "Delete", waits for
+the user like a filled-in form.
 """
 
 import asyncio
@@ -28,20 +34,26 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import unquote, unquote_to_bytes, urlsplit
+from urllib.parse import unquote, unquote_plus, unquote_to_bytes, urlsplit
 
 from .egress import NOT_FOUND, PRIVATE, UNREACHABLE, EgressProxy
 from .page_scripts import (
+    ACTS_JS,
     BLOB_JS,
-    BUTTON_JS,
     COLLECT_JS,
+    FIELDS_JS,
+    FOCUSED_JS,
     FORM_JS,
     HOSTS_JS,
     IMAGES_JS,
     IN_FORM_JS,
+    NAME_JS,
     PAGE_JS,
+    PRESS_JS,
+    READ_JS,
     SAME_DOCUMENT_JS,
     SAME_FORM_JS,
+    SCROLL_TO_END_JS,
     SEARCH_JS,
     SECRET_JS,
     SOURCE_JS,
@@ -52,7 +64,7 @@ FRAME_SECONDS = 1.0
 FRAME_QUALITY = 55
 MAX_ELEMENTS = 120
 MAX_IMAGES = 30
-MAX_TEXT_CHARS = 6_000
+MAX_TEXT_CHARS = 8_000
 MAX_READ_CHARS = 15_000
 MAX_TYPED_CHARS = 5_000
 MAX_SCREENSHOT_HEIGHT = 12_000
@@ -61,7 +73,7 @@ MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
 # What else a page loads while a file comes in, and the overhead of TLS.
 _DOWNLOAD_MARGIN = 10 * 1024 * 1024
 MAX_PAGES = 5
-_VIEW_NUMBERS = ("scroll_y", "page_height", "view_height", "total_chars")
+_VIEW_NUMBERS = ("scroll_y", "page_height", "view_height", "total_chars", "chars_above")
 KEYS = frozenset(
     "Enter Tab Escape Backspace ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End".split()
 )
@@ -79,6 +91,22 @@ SECRET_MESSAGES = {
 SEND_MESSAGE = (
     "Not pressed: this would send the form, and the user has not asked for it to be sent. "
     "Finish now with status needs_confirmation."
+)
+HELD_MESSAGE = (
+    "This would have sent the form, so what it sent was held back: the user has not asked for it to "
+    "be sent. Finish now with status needs_confirmation."
+)
+ACT_MESSAGE = (
+    "Not pressed: this would act in the user's account, and they have not asked for it. Finish now "
+    "with status needs_confirmation."
+)
+# Actions that leave the page as it is; a press is still watched while they run.
+_LOOKING = frozenset("observe read screenshot scroll wait form send cookies".split())
+# Requests that measure a visit. One that carries typed text counts as sending all the same.
+_TELEMETRY = re.compile(
+    r"(?:^|[/._-])(?:cdn-cgi|_vercel|collect|analytics|telemetry|metrics|beacon|rum|sentry|envelope"
+    r"|insights|ingest|tracking|pixel)(?:[/._-]|$)",
+    re.IGNORECASE,
 )
 TOO_LARGE = (
     f"The file is larger than {MAX_DOWNLOAD_BYTES // 1024 // 1024} MB, the most that can be saved."
@@ -125,11 +153,18 @@ def clean_row(row: Any) -> dict[str, Any]:
         for key in ("role", "name", "type", "value", "to", "size", "area")
         if row.get(key)
     }
+    if len(cleaned.get("to", "")) == 120:
+        # An address that was cut leads nowhere, so it has to show.
+        cleaned["to"] = f"{cleaned['to'][:119]}…"
     if row.get("role") == "image" and row.get("to"):
         # The task may ask for a picture's address, so it is kept longer than a link's.
         cleaned["to"] = " ".join(str(row["to"]).split())[:300]
     cleaned.update(
-        {key: bool(row[key]) for key in ("checked", "disabled", "off_screen") if key in row}
+        {
+            key: bool(row[key])
+            for key in ("checked", "chosen", "disabled", "off_screen")
+            if key in row
+        }
     )
     if isinstance(row.get("options"), list):
         cleaned["options"] = [str(option)[:60] for option in row["options"][:30]]
@@ -162,6 +197,26 @@ def data_url_content(url: str) -> tuple[str, bytes]:
     if head.lower().endswith(";base64"):
         raw = base64.b64decode(raw)
     return head[5:].split(";")[0].lower() or "text/plain", raw
+
+
+def bare(text: str) -> str:
+    """Letters and digits only, so encodings and spacing do not hide a text in another one."""
+    return "".join(char for char in text.casefold() if char.isalnum())
+
+
+def carries(body: bytes, texts: list[str]) -> bool:
+    """Whether a request body holds one of the typed texts, as JSON, form data or plain text."""
+    wanted = [text for text in map(bare, texts) if len(text) >= 4]
+    raw = body.decode("utf-8", "replace")
+    plain = re.sub(r"\\u([0-9a-fA-F]{4})", lambda found: chr(int(found[1], 16)), raw)
+    plain = re.sub(r"\\[nrt]", " ", plain)
+    return any(text in form for form in (bare(plain), bare(unquote_plus(raw))) for text in wanted)
+
+
+def same_site(one: str, other: str) -> bool:
+    """Whether two addresses belong together; also true for two sites of a shared ending."""
+    here, there = ((urlsplit(url).hostname or "").lower() for url in (one, other))
+    return bool(here) and here.split(".")[-2:] == there.split(".")[-2:]
 
 
 def is_card_number(text: str) -> bool:
@@ -207,6 +262,26 @@ class _Seen:
     handles: list[tuple[Any, int]] = field(default_factory=list)
 
 
+@dataclass
+class _Filled:
+    """Where text was typed: the field, its document, and its form when it has one."""
+
+    document: Any
+    form: Any
+    field: Any
+
+
+@dataclass
+class _Refused:
+    """A press that waits for the user: the control, or the key on it."""
+
+    element: Any = None
+    key: str = ""
+    press: bool = True
+    # It acts in the user's account and sends no form, so its approval covers no form either.
+    acts: bool = False
+
+
 class BrowserDriver:
     """One browser session: runs actions and sends frames."""
 
@@ -214,15 +289,27 @@ class BrowserDriver:
         self._toolkit = toolkit
         self._emit = emit
         self._send_form = bool(config.get("send_form"))
+        # A browser agent's cookies; None for a browser that starts signed out.
+        self._cookies: list[dict] | None = config.get("cookies")
+        self._last_jar: list[dict] | None = None
         self.proxy = EgressProxy(toolkit.is_public, allow_private=bool(config.get("allow_private")))
         self.pointer = Pointer()
         self._browser: Any = None
         self._context: Any = None
         self._page: Any = None
         self._seen = _Seen()
-        # Where text was typed: the field's document, and its form when it has one. Handles of a
-        # document that was replaced stop answering, so nothing has to clear this list.
-        self._filled: list[tuple[Any, Any]] = []
+        # The user approved the form as it is filled in; any change takes that back.
+        self._approved = False
+        self._refused: _Refused | None = None
+        self._shown: list[dict[str, str]] | None = None
+        # Handles of a document that was replaced stop answering, so nothing clears this list.
+        self._filled: list[_Filled] = []
+        self._typed: list[str] = []
+        # While a press is watched: "form" for one inside a filled-in form, "text" for any other.
+        self._watching = ""
+        self._pressed = _Refused()
+        self._held = False
+        self._sockets: list[Any] = []
         self._frame_number = 0
         self._last_frame: bytes | None = None
         self._last_pointer: tuple[int, int, int] | None = None
@@ -244,10 +331,33 @@ class BrowserDriver:
             locale="en-US",
             viewport=VIEWPORT,
             accept_downloads=True,
+            # A request a service worker makes could not be held back.
+            service_workers="block",
         )
         await self._context.add_init_script(self._toolkit.init_script)
+        await self._add_cookies(self._cookies or [])
         self._context.on("page", self._page_opened)
         await self._use_page(await self._context.new_page())
+
+    async def _add_cookies(self, cookies: list[dict]) -> None:
+        """Set the cookies. Chromium refuses all of them for a single bad one, so then one by one."""
+        try:
+            if cookies:
+                await self._context.add_cookies(cookies)
+        except Exception:  # noqa: BLE001 - its message may hold a value, so it goes nowhere
+            for cookie in cookies:
+                with contextlib.suppress(Exception):
+                    await self._context.add_cookies([cookie])
+
+    async def send_cookies(self, _command: dict | None = None) -> None:
+        """Report a browser agent's cookies, when they changed."""
+        if self._cookies is None:
+            return
+        with contextlib.suppress(Exception):
+            jar = await self._context.cookies()
+            if jar != self._last_jar:
+                self._last_jar = jar
+                self._emit({"type": "cookies", "cookies": jar})
 
     async def close(self) -> None:
         with contextlib.suppress(Exception):
@@ -262,6 +372,7 @@ class BrowserDriver:
     async def _use_page(self, page: Any) -> None:
         self._page = page
         page.on("close", lambda _page: self._page_closed(page))
+        page.on("websocket", lambda socket: self._sockets.append(socket))
         recorder = _Recorder()
         self._toolkit.apply_user_agent(recorder, self._browser)
         with contextlib.suppress(Exception):
@@ -290,6 +401,7 @@ class BrowserDriver:
         """Send a frame every second, for as long as the session lives."""
         while True:
             await self.send_frame()
+            await self.send_cookies()
             await asyncio.sleep(FRAME_SECONDS)
 
     async def send_frame(self) -> None:
@@ -333,11 +445,18 @@ class BrowserDriver:
             "wait": self._wait,
             "download": self._download,
             "screenshot": self._screenshot,
+            "form": self._describe_form,
+            "send": self._send,
+            "cookies": self.send_cookies,
         }
-        action = actions.get(str(command.get("action")))
+        name = str(command.get("action"))
+        action = actions.get(name)
         if action is None:
             return {"ok": False, "error": "Unknown action."}
         try:
+            if name not in _LOOKING:
+                await self._watch("")
+                self._raise_held()
             return {"ok": True, **(await action(command) or {})}
         except ActionError as exc:
             return {"ok": False, "error": str(exc), "reason": exc.reason}
@@ -349,7 +468,7 @@ class BrowserDriver:
         view = await page.evaluate(PAGE_JS, MAX_TEXT_CHARS)
         seen = _Seen()
         rows: list[dict] = []
-        total = 0
+        total = above = 0
         for frame in page.frames[:8]:
             if len(rows) >= MAX_ELEMENTS:
                 break
@@ -359,10 +478,11 @@ class BrowserDriver:
                     if not box or box["width"] < 20 or box["height"] < 20:
                         continue
                 found = await frame.evaluate_handle(COLLECT_JS, MAX_ELEMENTS - len(rows))
-                data = await found.evaluate("(r) => ({ info: r.info, total: r.total })")
+                data = await found.evaluate("({ info, total, above }) => ({ info, total, above })")
             except Exception:  # noqa: BLE001 - a frame that went away has nothing to list
                 continue
             total += whole_number(data.get("total"))
+            above += whole_number(data.get("above"))
             for index, row in enumerate(list(data.get("info") or [])[: MAX_ELEMENTS - len(rows)]):
                 seen.handles.append((found, index))
                 rows.append({**clean_row(row), "ref": len(seen.handles)})
@@ -375,6 +495,7 @@ class BrowserDriver:
             "part": bool(view.get("part")),
             "elements": rows,
             "elements_total": total,
+            "elements_above": above,
             "images": images,
             "images_total": images_total,
             "hosts": await self._linked_hosts(),
@@ -399,9 +520,13 @@ class BrowserDriver:
             return [str(host)[:255].lower() for host in (await self._page.evaluate(HOSTS_JS))[:400]]
         return []
 
-    async def _read(self, _command: dict) -> dict:
-        text = str(await self._page.evaluate("() => document.body ? document.body.innerText : ''"))
-        return {"text": text[:MAX_READ_CHARS], "total_chars": len(text)}
+    async def _read(self, command: dict) -> dict:
+        text = str(await self._page.evaluate(READ_JS))
+        start = (max(whole_number(command.get("part")), 1) - 1) * MAX_READ_CHARS
+        return {
+            "text": text[start : start + MAX_READ_CHARS],
+            "parts": max(1, -(-len(text) // MAX_READ_CHARS)),
+        }
 
     async def _open(self, command: dict) -> dict:
         url = str(command.get("url") or "")
@@ -462,35 +587,147 @@ class BrowserDriver:
         await self.send_frame()
         await asyncio.sleep(0.35)
 
-    async def _would_send(self, element: Any) -> bool:
-        """Whether pressing this control sends a form that text was typed into."""
-        if self._send_form or not self._filled or not await element.evaluate(BUTTON_JS):
-            return False
-        for document, form in self._filled:
-            # A field outside any form can be sent by every button of its document.
-            script, scope = (SAME_DOCUMENT_JS, document) if form is None else (SAME_FORM_JS, form)
+    # Sending a form
+
+    def _refuse(
+        self, refused: _Refused, message: str = SEND_MESSAGE, *, reason: str = "send"
+    ) -> None:
+        self._refused = refused
+        raise ActionError(message, reason=reason)
+
+    async def _has_filled_form(self) -> bool:
+        for filled in self._filled:
             with contextlib.suppress(Exception):
-                if await scope.evaluate(script, element):
+                if await filled.document.evaluate("(doc) => Boolean(doc.defaultView)"):
                     return True
         return False
 
-    async def _has_filled_form(self) -> bool:
-        for document, _form in self._filled:
+    async def _in_filled_form(self, element: Any) -> bool:
+        for filled in self._filled:
             with contextlib.suppress(Exception):
-                if await document.evaluate("(doc) => Boolean(doc.defaultView)"):
+                # A field outside any form can be sent by every button of its document.
+                if filled.form is None:
+                    found = await filled.document.evaluate(SAME_DOCUMENT_JS, element)
+                else:
+                    found = await filled.form.evaluate(SAME_FORM_JS, element)
+                if found:
                     return True
         return False
+
+    def _own_socket(self) -> bool:
+        """Whether the page talks to its site over a WebSocket, where nothing can be held back."""
+        self._sockets = [socket for socket in self._sockets if not socket.is_closed()]
+        return any(same_site(socket.url, self._page.url) for socket in self._sockets)
+
+    async def _checked_press(self, element: Any, *, press: bool = True) -> str:
+        """Refuse a press that sends a filled-in form; returns how to watch any other one."""
+        if self._send_form:
+            return ""
+        filled = await self._has_filled_form()
+        if not filled or not await self._in_filled_form(element):
+            await self._refuse_acting(element, _Refused(element, press=press, acts=True))
+            return "text" if filled and not self._approved else ""
+        role = await element.evaluate(PRESS_JS)
+        if role == "send" and self._approved:
+            return ""
+        if role == "send" or (role == "press" and self._own_socket()):
+            self._refuse(_Refused(element, press=press))
+        # Another day or option than the user saw needs their approval again.
+        self._approved = False
+        return "form"
+
+    async def _refuse_acting(self, element: Any, refused: _Refused) -> None:
+        """With a browser agent's session, a button such as "Delete" waits for the user too."""
+        if self._cookies is not None and await element.evaluate(ACTS_JS):
+            self._refuse(refused, ACT_MESSAGE, reason="act")
+
+    async def _watch(self, how: str) -> None:
+        """Hold back requests that send the form, from now until the next action."""
+        if bool(how) != bool(self._watching):
+            if how:
+                await self._context.route("**/*", self._hold_or_pass)
+            else:
+                await self._context.unroute("**/*", self._hold_or_pass)
+        self._watching = how
+
+    async def _hold_or_pass(self, route: Any) -> None:
+        sends = True
+        with contextlib.suppress(Exception):
+            sends = self._sends_the_form(route.request)
+        self._held = self._held or sends
+        with contextlib.suppress(Exception):
+            await (route.abort("blockedbyclient") if sends else route.continue_())
+
+    def _sends_the_form(self, request: Any) -> bool:
+        if request.method in ("GET", "HEAD", "OPTIONS"):
+            return False
+        if carries(request.post_data_buffer or b"", self._typed):
+            return True
+        if self._watching != "form" or request.resource_type == "ping":
+            return False
+        page = self._page.url
+        with contextlib.suppress(Exception):
+            page = page if same_site(request.url, page) else request.frame.url
+        return same_site(request.url, page) and not _TELEMETRY.search(urlsplit(request.url).path)
+
+    def _raise_held(self) -> None:
+        if self._held:
+            self._held = False
+            self._refuse(self._pressed, HELD_MESSAGE)
+
+    async def _filled_fields(self) -> list[dict[str, str]]:
+        rows: list[dict[str, str]] = []
+        for filled in self._filled:
+            with contextlib.suppress(Exception):
+                for row in await (filled.form or filled.field).evaluate(FIELDS_JS):
+                    rows.append({key: str(row.get(key) or "")[:500] for key in ("name", "value")})
+        return rows
+
+    async def _describe_form(self, _command: dict) -> dict:
+        """What waits to be sent, with the button that sends it in view."""
+        refused, button = self._refused or _Refused(), ""
+        with contextlib.suppress(Exception):
+            if refused.element is not None:
+                await self._point_at(refused.element)
+                button = "" if refused.key else str(await refused.element.evaluate(NAME_JS))[:200]
+        self._shown = await self._filled_fields()
+        return {"url": self._page.url, "button": button, "fields": self._shown}
+
+    async def _send(self, _command: dict) -> dict:
+        """The user approved what `form` described: press what was refused."""
+        refused, self._refused = self._refused or _Refused(press=False), None
+        if self._shown is None or await self._filled_fields() != self._shown:
+            self._refuse(refused, "The form changed while the user looked at it.")
+        self._shown = None
+        await self._watch("")
+        self._held, self._approved = False, self._approved or not refused.acts
+        element = refused.element
+        if element is None and not refused.key or not refused.press:
+            return {"pressed": False}
+        if element is not None and not await element.evaluate("(el) => el.isConnected"):
+            return {"pressed": False}
+        if refused.key:
+            await (element or self._page.keyboard).press(refused.key)
+        else:
+            await self._press_mouse(element)
+        await self._settle()
+        return {"pressed": True}
+
+    async def _press_mouse(self, element: Any) -> None:
+        await element.click(trial=True, timeout=_ACTION_MS)
+        await self._point_at(element)
+        self.pointer.clicks += 1
+        await self._page.mouse.click(self.pointer.x, self.pointer.y, delay=40)
 
     async def _click(self, command: dict) -> dict:
         element = await self._element(command)
-        if await self._would_send(element):
-            raise ActionError(SEND_MESSAGE, reason="send")
-        await element.click(trial=True, timeout=_ACTION_MS)
-        await self._point_at(element)
+        how = await self._checked_press(element)
+        self._pressed = _Refused(element)
         self._dropped = False
-        self.pointer.clicks += 1
-        await self._page.mouse.click(self.pointer.x, self.pointer.y, delay=40)
+        await self._watch(how)
+        await self._press_mouse(element)
         await self._settle()
+        self._raise_held()
         if self._dropped:
             raise ActionError("This starts a file download. Use `download` on it to save the file.")
         return {}
@@ -507,30 +744,39 @@ class BrowserDriver:
             raise ActionError(SECRET_MESSAGES[secret], reason="secret")
         search = await element.evaluate(SEARCH_JS)
         await self._point_at(element)
+        if not search:
+            self._approved = False
         await element.fill("", timeout=_ACTION_MS)
         if len(text) <= 120:
             await element.type(text, delay=20)
         else:
             await element.fill(text, timeout=_ACTION_MS)
         if not search:
+            self._typed.append(text)
             await self._remember_form(element)
         if command.get("enter"):
             if not search and not self._send_form:
-                raise ActionError(f"The text is typed. {SEND_MESSAGE}", reason="send")
+                self._refuse(_Refused(element, "Enter"), f"The text is typed. {SEND_MESSAGE}")
             await element.press("Enter")
         await self._settle()
         return {}
 
     async def _remember_form(self, element: Any) -> None:
-        document = await element.evaluate_handle("(el) => el.ownerDocument")
         form = (await element.evaluate_handle(FORM_JS)).as_element()
-        self._filled.append((document, form))
+        for filled in self._filled:
+            known, new = (filled.form, form) if form is not None else (filled.field, element)
+            with contextlib.suppress(Exception):
+                if known is not None and await known.evaluate("(a, b) => a === b", new):
+                    return
+        document = await element.evaluate_handle("(el) => el.ownerDocument")
+        self._filled.append(_Filled(document, form, element))
 
     async def _select(self, command: dict) -> dict:
         element = await self._element(command)
         await self._point_at(element)
         await element.select_option(label=str(command.get("option") or ""), timeout=_ACTION_MS)
         if not await element.evaluate(SEARCH_JS) and await element.evaluate(IN_FORM_JS):
+            self._approved = False
             await self._remember_form(element)
         await self._settle()
         return {}
@@ -539,8 +785,13 @@ class BrowserDriver:
         key = str(command.get("key") or "")
         if key not in KEYS:
             raise ActionError(f"Only these keys can be pressed: {', '.join(sorted(KEYS))}.")
-        if key == "Enter" and not self._send_form and await self._has_filled_form():
-            raise ActionError(SEND_MESSAGE, reason="send")
+        if key == "Enter" and not self._send_form:
+            if not self._approved and await self._has_filled_form():
+                self._refuse(_Refused(key="Enter"))
+            for frame in self._page.frames if self._cookies is not None else []:
+                focused = (await frame.evaluate_handle(FOCUSED_JS)).as_element()
+                if focused is not None:
+                    await self._refuse_acting(focused, _Refused(focused, "Enter", acts=True))
         await self._page.keyboard.press(key)
         await self._settle()
         return {}
@@ -550,10 +801,7 @@ class BrowserDriver:
         where = str(command.get("direction") or "down")
         if where in ("top", "bottom"):
             await page.keyboard.press("Home" if where == "top" else "End")
-            await page.evaluate(
-                "(top) => scrollTo({ top: top ? 0 : document.documentElement.scrollHeight })",
-                where == "top",
-            )
+            await page.evaluate(SCROLL_TO_END_JS, where == "top")
         else:
             screens = min(max(float(command.get("screens") or 1), 0.2), 10)
             distance = screens * VIEWPORT["height"] * 0.85 * (-1 if where == "up" else 1)
@@ -616,11 +864,10 @@ class BrowserDriver:
     async def _fetched(self, command: dict) -> tuple[str, str, bytes, str]:
         """The file's name, type, bytes and address."""
         if command.get("ref") is None:
-            source, element = {"url": str(command.get("url") or "")}, None
+            source, element, how = {"url": str(command.get("url") or "")}, None, ""
         else:
             element = await self._element(command)
-            if await self._would_send(element):
-                raise ActionError(SEND_MESSAGE, reason="send")
+            how = await self._checked_press(element, press=False)
             source = dict(await element.evaluate(SOURCE_JS))
             await self._point_at(element)
         url, name = str(source.get("url") or ""), str(source.get("name") or "")
@@ -637,6 +884,8 @@ class BrowserDriver:
             return name, kind, data, self._page.url
         if element is None:
             raise ActionError("Only http and https addresses can be downloaded.")
+        self._pressed = _Refused(element, press=False)
+        await self._watch(how)
         return await self._fetched_by_click()
 
     async def _fetched_address(
@@ -674,6 +923,7 @@ class BrowserDriver:
             try:
                 download = await asyncio.wait_for(self._wanted, _DOWNLOAD_START_SECONDS)
             except TimeoutError as exc:
+                self._raise_held()
                 raise ActionError("Pressing this did not start a download.") from exc
         finally:
             self._wanted = None
@@ -743,7 +993,10 @@ async def serve(toolkit: Toolkit, config: dict) -> None:
         try:
             while line := await loop.run_in_executor(None, sys.stdin.readline):
                 command = json.loads(line)
-                emit({"type": "result", "id": command.get("id"), **await driver.run(command)})
+                answer = await driver.run(command)
+                # First, so a token that just came in is known when the page that shows it is read.
+                await driver.send_cookies()
+                emit({"type": "result", "id": command.get("id"), **answer})
         finally:
             frames.cancel()
             await driver.close()

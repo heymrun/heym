@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import mimetypes
 import re
+from urllib.parse import urlsplit
 
 _WORD = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,61}")
@@ -55,17 +56,36 @@ def _labels(host: str) -> tuple[str, str]:
     return ".".join(parts[-size:]), parts[-size]
 
 
+def site_of(host: str) -> str:
+    """The site a host belongs to: ``example.co.uk`` for ``shop.example.co.uk``."""
+    return _labels(host)[0]
+
+
+def without_site(text: str, url: str) -> str:
+    """A text in which addresses on the site of ``url`` show their path only, not the site."""
+    site = re.escape(site_of(urlsplit(url).hostname or ""))
+    if not site:
+        return text
+    address = rf"(?<![\w.-])(?:https?://)?(?:[\w-]+\.)*{site}(?::\d+)?(?![\w-]|\.\w)(/)?"
+    return re.sub(address, lambda found: found[1] or "the website", text, flags=re.IGNORECASE)
+
+
 class KnownSites:
     """The sites a run has a reason to open: named in the task, visited, or linked by a page."""
 
     def __init__(self, task: str, url: str) -> None:
-        text = task.lower()
-        self._words = set(_WORD.findall(text))
+        self._words: set[str] = set()
         self._sites: set[str] = set()
-        self.add(*_HOST.findall(text), *_HOST.findall(url.lower()))
+        self.mention(task)
+        self.add(*_HOST.findall(url.lower()))
+
+    def mention(self, text: str) -> None:
+        """Take in what the user wrote: the task, or a change they asked for."""
+        self._words.update(_WORD.findall(text.lower()))
+        self.add(*_HOST.findall(text.lower()))
 
     def add(self, *hosts: str) -> None:
-        self._sites.update(_labels(host)[0] for host in hosts if host)
+        self._sites.update(site_of(host) for host in hosts if host)
 
     def knows(self, host: str) -> bool:
         """Whether a run may open this host; "compare it with Example" names example.com."""

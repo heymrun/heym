@@ -197,6 +197,10 @@ CREDENTIAL_TYPE_PURPOSE: dict[CredentialType, str] = {
         "or MCP Call connection. It can be shared like any other credential. Do not create "
         "or edit it, and do not send it as an HTTP header."
     ),
+    CredentialType.browser_session: (
+        "A browser agent: the address of a website and the cookies of the user's session there. "
+        "Chat's `browse_web` works signed in with it; no node and no http request can use it"
+    ),
 }
 
 # Suggested header key per HTTP-capable type; None when the credential carries its own

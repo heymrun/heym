@@ -40,7 +40,8 @@ export type CredentialType =
   | "rag"
   | "decision"
   | "model_router"
-  | "agent_mcp_login";
+  | "agent_mcp_login"
+  | "browser_session";
 
 export interface Credential {
   id: string;
@@ -207,6 +208,13 @@ export interface CredentialConfigLinear {
   access_token?: string;
   refresh_token?: string;
   token_expiry?: string;
+}
+
+/** A browser agent: a website and the cookies of the user's session there. */
+export interface CredentialConfigBrowserSession {
+  base_url: string;
+  /** Left out while editing to keep the saved ones. */
+  cookies?: Record<string, unknown>[];
 }
 
 export interface CredentialConfigElevenLabs {
@@ -431,7 +439,8 @@ export type CredentialConfig =
   | CredentialConfigNotion
   | CredentialConfigSentry
   | CredentialConfigS3
-  | CredentialConfigElevenLabs;
+  | CredentialConfigElevenLabs
+  | CredentialConfigBrowserSession;
 
 export interface CreateCredentialRequest {
   name: string;
@@ -569,6 +578,7 @@ export const CREDENTIAL_TYPE_LABELS: Record<CredentialType, string> = {
   s3: "Amazon S3",
   elevenlabs: "ElevenLabs (Voice)",
   agent_mcp_login: "MCP OAuth Login",
+  browser_session: "Browser Agent",
 };
 
 export const CREDENTIAL_TYPE_DESCRIPTIONS: Record<CredentialType, string> = {
@@ -621,6 +631,7 @@ export const CREDENTIAL_TYPE_DESCRIPTIONS: Record<CredentialType, string> = {
   s3: "Connect to Amazon S3 — manage buckets, folders, and objects",
   elevenlabs: "Text-to-speech and speech-to-text for chat voice features",
   agent_mcp_login: "Created by OAuth Login on an Agent or MCP Call connection. Delete it to sign out.",
+  browser_session: "Let Chat work on a website in a browser that is signed in with your session cookies",
 };
 
 export interface ModelRouterOptionResponse {

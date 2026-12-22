@@ -204,6 +204,7 @@ import type {
 import type {
   AssistantToolEndEvent,
   AssistantToolStartEvent,
+  BrowserDecision,
   ChatLiveEvent,
   Conversation,
   ConversationCreate,
@@ -220,7 +221,7 @@ import type {
   ToolCallTerminalStatus,
   WorkflowPreview,
 } from "@/types/chat";
-import { parseBrowserEvent } from "@/lib/chatBrowser";
+import { decisionBody, parseBrowserEvent } from "@/lib/chatBrowser";
 import { parseChatWidgetChange } from "@/lib/chatWidgetChange";
 import { parseEvalSuiteSaved } from "@/lib/evalSuitePreview";
 import { postResultStream } from "@/services/resultStream";
@@ -4254,6 +4255,7 @@ export const chatApi = {
       credential_id: credentialId,
       model,
       allow_build: true,
+      browser_approval: true,
       ...(attachments.length > 0 ? { attachments } : {}),
       // Edit and resend: the server removes this message and everything after it first.
       ...(editMessageId ? { edit_message_id: editMessageId } : {}),
@@ -4270,7 +4272,7 @@ export const chatApi = {
   ): Promise<ReplyRegenerateResponse> => {
     const response = await api.post<ReplyRegenerateResponse>(
       `/chats/${conversationId}/messages/${messageId}/regenerate`,
-      { credential_id: credentialId, model, allow_build: true },
+      { credential_id: credentialId, model, allow_build: true, browser_approval: true },
     );
     return response.data;
   },
@@ -4326,6 +4328,11 @@ export const chatApi = {
   /** Where the newest picture of a `browse_web` run is, for an `<img>`; the session cookie opens it. */
   browserFrameUrl: (id: string, runId: string): string =>
     `${API_URL}/api/chats/${encodeURIComponent(id)}/browser/${encodeURIComponent(runId)}/frame`,
+
+  /** Answer a browser that waits before it sends a form. */
+  decideBrowserSend: async (id: string, decision: BrowserDecision): Promise<void> => {
+    await api.post(`/chats/${id}/browser/${decision.runId}/decision`, decisionBody(decision));
+  },
 
   cancelStream: async (id: string): Promise<void> => {
     await api.post(`/chats/${id}/cancel`);
@@ -4406,7 +4413,7 @@ export const chatApi = {
           ) {
             onLive?.({ type: "tool_progress", id: parsed.id, message: parsed.message });
           }
-          else if (["browser_frame", "browser_step", "browser_closed"].includes(parsed.type)) {
+          else if (typeof parsed.type === "string" && parsed.type.startsWith("browser_")) {
             const event = parseBrowserEvent(parsed);
             if (event) onLive?.(event);
           }

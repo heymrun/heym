@@ -723,6 +723,7 @@ class CredentialType(str, Enum):
     decision = "decision"
     model_router = "model_router"
     agent_mcp_login = "agent_mcp_login"
+    browser_session = "browser_session"
 
 
 class CredentialConfigOpenAI(BaseModel):

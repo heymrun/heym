@@ -55,7 +55,7 @@ You can also start a conversation from the chat box on the [Workflows tab](./wor
 - **Live run status** – Ask what is running right now and Chat answers with the count, the workflow names, how long each run has been going, which node it is on, and a link straight to the live run
 - **Run context chips** – **Ask AI** in [Execution History](../reference/execution-history.md#ask-ai) opens a new conversation with the selected workflow run attached as chips. See [Asking About a Run](#asking-about-a-run)
 - **Files** – Attach up to 10 files at once: PDFs, spreadsheets, DOCX, CSV or JSON files, images, or plain text files of any name. You can also name a file already in Drive. Each file is stored in your [Drive](../reference/drive.md) and Chat opens it in an isolated sandbox: it inspects the structure first and reads only the part your question needs, so large files never fill the context. Chat also makes files for you (PDF, Word, Excel, CSV) and reads web pages you give it. See [Working with Files](#working-with-files)
-- **Websites** – Ask Chat to use a public website: open a page, scroll, search, fill in a form, take a screenshot, or download an image or a file to Drive. The browser shows under the running step with a pointer, so you see where it clicks. See [Using a Website](#using-a-website)
+- **Websites** – Ask Chat to use a public website: open a page, scroll, search, fill in a form, take a screenshot, or download an image or a file to Drive. The browser shows under the running step with a pointer, so you see where it clicks. A browser agent does the same on a website where you have an account. See [Using a Website](#using-a-website)
 
 ## Using Chat from an MCP Client
 
@@ -159,7 +159,9 @@ When you ask Chat to build a workflow around a file, it inspects the real file f
 
 "Find the images on this page and download the first one" works the same way: Chat lists the images, saves the one you asked for to Drive and links it in the reply, without building a workflow. It saves only what you ask for, and never programs or installers.
 
-Chat fills in ordinary forms and sends one only when your message asks for it. It never types passwords, one-time codes or card details, does not solve CAPTCHAs, and starts every task signed out. Private and internal addresses are refused. To only read a page, Chat uses `load_url`, which is faster. See [File Analysis](../reference/file-analysis.md#using-a-website) for the limits and the safety rules.
+Chat fills in ordinary forms and asks you before it sends one. It never types passwords, one-time codes or card details, does not solve CAPTCHAs, and starts every task signed out. Private and internal addresses are refused. To only read a page, Chat uses `load_url`, which is faster. See [File Analysis](../reference/file-analysis.md#using-a-website) for the limits and the safety rules.
+
+For a website where you have an account, say "I want to start a browser agent". Chat shows how to copy your cookies from your own browser, step by step with pictures, and opens a form for them and the website's address. From then on, a message such as "@Shop Bot, download last month's invoice" works there signed in as you. Neither value goes to an AI model. See [Browser agents](../reference/file-analysis.md#browser-agents).
 
 ## Managing Kanban Tasks
 

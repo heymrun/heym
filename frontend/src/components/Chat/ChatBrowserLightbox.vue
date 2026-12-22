@@ -2,30 +2,45 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Globe, X } from "lucide-vue-next";
 
-import type { BrowserView } from "@/types/chat";
+import type { BrowserDecision, BrowserView } from "@/types/chat";
+import ChatBrowserApproval from "@/components/Chat/ChatBrowserApproval.vue";
 import ChatBrowserPicture from "@/components/Chat/ChatBrowserPicture.vue";
-import { shownAddress } from "@/lib/chatBrowser";
+import { browserState, shownAddress } from "@/lib/chatBrowser";
 
 /** The browser of a `browse_web` step over the whole screen. It stays live, and Escape closes it. */
 interface Props {
   view: BrowserView;
   src: string | null;
   live: boolean;
+  canDecide?: boolean;
+  decide?: (decision: BrowserDecision) => Promise<void>;
 }
 
 const props = defineProps<Props>();
 const emit = defineEmits<{ close: [] }>();
 
+const root = ref<HTMLElement | null>(null);
 const closeButton = ref<HTMLButtonElement | null>(null);
 const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 const pageOverflow = document.body.style.overflow;
 
 const address = computed((): string => shownAddress(props.view));
+const state = computed(() => browserState(props.view, props.live));
 const doing = computed((): string => (props.live ? props.view.steps.at(-1)?.text ?? "" : ""));
-// As large as the screen allows without cutting the page: the bar and the padding stay free.
+// As large as the space beside the bar and the question allows, without cutting the page.
 const size = computed(() => ({
-  width: `min(100%, calc((100dvh - 6rem) * ${props.view.width / props.view.height}))`,
+  width: `min(100cqw, calc(100cqh * ${props.view.width / props.view.height}))`,
 }));
+
+/** Keep the focus inside: the next control in the direction of Tab, around the ends. */
+function moveFocus(back: boolean): void {
+  const stops = Array.from(
+    root.value?.querySelectorAll<HTMLElement>("button:not([disabled]),textarea:not([disabled]),[tabindex='0']") ?? [],
+  );
+  const at = stops.findIndex((stop) => stop === document.activeElement);
+  const next = at < 0 ? 0 : (at + (back ? -1 : 1) + stops.length) % stops.length;
+  stops[next]?.focus();
+}
 
 // Before every other listener: Escape closes this and not also the panel or the chat behind it.
 function onKeydown(event: KeyboardEvent): void {
@@ -33,7 +48,7 @@ function onKeydown(event: KeyboardEvent): void {
   event.preventDefault();
   event.stopImmediatePropagation();
   if (event.key === "Escape") emit("close");
-  else closeButton.value?.focus();
+  else moveFocus(event.shiftKey);
 }
 
 onMounted(() => {
@@ -51,6 +66,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <div
+      ref="root"
       class="fixed inset-0 z-[200] flex flex-col bg-black/90 text-white backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
@@ -68,9 +84,13 @@ onBeforeUnmount(() => {
         <span class="ml-auto flex shrink-0 items-center gap-1.5 text-xs">
           <span
             class="h-1.5 w-1.5 rounded-full"
-            :class="live ? 'animate-pulse bg-emerald-400 motion-reduce:animate-none' : 'bg-white/50'"
+            :class="{
+              'animate-pulse bg-emerald-400 motion-reduce:animate-none': state === 'Live',
+              'bg-amber-400': state === 'Paused',
+              'bg-white/50': state === 'Finished',
+            }"
           />
-          {{ live ? "Live" : "Finished" }}
+          {{ state }}
         </span>
         <button
           ref="closeButton"
@@ -83,16 +103,26 @@ onBeforeUnmount(() => {
           <X class="h-5 w-5" />
         </button>
       </header>
-      <div
-        class="flex min-h-0 flex-1 items-center justify-center px-4 pb-4"
-        @click.self="emit('close')"
-      >
-        <ChatBrowserPicture
-          class="rounded-lg shadow-2xl"
-          :style="size"
-          :view="view"
-          :src="src"
-          :live="live"
+      <div class="flex min-h-0 flex-1 flex-col gap-4 px-4 pb-4 lg:flex-row lg:items-center">
+        <div
+          class="flex min-h-0 min-w-0 flex-1 items-center justify-center self-stretch [container-type:size]"
+          @click.self="emit('close')"
+        >
+          <ChatBrowserPicture
+            class="rounded-lg shadow-2xl"
+            :style="size"
+            :view="view"
+            :src="src"
+            :live="live"
+          />
+        </div>
+        <ChatBrowserApproval
+          v-if="live && view.question"
+          class="max-h-[60dvh] shrink-0 overflow-y-auto rounded-lg border border-border bg-card lg:w-80"
+          :run-id="view.runId"
+          :question="view.question"
+          :can-decide="canDecide"
+          :decide="decide"
         />
       </div>
     </div>

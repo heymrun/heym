@@ -110,6 +110,7 @@ class CredentialType(str, PyEnum):
     decision = "decision"
     model_router = "model_router"
     agent_mcp_login = "agent_mcp_login"
+    browser_session = "browser_session"
 
 
 # Every credential that can serve a model request. `model_router` belongs here because
@@ -2605,6 +2606,10 @@ class DashboardChatQueueItem(Base):
     )
     build_target_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True, default=None
+    )
+    # The client that queued it can answer the browser's question before a form is sent.
+    browser_approval: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
     )
     author_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True

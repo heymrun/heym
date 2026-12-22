@@ -49,6 +49,29 @@ export interface BrowserView {
   closed: boolean
   /** What was done in it so far, oldest first. */
   steps: BrowserStep[]
+  /** The newest question the browser asked its user before it sends a form. */
+  question?: BrowserQuestion
+}
+
+/** A filled-in form, or a button in the user's account, that a browser leaves until its user decides. */
+export interface BrowserQuestion {
+  id: string
+  /** The user whose message started the browser; nobody else can answer. */
+  userId: string
+  url: string
+  /** The button that is pressed on approval. */
+  button: string
+  /** What the form holds; empty for a button that sends no form. */
+  fields: { name: string; value: string }[]
+  status: 'waiting' | 'approved' | 'changed' | 'declined' | 'expired'
+}
+
+/** The user's answer; `note` says what to change. */
+export interface BrowserDecision {
+  runId: string
+  questionId: string
+  kind: 'approved' | 'changed' | 'declined'
+  note: string
 }
 
 /** One action in the browser. A step without an end when the browser closes was stopped. */
@@ -60,8 +83,9 @@ export interface BrowserStep {
 }
 
 export type BrowserEvent =
-  | { type: 'browser_frame'; view: Omit<BrowserView, 'steps'> }
+  | { type: 'browser_frame'; view: Omit<BrowserView, 'steps' | 'question'> }
   | { type: 'browser_step'; runId: string; step: BrowserStep }
+  | { type: 'browser_question'; runId: string; question: BrowserQuestion }
   | { type: 'browser_closed'; runId: string }
 
 /** Live events of a running chat turn; none of them is stored with the message. */

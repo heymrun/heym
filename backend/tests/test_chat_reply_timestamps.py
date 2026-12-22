@@ -103,6 +103,7 @@ class ChatReplyTimestampTests(IsolatedAsyncioTestCase):
                     chats, "resolve_model_binding", return_value=(None, "openai", "gpt-4o", None)
                 ),
                 patch.object(chats, "stream_dashboard_chat", stream),
+                patch.object(chats, "browser_agents_block", AsyncMock(return_value="")),
                 patch.object(chats, "record_llm_trace"),
                 patch.object(chats, "record_run_history"),
                 patch.object(chats, "_clear_queue_items", AsyncMock()),

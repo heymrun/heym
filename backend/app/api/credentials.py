@@ -1,5 +1,5 @@
 import uuid
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -41,6 +41,7 @@ from app.models.schemas import (
     TeamShareResponse,
 )
 from app.services.audit_log import OUTCOME_DENIED, audit
+from app.services.chat_browser.cookies import BrowserSessionError, session_config
 from app.services.codex_usage_service import fetch_codex_usage
 from app.services.credential_access import team_shared_credential_clause
 from app.services.decision_models import (
@@ -416,6 +417,17 @@ def merge_credential_config_for_update(
                 merged_config[key] = incoming_value
         return merged_config
 
+    if credential_type == CredentialType.browser_session:
+        # A blank field keeps what is stored: the form never shows the cookies again.
+        return {
+            **existing_config,
+            **{
+                key: incoming_config[key]
+                for key in ("base_url", "cookies")
+                if incoming_config.get(key)
+            },
+        }
+
     single_secret_fields = {
         CredentialType.openai: "api_key",
         CredentialType.google: "api_key",
@@ -481,6 +493,10 @@ def get_masked_value(credential_type: CredentialType, config: dict) -> str | Non
     if credential_type == CredentialType.agent_mcp_login:
         # The word "connected" is the whole value. A token prefix would leak the secret.
         return "connected" if str(config.get("access_token") or "").strip() else "Not connected"
+    if credential_type == CredentialType.browser_session:
+        host = urlsplit(str(config.get("base_url") or "")).hostname
+        count = len(config.get("cookies") or [])
+        return f"{host} ({count} cookie{'' if count == 1 else 's'})" if host else None
     if credential_type == CredentialType.codex:
         access_token = str(config.get("access_token", "")).strip()
         return mask_api_key(access_token) if access_token else None
@@ -713,10 +729,13 @@ def get_public_credential_fields(
 ) -> dict[str, str | None]:
     """Return non-secret credential fields that the UI may safely hydrate for editing."""
     if credential_type == CredentialType.agent_mcp_login:
-        from urllib.parse import urlsplit
-
         host = urlsplit(str(config.get("server_url") or "")).hostname or None
         return {"server_host": host}
+    if credential_type == CredentialType.browser_session:
+        return {
+            "base_url": str(config.get("base_url") or "") or None,
+            "cookie_count": str(len(config.get("cookies") or [])),
+        }
     if credential_type == CredentialType.slack_bot:
         from app.services.hitl_service import build_default_public_base_url
 
@@ -1082,6 +1101,10 @@ async def list_credentials(
     return responses
 
 
+# `$credentials.<name>` resolves to nothing for these.
+_NOT_IN_EXPRESSIONS = (CredentialType.agent_mcp_login, CredentialType.browser_session)
+
+
 @router.get("/available", response_model=list[CredentialForIntellisense])
 async def list_available_credentials(
     current_user: User = Depends(get_current_user),
@@ -1110,19 +1133,19 @@ async def list_available_credentials(
     seen = set()
     credentials = []
     for row in owned_rows:
-        if row.type == CredentialType.agent_mcp_login:
+        if row.type in _NOT_IN_EXPRESSIONS:
             continue
         if row.name not in seen:
             seen.add(row.name)
             credentials.append(CredentialForIntellisense(name=row.name, type=row.type))
     for row in shared_rows:
-        if row.type == CredentialType.agent_mcp_login:
+        if row.type in _NOT_IN_EXPRESSIONS:
             continue
         if row.name not in seen:
             seen.add(row.name)
             credentials.append(CredentialForIntellisense(name=row.name, type=row.type))
     for row in shared_team_rows:
-        if row.type == CredentialType.agent_mcp_login:
+        if row.type in _NOT_IN_EXPRESSIONS:
             continue
         if row.name not in seen:
             seen.add(row.name)
@@ -2497,6 +2520,14 @@ def validate_credential_config(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Custom credential requires base_url",
             )
+    elif credential_type == CredentialType.browser_session:
+        try:
+            checked = session_config(config)
+        except BrowserSessionError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
+        # Stored in one spelling, without what the export added.
+        config.clear()
+        config.update(checked)
     elif credential_type == CredentialType.elevenlabs:
         if "api_key" not in config or not config["api_key"]:
             raise HTTPException(

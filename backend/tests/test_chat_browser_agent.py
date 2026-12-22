@@ -1,15 +1,19 @@
 """The loop behind ``browse_web``, with a scripted model and browser."""
 
+import asyncio
 import base64
 import json
 from types import SimpleNamespace
 from typing import Any
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from app.services.chat_browser import agent
 from app.services.chat_browser.agent import BrowseResult, BrowseRun, describe_page, step_text
+from app.services.chat_browser.approval import Decision, FormField, SendRequest
 from app.services.chat_browser.session import BrowserStoppedError
+from app.services.chat_browser.trail import Trail
 
 _PDF = b"%PDF-1.7 rest"
 _PNG = b"\x89PNG\r\n\x1a\nrest"
@@ -26,8 +30,9 @@ _VIEW = {
     "elements": [
         {"ref": 1, "role": "link", "name": "Contact", "to": "/contact"},
         {"ref": 2, "role": "input", "type": "text", "name": "Email", "value": "a@b.co"},
+        {"ref": 4, "role": "button", "name": "13:30", "chosen": True},
     ],
-    "elements_total": 5,
+    "elements_total": 6,
     "images": [
         {
             "ref": 3,
@@ -59,6 +64,78 @@ class _Browser:
         return self.answers.get(action, {"ok": True})
 
 
+class _Tall(_Browser):
+    """A page of several screens, each with its own text; a clock changes on all of them."""
+
+    def __init__(self, screens: int = 2) -> None:
+        super().__init__()
+        self.at, self.last, self.clock = 0, screens - 1, 0
+
+    async def run(self, action: str, **arguments: Any) -> dict:
+        if action == "scroll":
+            step = 1 if arguments["direction"] == "down" else -1
+            self.at = min(max(self.at + step, 0), self.last)
+        if action != "observe":
+            return await super().run(action, **arguments)
+        self.clock += 1
+        lines = [f"Screen {self.at}, line {number}" for number in range(5)]
+        text = "\n".join([*lines, f"12:00:{self.clock}"])
+        return {**_VIEW, "text": text, "part": True, "scroll_y": 700 * self.at}
+
+
+class _Feed(_Browser):
+    """A live feed and its posts: every look at the feed has new counters and a new post on top."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.url, self.at, self.looks = "https://shop.example/home", 0, 0
+
+    async def run(self, action: str, **arguments: Any) -> dict:
+        if action == "open":
+            path = urlsplit(arguments["url"]).path.strip("/")
+            self.url, self.at = f"https://shop.example/{path or 'home'}", 0
+        elif action == "click":
+            self.url, self.at = f"https://shop.example/ada/status/{arguments['ref']}", 0
+        elif action == "back":
+            self.url, self.at = "https://shop.example/home", 0
+        elif action == "scroll":
+            self.at = {"top": 0, "up": max(self.at - 1, 0)}.get(arguments["direction"], self.at + 1)
+        if action != "observe":
+            return await super().run(action, **arguments)
+        self.looks += 1
+        menu = ["Home", "Explore", "Notifications", str(self.looks)]
+        if self.url.endswith("/home"):
+            posts = [f"new{self.looks}", *(f"user{self.at * 4 + number}" for number in range(4))]
+        else:
+            posts = [self.url.rsplit("/", 1)[-1]]
+        lines = [
+            line
+            for number, post in enumerate(posts)
+            for line in (
+                f"@{post}",
+                f"{self.looks}m",
+                f"Post of {post}",
+                f"{self.looks * 7 + number}",
+            )
+        ]
+        return {
+            **_VIEW,
+            "url": self.url,
+            "text": "\n".join([*menu, "Feed" if len(posts) > 1 else "Post", *lines, "Terms"]),
+            "scroll_y": 700 * self.at,
+            "page_height": 9_000,
+            "elements": [
+                {
+                    "ref": number + 1,
+                    "role": "link",
+                    "name": f"{self.looks * 3} likes",
+                    "to": f"/{post}/status/1",
+                }
+                for number, post in enumerate(posts)
+            ],
+        }
+
+
 def _calls(*calls: tuple[str, dict]) -> SimpleNamespace:
     return SimpleNamespace(
         content=None,
@@ -72,9 +149,14 @@ def _calls(*calls: tuple[str, dict]) -> SimpleNamespace:
     )
 
 
-class LoopTests(IsolatedAsyncioTestCase):
+class _Loop(IsolatedAsyncioTestCase):
     async def _run(
-        self, browser: _Browser, *rounds: Any, task: str = "Find the lamp price"
+        self,
+        browser: _Browser,
+        *rounds: Any,
+        task: str = "Find the lamp price",
+        ask: Any = None,
+        signed_in: bool = False,
     ) -> tuple[BrowseResult, list[dict]]:
         """Run with one model message per round; returns the result and the model requests."""
         requests: list[dict] = []
@@ -103,14 +185,22 @@ class LoopTests(IsolatedAsyncioTestCase):
                 task=task,
                 url="https://shop.example/",
                 on_step=lambda number, step: self.steps.append((number, step.text, step.status)),
+                ask=ask,
+                signed_in=signed_in,
             ).run()
         return result, requests
+
+    @staticmethod
+    def _offered(request: dict) -> list[str]:
+        return [tool["function"]["name"] for tool in request["tools"]]
 
     @staticmethod
     def _guard(url: str) -> None:
         if "10.0.0.5" in url:
             raise agent.WebPageError("Web page URL points to a private address.")
 
+
+class LoopTests(_Loop):
     async def test_a_task_runs_to_its_answer(self) -> None:
         browser = _Browser()
         result, requests = await self._run(
@@ -196,12 +286,44 @@ class LoopTests(IsolatedAsyncioTestCase):
         told = [m["content"] for m in requests[1]["messages"] if m["role"] == "tool"]
         self.assertIn("does not name r.jina.ai", told[0])
 
+    async def test_a_signed_in_run_works_with_paths_and_never_sees_the_address(self) -> None:
+        rows = [{"ref": 1, "role": "link", "name": "Orders", "to": "https://www.shop.example/o"}]
+        failed = {"ok": False, "error": "https://shop.example/gone did not open."}
+        browser = _Browser(
+            {"observe": {**_VIEW, "elements": rows}, "download": failed},
+        )
+        result, requests = await self._run(
+            browser,
+            _calls(("open", {"url": "/orders?page=2"}), ("download", {"url": "/gone"})),
+            _calls(("open", {"url": "https://shop.example/orders/7"})),
+            _calls(("finish", {"status": "done", "answer": "x"})),
+            signed_in=True,
+        )
+        self.assertEqual(
+            [arguments["url"] for _, arguments in browser.actions if "url" in arguments],
+            [
+                "https://shop.example/",
+                "https://shop.example/orders?page=2",
+                "https://shop.example/gone",
+                "https://shop.example/orders/7",
+            ],
+        )
+        sent = json.dumps([request["messages"] for request in requests[:2]])
+        self.assertNotIn("shop.example", sent)
+        self.assertIn('link \\"Orders\\", to /o', sent)
+        self.assertIn("/gone did not open.", sent)
+        self.assertNotIn("shop.example", json.dumps([step.text for step in result.steps]))
+        # The live view is for the user, so it still knows where the browser is.
+        self.assertEqual(result.url, "https://shop.example/")
+
     async def test_a_run_that_only_fails_is_told_to_stop_and_then_stopped(self) -> None:
         failed = {"ok": False, "error": "This control is not visible."}
         rounds = [_calls(("click", {"ref": 1})) for _ in range(12)]
         result, requests = await self._run(_Browser({"click": failed}), *rounds)
         self.assertEqual(result.status, "failed")
-        self.assertEqual(len(requests), 7)
+        # The last round only takes a report.
+        self.assertEqual(len(requests), 9)
+        self.assertEqual(self._offered(requests[-1]), ["finish"])
         self.assertNotIn("actions failed", requests[2]["messages"][-1]["content"])
         self.assertIn("last 3 actions failed", requests[3]["messages"][-1]["content"])
 
@@ -282,15 +404,176 @@ class LoopTests(IsolatedAsyncioTestCase):
         result, requests = await self._run(browser, *rounds)
         self.assertEqual(result.status, "out_of_time")
         self.assertEqual(len(browser.actions), agent.MAX_ACTIONS)
-        self.assertIn("actions are left", requests[-1]["messages"][-1]["content"])
+        self.assertIn("Only 5 actions are left", requests[-3]["messages"][-1]["content"])
+        self.assertIn("No actions are left", requests[-2]["messages"][-1]["content"])
+        self.assertEqual(self._offered(requests[-1]), ["finish"])
+
+    async def test_what_was_found_is_reported_when_the_actions_or_the_time_run_out(self) -> None:
+        found = _calls(("finish", {"status": "done", "answer": "Three plans"}))
+        with patch.object(agent, "MAX_ACTIONS", 3):
+            result, _ = await self._run(_Browser(), _calls(*[("wait", {})] * 2), found)
+        self.assertEqual((result.status, result.answer), ("done", "Three plans"))
+
+        class Slow(_Browser):
+            async def run(self, action: str, **arguments: Any) -> dict:
+                await asyncio.sleep(0.5 if action == "click" else 0)
+                return await super().run(action, **arguments)
+
+        with patch.object(agent, "MAX_SECONDS", 0.54):
+            result, requests = await self._run(Slow(), _calls(("click", {"ref": 1})), found)
+        self.assertEqual((result.status, result.answer), ("done", "Three plans"))
+        self.assertIn("The time is almost up", requests[-1]["messages"][-1]["content"])
+
+    async def test_scrolling_back_and_forth_is_ended_with_a_report(self) -> None:
+        up, down = (_calls(("scroll", {"direction": way})) for way in ("up", "down"))
+        keys = _calls(("press", {"key": "PageDown"}))
+        browser = _Tall()
+        answer = _calls(("finish", {"status": "done", "answer": "Name, email, company"}))
+        result, requests = await self._run(browser, down, up, down, up, down, keys, down, answer)
+        self.assertEqual((result.status, result.answer), ("done", "Name, email, company"))
+        told = [request["messages"][-1]["content"] for request in requests]
+        # The first way down shows something new; every way after it does not.
+        self.assertNotIn("seen all of this", told[1] + told[2])
+        self.assertIn("seen all of this already", told[3])
+        self.assertIn("scroll", self._offered(requests[4]))
+        self.assertNotIn("scroll", self._offered(requests[5]))
+        self.assertIn("click", self._offered(requests[5]))
+        self.assertIn("Not done", told[6])
+        self.assertIn("Looking around shows nothing new", told[7])
+        self.assertEqual(self._offered(requests[7]), ["finish"])
+        self.assertEqual([name for name, _ in browser.actions], ["open"] + ["scroll"] * 5)
+
+    async def test_a_run_that_does_not_report_hands_over_what_it_saw(self) -> None:
+        up, down = (_calls(("scroll", {"direction": way})) for way in ("up", "down"))
+        result, requests = await self._run(_Tall(), down, up, down, up, down, up, down, up, up)
+        self.assertEqual(result.status, "failed")
+        # It is asked for its report a second time, then the text of the page speaks for it.
+        self.assertEqual([self._offered(request) for request in requests[-2:]], [["finish"]] * 2)
+        self.assertIn("only `finish` is left", requests[-1]["messages"][-1]["content"])
+        self.assertIn("Screen 0, line 0", result.seen)
+        self.assertIn("Screen 1, line 4", result.seen)
+        self.assertEqual(result.seen.count("Screen 0, line 0"), 1)
+        # A model that reports on the second try is heard, and nothing else is handed over.
+        answer = _calls(("finish", {"status": "done", "answer": "x"}))
+        result, _ = await self._run(_Tall(), down, up, down, up, down, up, down, up, answer)
+        self.assertEqual((result.status, result.answer, result.seen), ("done", "x", ""))
+
+    async def test_looking_around_is_free_while_it_shows_something_or_leads_somewhere(self) -> None:
+        down = _calls(("scroll", {"direction": "down"}))
+        up = _calls(("scroll", {"direction": "up"}))
+        end = _calls(("finish", {"status": "done", "answer": "x"}))
+        _result, requests = await self._run(_Tall(screens=12), *[down] * 11, end)
+        self.assertNotIn("seen all of this", str(requests))
+        click = _calls(("click", {"ref": 1}))
+        rounds = [down, up, down, click, up, down, click, up, down, click, end]
+        _result, requests = await self._run(_Tall(), *rounds)
+        self.assertTrue(all("scroll" in self._offered(request) for request in requests))
+
+    async def test_going_between_pages_it_knows_ends_a_run_also_on_a_live_feed(self) -> None:
+        home, post = (_calls(("open", {"url": url})) for url in ("/home", "/ada/status/1"))
+        other = _calls(("open", {"url": "https://shop.example/bob/status/2"}))
+        down, top = (_calls(("scroll", {"direction": way})) for way in ("down", "top"))
+        click, back = _calls(("click", {"ref": 1})), _calls(("back", {}))
+        end = _calls(("finish", {"status": "done", "answer": "@ada, 1m"}))
+        ways = {
+            "between pages": [post, other, home, post, home, post, home, post],
+            "up and down": [down, top, down, top, down, top, down],
+            "by links": [click, back, click, back, click, back, back],
+            "all of it": [down, top, post, other, home, post, home, down, top, down],
+        }
+        for name, rounds in ways.items():
+            with self.subTest(name):
+                browser = _Feed()
+                result, requests = await self._run(browser, *rounds, end)
+                self.assertEqual((result.status, result.answer), ("done", "@ada, 1m"))
+                told = [request["messages"][-1]["content"] for request in requests]
+                self.assertIn("Do not go back to pages you know", "".join(told))
+                self.assertIn("Looking around shows nothing new", told[-1])
+                self.assertEqual(self._offered(requests[-1]), ["finish"])
+
+        browser = _Feed()
+        _result, requests = await self._run(browser, *ways["between pages"], end)
+        # The fourth way back in a row is the last one; a page it does not know stays open to it.
+        self.assertEqual(len(browser.actions), 7)
+        self.assertIn("Not done", requests[-1]["messages"][-1]["content"])
+        rounds = [post, home, post, home, other, home, end]
+        browser = _Feed()
+        _result, requests = await self._run(browser, *rounds)
+        self.assertEqual(len(browser.actions), 7)
+        self.assertNotIn("Do not go back", requests[-1]["messages"][-1]["content"])
+
+    async def test_a_list_and_its_pages_are_worked_through_without_a_warning(self) -> None:
+        back = _calls(("back", {}))
+        pages = [step for ref in range(1, 9) for step in (_calls(("click", {"ref": ref})), back)]
+        end = _calls(("finish", {"status": "done", "answer": "x"}))
+        _result, requests = await self._run(_Feed(), *pages, end)
+        self.assertNotIn("Do not go back", str(requests))
+        down = _calls(("scroll", {"direction": "down"}))
+        _result, requests = await self._run(_Feed(), *[down] * 12, end)
+        self.assertNotIn("Do not go back", str(requests))
+
+    async def test_the_text_of_earlier_pages_stays_with_the_model(self) -> None:
+        post = _calls(("open", {"url": "/ada/status/1"}))
+        down = _calls(("scroll", {"direction": "down"}))
+        end = _calls(("finish", {"status": "done", "answer": "x"}))
+        _result, requests = await self._run(
+            _Feed(), down, post, _calls(("open", {"url": "/bob/status/2"})), end, signed_in=True
+        )
+        scrolled, on_post, last = (request["messages"][-1]["content"] for request in requests[1:4])
+        self.assertIn("Post of user4", scrolled.partition("What you saw earlier")[0])
+        self.assertIn("Post of user0", scrolled.partition("What you saw earlier")[2])
+        for told in (on_post, last):
+            now, _, before = told.partition("What you saw earlier")
+            self.assertNotIn("Post of user0", now)
+            self.assertIn("Address: /home\n", before)
+            self.assertIn("@user0\n1m\nPost of user0", before)
+            self.assertIn("Post of user4", before)
+            # The menu every page has is left out, and a browser agent's website is not named.
+            self.assertNotIn("Explore", before)
+            self.assertNotIn("shop.example", told)
+        self.assertIn("Address: /ada/status/1\n", last.partition("What you saw earlier")[2])
+        # Only the newest message carries it.
+        self.assertEqual(json.dumps(requests[3]["messages"]).count("What you saw earlier. "), 1)
+
+    async def test_links_in_the_text_stay_with_it_and_do_not_name_an_agents_site(self) -> None:
+        text = "Order 41 (https://shop.example/orders/41)\nHelp (https://docs.lamps.example/a)"
+        read = {"ok": True, "text": text, "parts": 1}
+        browser = _Browser({"observe": {**_VIEW, "text": text}, "read": read})
+        rounds = [_calls(("read", {})), _calls(("finish", {"status": "done", "answer": "x"}))]
+        _result, requests = await self._run(browser, *rounds, signed_in=True)
+        for request in requests:
+            told = request["messages"][-1]["content"]
+            self.assertIn("Order 41 (/orders/41)\nHelp (https://docs.lamps.example/a)", told)
+            self.assertNotIn("shop.example", told)
+
+    async def test_what_scrolled_away_is_kept_once_and_in_order(self) -> None:
+        def look(*orders: int, likes: int) -> dict:
+            lines = [f"Order {number}\n{likes} likes\n2h" for number in orders]
+            return {"url": "https://shop.example/", "text": "\n".join(["Menu", *lines, "Foot"])}
+
+        trail = Trail()
+        for number, orders in enumerate(((41, 42, 43), (42, 43, 44), (44, 45, 46))):
+            trail.look(look(*orders, likes=number))
+        kept = [line for line in trail.earlier(str).splitlines() if line.startswith("Order")]
+        self.assertEqual(kept, ["Order 41", "Order 42", "Order 43"])
+        seen = [line for line in trail.recent(str).splitlines() if line.startswith("Order")]
+        self.assertEqual(seen, [f"Order {number}" for number in range(41, 47)])
+
+    async def test_a_long_text_is_read_in_parts_and_a_part_is_news_once(self) -> None:
+        read = _calls(("read", {"part": 2}))
+        browser = _Browser({"read": {"ok": True, "text": "The end", "parts": 2}})
+        rounds = [read, read, read, _calls(("finish", {"status": "done", "answer": "x"}))]
+        _result, requests = await self._run(browser, *rounds)
+        self.assertEqual(browser.actions[1], ("read", {"part": 2}))
+        self.assertIn("The page has 2 parts of text.", requests[1]["messages"][-1]["content"])
+        self.assertNotIn("seen all of this", requests[2]["messages"][-1]["content"])
+        self.assertIn("seen all of this", requests[3]["messages"][-1]["content"])
 
     async def test_the_time_limit_a_dead_browser_and_stop(self) -> None:
         with patch.object(agent, "MAX_SECONDS", 0.05):
 
             class Slow(_Browser):
                 async def run(self, action: str, **arguments: Any) -> dict:
-                    import asyncio
-
                     await asyncio.sleep(1)
                     return {"ok": True}
 
@@ -313,12 +596,165 @@ class LoopTests(IsolatedAsyncioTestCase):
         self.assertEqual([m["role"] for m in requests[0]["messages"]], ["system", "user"])
 
 
+_REFUSED = {"ok": False, "error": "Not pressed", "reason": "send"}
+_FORM = {
+    "ok": True,
+    "url": "https://shop.example/book",
+    "button": " Book\n demo ",
+    "fields": [{"name": "Email", "value": "a@b.co"}, {"name": "Note", "value": " "}, "junk"],
+}
+
+
+class _Form(_Browser):
+    """A page whose first control sends the form; ``sent`` are the answers to an approved press."""
+
+    def __init__(self, *sent: dict) -> None:
+        super().__init__({"click": _REFUSED, "form": _FORM})
+        self.sent = list(sent)
+
+    async def run(self, action: str, **arguments: Any) -> dict:
+        answer = await super().run(action, **arguments)
+        if action == "send":
+            return self.sent.pop(0) if self.sent else {"ok": True, "pressed": True}
+        return answer
+
+    def names(self) -> list[str]:
+        return [name for name, _ in self.actions]
+
+
+class ApprovalTests(_Loop):
+    """The run pauses before a form is sent and goes on in the same browser."""
+
+    PRESS = _calls(("click", {"ref": 1}))
+    END = _calls(("finish", {"status": "done", "answer": "Booked"}))
+
+    async def _decide(self, browser: _Browser, *rounds: Any, answers: list[str]) -> Any:
+        self.asked: list[SendRequest] = []
+        decisions = iter(answers)
+
+        async def ask(request: SendRequest, _seconds: float) -> Decision:
+            self.asked.append(request)
+            kind, _, note = next(decisions).partition(":")
+            return Decision(kind, note)
+
+        return await self._run(browser, *rounds, ask=ask)
+
+    async def test_an_approved_form_is_sent_by_the_held_press(self) -> None:
+        browser = _Form()
+        result, requests = await self._decide(browser, self.PRESS, self.END, answers=["approved"])
+        self.assertEqual((result.status, result.answer), ("done", "Booked"))
+        self.assertEqual(browser.names(), ["open", "click", "form", "send"])
+        self.assertEqual(
+            self.asked,
+            [SendRequest(_FORM["url"], "Book demo", (FormField("Email", "a@b.co"),))],
+        )
+        self.assertIn("approved the form", requests[1]["messages"][-1]["content"])
+        self.assertEqual(
+            [(step.text, step.status) for step in result.steps[1:]],
+            [
+                ("The form is ready to send", "done"),
+                ("Approved", "done"),
+                ("Sending the form", "done"),
+            ],
+        )
+        self.assertIn((2, "Waiting for approval", "running"), self.steps)
+
+    async def test_a_change_is_made_on_the_same_page_and_asked_about_again(self) -> None:
+        browser = _Form()
+        result, requests = await self._decide(
+            browser,
+            # What the model planned after the press is out of date once the user answered.
+            _calls(("click", {"ref": 1}), ("type", {"ref": 2, "text": "old"})),
+            _calls(("type", {"ref": 2, "text": "new"}), ("click", {"ref": 1})),
+            self.END,
+            answers=["changed:Use the new address", "approved"],
+        )
+        self.assertEqual(result.status, "done")
+        self.assertEqual(
+            browser.names(), ["open", "click", "form", "type", "click", "form", "send"]
+        )
+        told = [m["content"] for m in requests[1]["messages"] if m["role"] == "tool"]
+        self.assertIn("<change>\nUse the new address\n</change>", told[0])
+        self.assertIn("Not done", told[1])
+
+    async def test_a_declined_unanswered_or_stopped_form_ends_the_run_unsent(self) -> None:
+        for kind, status in (
+            ("declined", "not_sent"),
+            ("expired", "needs_confirmation"),
+            ("stopped", "cancelled"),
+        ):
+            with self.subTest(kind=kind):
+                browser = _Form()
+                result, requests = await self._decide(browser, self.PRESS, answers=[kind])
+                self.assertEqual((result.status, len(requests)), (status, 1))
+                self.assertNotIn("send", browser.names())
+
+    async def test_a_form_the_page_changed_meanwhile_is_shown_again(self) -> None:
+        browser = _Form(_REFUSED)
+        result, _ = await self._decide(
+            browser, self.PRESS, self.END, answers=["approved", "approved"]
+        )
+        self.assertEqual(result.status, "done")
+        self.assertEqual(browser.names(), ["open", "click", "form", "send", "form", "send"])
+
+    async def test_a_press_that_did_not_happen_is_not_reported_as_sent(self) -> None:
+        browser = _Form({"ok": False, "error": "This control is gone."})
+        _result, requests = await self._decide(browser, self.PRESS, self.END, answers=["approved"])
+        self.assertIn("could not be pressed", requests[1]["messages"][-1]["content"])
+
+    async def test_the_model_cannot_end_by_leaving_the_question_to_the_chat(self) -> None:
+        leave = _calls(("finish", {"status": "needs_confirmation", "answer": "Send it?"}))
+        result, requests = await self._decide(
+            _Form(), leave, self.PRESS, self.END, answers=["approved"]
+        )
+        self.assertEqual(result.status, "done")
+        finish = requests[0]["tools"][-1]["function"]["parameters"]["properties"]["status"]
+        self.assertEqual(finish["enum"], ["done", "failed"])
+        self.assertIn("the user is asked first", requests[1]["messages"][-1]["content"])
+
+    async def test_waiting_costs_no_time_or_actions_and_has_its_own_limits(self) -> None:
+        async def slow(_request: SendRequest, _seconds: float) -> Decision:
+            await asyncio.sleep(0.3)
+            return Decision("approved")
+
+        with (
+            patch.object(agent, "MAX_SECONDS", 0.2),
+            patch.object(agent, "SECONDS_AFTER_ANSWER", 0.2),
+            patch.object(agent, "MAX_ACTIONS", 2),
+        ):
+            result, _ = await self._run(_Form(), self.PRESS, self.END, ask=slow)
+        self.assertEqual(result.status, "done")
+        with patch.object(agent, "MAX_QUESTIONS", 2):
+            browser = _Form()
+            result, _ = await self._decide(
+                browser, *[self.PRESS] * 3, answers=["changed:a", "changed:b"]
+            )
+        self.assertEqual((result.status, len(self.asked)), ("needs_confirmation", 2))
+        self.assertNotIn("send", browser.names())
+
+    async def test_a_site_named_in_a_change_may_be_opened(self) -> None:
+        browser = _Form()
+        await self._decide(
+            browser,
+            self.PRESS,
+            _calls(("open", {"url": "https://other-shop.example/"})),
+            self.END,
+            answers=["changed:Take the address from other-shop.example"],
+        )
+        self.assertIn(("open", {"url": "https://other-shop.example/"}), browser.actions)
+
+
 class DescribeTests(TestCase):
     def test_a_page_view(self) -> None:
         text = describe_page(_VIEW)
         self.assertIn('[1] link "Contact", to /contact', text)
         self.assertIn('[2] input (text) "Email", value "a@b.co"', text)
-        self.assertIn("(3 more further down", text)
+        self.assertIn('[4] button "13:30", chosen', text)
+        self.assertIn("0 more are further up and 3 further down", text)
+        self.assertIn("the top of the page", text)
+        end = describe_page({**_VIEW, "scroll_y": 180, "elements_above": 2})
+        self.assertIn("2 more are further up and 1 further down", end)
+        self.assertIn("the end of the page", end)
 
     def test_images_come_in_page_order_with_address_and_size(self) -> None:
         text = describe_page(_VIEW)

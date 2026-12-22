@@ -145,7 +145,9 @@ test("Regenerate lists what the reply already did, answers again and switches ve
   await expect(thread.getByText(SECOND, { exact: true })).toBeVisible();
   await expect(thread.getByText(FIRST, { exact: true })).toHaveCount(0);
   await expect(thread.getByTestId("chat-reply-version")).toHaveText("2 / 2");
-  expect(calls.regenerate).toEqual([{ credential_id: CREDENTIAL_ID, model: "gpt-4o", allow_build: true }]);
+  expect(calls.regenerate).toEqual([
+    { credential_id: CREDENTIAL_ID, model: "gpt-4o", allow_build: true, browser_approval: true },
+  ]);
 
   await thread.getByRole("button", { name: "Previous version" }).click();
   await expect(thread.getByText(FIRST, { exact: true })).toBeVisible();
