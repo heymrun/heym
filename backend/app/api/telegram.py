@@ -296,7 +296,14 @@ async def telegram_webhook(node_id: str, request: Request) -> dict[str, Any]:
             detail="No workflow found for this webhook URL",
         )
 
-    trigger_node = next((node for node in workflow.nodes if node.get("id") == node_id), None)
+    trigger_node = next(
+        (
+            node
+            for node in workflow.nodes
+            if node.get("id") == node_id and node.get("type") == "telegramTrigger"
+        ),
+        None,
+    )
     credential_id = None
     if trigger_node:
         credential_id = trigger_node.get("data", {}).get("credentialId") or None

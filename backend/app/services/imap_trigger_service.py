@@ -18,8 +18,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.db.models import Credential, CredentialType, TriggerPollState, Workflow
+from app.db.models import CredentialType, TriggerPollState, Workflow
 from app.db.session import async_session_maker
+from app.services.credential_access import get_accessible_credential
 from app.services.distributed_lock import lock_service
 from app.services.encryption import decrypt_config
 from app.services.trigger_run_dispatch import (
@@ -557,7 +558,7 @@ class ImapTriggerManager:
             return
 
         async with self._parallel_polls:
-            credential_config = await self._load_credential_config(credential_id)
+            credential_config = await self._load_credential_config(credential_id, workflow.owner_id)
             if credential_config is None:
                 logger.warning(
                     "Skipping IMAP trigger for workflow %s node %s because credential is "
@@ -791,22 +792,19 @@ class ImapTriggerManager:
                 )
                 return
 
-    async def _load_credential_config(self, credential_id: str) -> dict[str, Any] | None:
+    async def _load_credential_config(
+        self, credential_id: str, owner_id: uuid.UUID
+    ) -> dict[str, Any] | None:
+        """The mailbox config, when the workflow's owner may use the credential."""
         try:
             credential_uuid = uuid.UUID(credential_id)
         except ValueError:
             return None
 
         async with async_session_maker() as db:
-            result = await db.execute(
-                select(Credential).where(
-                    Credential.id == credential_uuid,
-                    Credential.type == CredentialType.imap,
-                )
-            )
-            credential = result.scalar_one_or_none()
+            credential = await get_accessible_credential(db, credential_uuid, owner_id)
 
-        if credential is None:
+        if credential is None or credential.type != CredentialType.imap:
             return None
         return decrypt_config(credential.encrypted_config)
 

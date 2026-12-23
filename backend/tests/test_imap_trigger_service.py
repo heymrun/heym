@@ -24,7 +24,7 @@ from app.services.imap_trigger_service import (
 class ImapTriggerManagerPollingTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.manager = ImapTriggerManager()
-        self.workflow = SimpleNamespace(id=uuid.uuid4())
+        self.workflow = SimpleNamespace(id=uuid.uuid4(), owner_id=uuid.uuid4())
         self.node = {
             "id": "imap-node",
             "type": "imapTrigger",
@@ -233,7 +233,7 @@ class ImapParallelPollCapTests(unittest.IsolatedAsyncioTestCase):
                 await release.wait()
             return ImapCursor("1", 1), []
 
-        workflows = [SimpleNamespace(id=uuid.uuid4()) for _ in range(2)]
+        workflows = [SimpleNamespace(id=uuid.uuid4(), owner_id=uuid.uuid4()) for _ in range(2)]
         nodes = [
             {"id": name, "type": "imapTrigger", "data": {"credentialId": name}}
             for name in ("a", "b")
@@ -241,7 +241,7 @@ class ImapParallelPollCapTests(unittest.IsolatedAsyncioTestCase):
         with patch.multiple(
             manager,
             _claim_cursor=AsyncMock(return_value=_CursorClaim(due=True)),
-            _load_credential_config=AsyncMock(side_effect=lambda cid: {"name": cid}),
+            _load_credential_config=AsyncMock(side_effect=lambda cid, _owner_id: {"name": cid}),
             _fetch_node_messages=AsyncMock(side_effect=fetch),
             _insert_baseline=AsyncMock(),
         ):

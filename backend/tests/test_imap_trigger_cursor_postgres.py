@@ -42,7 +42,7 @@ class ImapCursorStorageTests(ConcurrencyPostgresCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
         self.addAsyncCleanup(self._drop_cursors)
-        self.workflow = SimpleNamespace(id=self.workflow_id, nodes=[NODE])
+        self.workflow = SimpleNamespace(id=self.workflow_id, owner_id=self.user_id, nodes=[NODE])
         self.runs: Counter[str] = Counter()
         leader = patch.object(imap_trigger_service, "lock_service", SimpleNamespace(is_leader=True))
         leader.start()

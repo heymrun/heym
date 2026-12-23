@@ -440,7 +440,7 @@ async def slack_webhook(node_id: str, request: Request) -> dict[str, Any]:
 
     # Find the trigger node's credentialId
     trigger_node = next(
-        (n for n in workflow.nodes if n.get("id") == node_id),
+        (n for n in workflow.nodes if n.get("id") == node_id and n.get("type") == "slackTrigger"),
         None,
     )
     credential_id: str | None = None

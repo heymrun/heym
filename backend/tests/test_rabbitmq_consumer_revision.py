@@ -118,6 +118,10 @@ class RabbitMQConsumerSyncTests(unittest.IsolatedAsyncioTestCase):
                 "_get_workflows_with_rabbitmq_receive",
                 new=AsyncMock(return_value=[self.workflow]),
             ),
+            patch(
+                "app.services.rabbitmq_consumer.load_accessible_credential_ids",
+                new=AsyncMock(side_effect=lambda _db, _owner_id: {str(self.credential_id)}),
+            ),
             patch.object(self.manager, "_start_consumer", new=self.calls.start),
             patch.object(self.manager, "_stop_consumer", new=self.calls.stop),
         ):
@@ -440,6 +444,10 @@ class RabbitMQFailedStartTests(unittest.IsolatedAsyncioTestCase):
                 self.manager,
                 "_get_workflows_with_rabbitmq_receive",
                 new=AsyncMock(return_value=[self.workflow]),
+            ),
+            patch(
+                "app.services.rabbitmq_consumer.load_accessible_credential_ids",
+                new=AsyncMock(return_value={str(self.credential_id)}),
             ),
             patch("app.services.rabbitmq_consumer.aio_pika.connect_robust", new=connect),
             self.assertLogs("rabbitmq_consumer", level="INFO"),

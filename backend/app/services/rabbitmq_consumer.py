@@ -25,6 +25,7 @@ from app.db.models import Credential, ExecutionHistory, Workflow
 from app.db.session import async_session_maker
 from app.services.cluster.dispatch import dispatch_workflow, log_offloaded_run
 from app.services.cluster.run_history import record_failed_dispatch
+from app.services.credential_access import load_accessible_credential_ids
 from app.services.credential_config import config_int
 from app.services.distributed_lock import lock_service
 from app.services.encryption import decrypt_config
@@ -77,6 +78,14 @@ def config_revision(config: dict[str, Any] | None) -> str:
         return "unavailable"
     encoded = json.dumps(config, sort_keys=True, default=str).encode("utf-8")
     return hmac.new(_REVISION_KEY, encoded, hashlib.sha256).hexdigest()[:16]
+
+
+def _canonical_id(credential_id: Any) -> str | None:
+    """A credential id in the spelling ids are compared in, or None when it is not a UUID."""
+    try:
+        return str(uuid.UUID(str(credential_id)))
+    except ValueError:
+        return None
 
 
 class ConsumerInfo:
@@ -183,12 +192,22 @@ class RabbitMQConsumerManager:
                 for workflow in workflows
                 for node in self._find_rabbitmq_receive_nodes(workflow.nodes)
             ]
-            configs = await self._load_credential_configs(
-                db,
-                {node.get("data", {}).get("credentialId") or "" for _, node in receive_nodes},
-            )
+            # A credential id alone grants nothing: the workflow's owner must be able to use it.
+            allowed = {
+                owner_id: await load_accessible_credential_ids(db, owner_id)
+                for owner_id in {workflow.owner_id for workflow, _ in receive_nodes}
+            }
+            # Compared in one spelling: a node that names a credential in upper case or in
+            # braces names the same credential. A refused id is not loaded at all.
+            usable: list[str | None] = []
+            for workflow, node in receive_nodes:
+                credential_id = _canonical_id(node.get("data", {}).get("credentialId"))
+                usable.append(
+                    credential_id if credential_id in allowed[workflow.owner_id] else None
+                )
+            configs = await self._load_credential_configs(db, {c for c in usable if c})
 
-        for workflow, node in receive_nodes:
+        for (workflow, node), usable_id in zip(receive_nodes, usable):
             node_id = node.get("id", "")
             node_data = node.get("data", {})
             credential_id = node_data.get("credentialId")
@@ -197,7 +216,8 @@ class RabbitMQConsumerManager:
             if not credential_id or not queue_name:
                 continue
 
-            config = configs.get(credential_id)
+            # A node whose credential is refused keeps no config, so _start_consumer reports it.
+            config = configs.get(usable_id)
             key = self._get_consumer_key(
                 workflow.id, node_id, credential_id, queue_name, config_revision(config)
             )

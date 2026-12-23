@@ -195,3 +195,9 @@ vulnerabilities in Heym:
   planted ran when Heym ran git on the backend (GHSA-ccv5-pm5h-v86p), and for
   plugin nodes that loaded a plugin from any folder, so a signed-in user could
   run their own uploaded Python in the backend (GHSA-5cp4-mmj5-c797).
+- [@DogukanK](https://github.com/DogukanK) (Dogukan Kurnaz) for the IMAP,
+  RabbitMQ, Telegram, Slack and Discord triggers loading their credential by id
+  alone, so a signed-in user who saw another user's credential id in a shared
+  workflow, even a read-only one, could receive that user's mail, queue messages
+  and webhook events in a workflow of their own (GHSA-m783-xxxr-873v), and for
+  contributing the remediation.

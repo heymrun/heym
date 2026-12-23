@@ -171,7 +171,8 @@ async def _find_workflow_by_node_id(
     verifies: RequestVerifier,
 ) -> Workflow | None:
     """The workflow whose Discord Trigger has this node id (see find_trigger_workflow)."""
-    return await find_trigger_workflow(db, node_id, "discordTrigger", verifies)
+    # The credential holds Discord's published public key, not a secret.
+    return await find_trigger_workflow(db, node_id, "discordTrigger", verifies, key_is_public=True)
 
 
 async def _get_public_key(db: AsyncSession, credential_id: str) -> str | None:
@@ -437,7 +438,11 @@ async def discord_webhook(node_id: str, request: Request) -> dict[str, Any]:
         )
 
     trigger_node = next(
-        (node for node in workflow.nodes if node.get("id") == node_id),
+        (
+            node
+            for node in workflow.nodes
+            if node.get("id") == node_id and node.get("type") == "discordTrigger"
+        ),
         None,
     )
     credential_id: str | None = None
