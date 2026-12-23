@@ -226,6 +226,8 @@ class ChatTurn:
     offer_cleanup: bool = True
     # The client can show and answer the browser's question before a form is sent.
     browser_approval: bool = False
+    # The client shows a browser task the reply offers, and sends it on a yes.
+    browser_offer: bool = False
 
 
 @dataclass(frozen=True)
@@ -869,7 +871,7 @@ async def _run_chat_turn(
                 allow_knowledge_base_creation=turn.build is not None and not turn.build.skill_only,
                 build_reference=build.reference() if build is not None else "",
                 file_rules=files.instructions()
-                + browser_prompt_block(approval=turn.browser_approval),
+                + browser_prompt_block(approval=turn.browser_approval, offer=turn.browser_offer),
                 conversation_instructions=(
                     (conversation_row.instructions or "") if conversation_row else ""
                 ),
@@ -955,6 +957,7 @@ async def _run_chat_turn(
                     trace_context=trace_context,
                     team_id=team_id,
                     approval=turn.browser_approval,
+                    offer=turn.browser_offer,
                 ),
                 repeat_guard=earlier,
                 team_id=team_id,
@@ -1233,6 +1236,7 @@ async def _dequeue_next_turn(conv_id: str, item_id: uuid.UUID | None = None) -> 
             build=queued_build,
             author_id=item.author_user_id,
             browser_approval=item.browser_approval,
+            browser_offer=item.browser_offer,
         )
         queued_item_id = item.id
         await db.delete(item)
@@ -1287,6 +1291,7 @@ async def _process_chat(
     build: BuildRequest | None = None,
     regenerate_of: uuid.UUID | None = None,
     browser_approval: bool = False,
+    browser_offer: bool = False,
 ) -> None:
     """Background coroutine: streams assistant replies and drains queued messages.
 
@@ -1305,6 +1310,7 @@ async def _process_chat(
         build=build,
         regenerate_of=regenerate_of,
         browser_approval=browser_approval,
+        browser_offer=browser_offer,
     )
 
     last_turn: ChatTurn | None = None
@@ -2381,6 +2387,7 @@ async def send_message(
             allow_skill_write=build is not None and build.skill_only,
             build_target_workflow_id=build.target_workflow_id if build is not None else None,
             browser_approval=body.browser_approval,
+            browser_offer=body.browser_offer,
             author_user_id=current_user.id,
             created_at=queued_at,
             updated_at=queued_at,
@@ -2476,6 +2483,7 @@ async def send_message(
             public_base_url=public_base_url,
             build=build,
             browser_approval=body.browser_approval,
+            browser_offer=body.browser_offer,
         )
     )
     _chat_tasks[conv_id_str] = task
@@ -2586,6 +2594,7 @@ async def regenerate_reply(
             build=build,
             regenerate_of=reply.id,
             browser_approval=body.browser_approval,
+            browser_offer=body.browser_offer,
         )
     )
     _chat_tasks[conv_id_str] = task

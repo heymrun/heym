@@ -54,6 +54,7 @@ from app.services.chat_browser.agents import (
     BrowserAgent,
     BrowserAgentError,
     browser_agent,
+    find_browser_agent,
     list_browser_agents,
     mentioned_agents,
     save_session,
@@ -70,6 +71,12 @@ from app.services.chat_browser.approval import (
 )
 from app.services.chat_browser.driver import VIEWPORT
 from app.services.chat_browser.frames import FrameFile, session_slot, sweep_stale_frames
+from app.services.chat_browser.offer import (
+    OFFER_BROWSER_TASK_SCHEMA,
+    OFFER_BROWSER_TASK_TOOL,
+    OFFER_RULES,
+    offer_args,
+)
 from app.services.chat_browser.scope import site_of, without_site
 from app.services.chat_browser.session import (
     BrowserFrame,
@@ -194,6 +201,7 @@ site, so do not call it once per click.
 - Screenshots and downloads come back with `markdown`. Put that text into your answer as it is, so \
 the user sees the picture or gets the link.
 {sending}\
+{offering}\
 - It never types passwords, one-time codes or payment details and does not sign in. Never put them \
 into `task`; tell the user to do that step themselves, or offer a browser agent.
 - A browser agent (also: browser bot) is a website with the user's saved session. Each one is a \
@@ -253,11 +261,12 @@ def browser_enabled() -> bool:
     return os.environ.get(ENABLED_ENV, "true").strip().lower() not in ("0", "false", "no", "off")
 
 
-def browser_prompt_block(*, approval: bool = False) -> str:
+def browser_prompt_block(*, approval: bool = False, offer: bool = False) -> str:
     """The static rules for the tool, or nothing when it is off."""
     if not browser_enabled():
         return ""
-    return _RULES.replace("{sending}", _ASKING_RULE if approval else _SEND_RULE)
+    rules = _RULES.replace("{sending}", _ASKING_RULE if approval else _SEND_RULE)
+    return rules.replace("{offering}", OFFER_RULES if offer else "")
 
 
 def decide_send(
@@ -310,6 +319,7 @@ class ChatBrowserTools:
         trace_context: LLMTraceContext | None = None,
         team_id: uuid.UUID | None = None,
         approval: bool = False,
+        offer: bool = False,
     ) -> None:
         self.user = user
         self.conversation_id = conversation_id
@@ -322,18 +332,24 @@ class ChatBrowserTools:
         self._team_id = team_id
         # The client shows the question before a form is sent and can answer it.
         self._approval = approval
+        # The client shows a task the model offers, and sends it when the user says yes.
+        self._offer = offer
+        self._offered = False
 
     def schemas(self) -> list[dict[str, Any]]:
         if not browser_enabled():
             return []
-        return [_ASKING_SCHEMA if self._approval else BROWSE_WEB_SCHEMA]
+        browse = _ASKING_SCHEMA if self._approval else BROWSE_WEB_SCHEMA
+        return [browse, OFFER_BROWSER_TASK_SCHEMA] if self._offer else [browse]
 
     @staticmethod
     def handles(name: str) -> bool:
-        return name == BROWSE_WEB_TOOL and browser_enabled()
+        return name in (BROWSE_WEB_TOOL, OFFER_BROWSER_TASK_TOOL) and browser_enabled()
 
     @staticmethod
-    def step_label(_name: str, args: dict[str, Any] | None = None) -> str:
+    def step_label(name: str, args: dict[str, Any] | None = None) -> str:
+        if name == OFFER_BROWSER_TASK_TOOL:
+            return "Offering to do it in the browser..."
         args = args or {}
         agent = str(args.get("agent") or "").strip().removeprefix("@")[:100]
         if agent:
@@ -341,7 +357,9 @@ class ChatBrowserTools:
         return f"Browsing {_host(args.get('url'))}..."
 
     @staticmethod
-    def display_args(_name: str, args: dict[str, Any]) -> dict[str, Any]:
+    def display_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if name == OFFER_BROWSER_TASK_TOOL:
+            return offer_args(args, _address(args.get("url")), MAX_TASK_CHARS)
         shown = {"url": str(args.get("url") or "")[:300], "task": str(args.get("task") or "")}
         shown["task"] = shown["task"][:MAX_TASK_CHARS]
         if args.get("agent"):
@@ -349,9 +367,11 @@ class ChatBrowserTools:
         return {**shown, "send_form": True} if args.get("send_form") is True else shown
 
     async def call(
-        self, _name: str, args: dict[str, Any], *, progress: ToolProgress | None = None
+        self, name: str, args: dict[str, Any], *, progress: ToolProgress | None = None
     ) -> BuildToolOutcome:
         """Check the start address, run the task, keep its screenshots, report."""
+        if name == OFFER_BROWSER_TASK_TOOL:
+            return await self._make_offer(args)
         task = str(args.get("task") or "").strip()
         if not task:
             return _failed("Pass `task`: what to do on the site and what to report back.")
@@ -366,6 +386,38 @@ class ChatBrowserTools:
         except BrowserAgentError as exc:
             self._audit(f"agent {reference[:100]}", OUTCOME_DENIED, reason=str(exc)[:200])
             return _failed(str(exc))
+
+    async def _make_offer(self, args: dict[str, Any]) -> BuildToolOutcome:
+        """Check that the offered task could start; the client shows it from the call itself."""
+        if not self._offer:
+            return _failed("This client cannot show an offer. Write it into your answer.")
+        if self._offered:
+            return _failed("This reply already carries an offer; one is the most.")
+        offer = offer_args(args, str(args.get("url") or "").strip(), MAX_TASK_CHARS)
+        if "title" not in offer or "task" not in offer:
+            return _failed("Pass `title`, a few words, and `task`, the whole task.")
+        try:
+            if "agent" in offer:
+                await find_browser_agent(
+                    self.user.id, offer["agent"], name_others=self._team_id is None
+                )
+            if "url" in offer or not ("agent" in offer or "in_work" in offer):
+                url = normalize_page_url(offer.get("url", ""))
+                await asyncio.to_thread(guard_page_url, url)
+        except (BrowserAgentError, WebPageError) as exc:
+            return _failed(str(exc))
+        self._offered = True
+        return BuildToolOutcome(
+            result=json.dumps(
+                {
+                    "ok": True,
+                    "next": "The user sees the question with Yes and No under your answer. Write "
+                    "the answer now, do not ask the question in it, and do not start the browser.",
+                }
+            ),
+            summary="Offered, waiting for a yes",
+            status="success",
+        )
 
     async def _start(
         self,
@@ -642,6 +694,15 @@ class ChatBrowserTools:
 
 
 _GOOD_ENDINGS = (DONE, NEEDS_CONFIRMATION, NOT_SENT)
+
+
+def _address(raw: object) -> str:
+    """The address in full where it is one, else as it was passed."""
+    text = str(raw or "").strip()
+    try:
+        return normalize_page_url(text)
+    except WebPageError:
+        return text
 
 
 def _host(raw: object) -> str:

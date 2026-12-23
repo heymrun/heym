@@ -20,6 +20,7 @@ from app.api.chat_browser import ChatBrowserTools, browser_prompt_block
 from app.models.chat_schemas import BrowserDecisionRequest
 from app.services.chat_browser import approval
 from app.services.chat_browser.agent import BrowseResult, Download, Screenshot, Step
+from app.services.chat_browser.agents import BrowserAgentError
 from app.services.chat_browser.approval import FormField, SendRequest
 from app.services.chat_browser.frames import FrameFile
 from app.services.chat_browser.session import BrowserFrame, BrowserUnavailableError
@@ -27,6 +28,7 @@ from app.services.chat_progress import ToolProgress
 from app.services.chat_reply_versions import is_action_tool
 from app.services.file_origin import current_session
 from app.services.llm_trace import LLMTraceContext
+from app.services.web_page_loader import WebPageBlockedError
 
 _JPEG = b"\xff\xd8\xffjpeg"
 
@@ -106,7 +108,7 @@ class _Rooted:
         return None
 
     def _tools(
-        self, team_id: uuid.UUID | None = None, *, approval: bool = False
+        self, team_id: uuid.UUID | None = None, *, approval: bool = False, offer: bool = False
     ) -> ChatBrowserTools:
         self.user = SimpleNamespace(id=uuid.uuid4(), email="a@example.com")
         self.conversation_id = uuid.uuid4()
@@ -123,6 +125,7 @@ class _Rooted:
             ),
             team_id=team_id,
             approval=approval,
+            offer=offer,
         )
 
 
@@ -295,6 +298,96 @@ class CallTests(_Rooted, IsolatedAsyncioTestCase):
                 outcome = await self._tools().call("browse_web", {"url": "a.example", "task": "x"})
         self.assertIn("in use", outcome.summary)
         self.assertEqual(self.sessions, [])
+
+
+class OfferTests(_Rooted, IsolatedAsyncioTestCase):
+    """``offer_browser_task``: asks the user under the answer, and opens nothing by itself."""
+
+    OFFER = {
+        "title": " Create a\n company page ",
+        "url": "shop.example/pages/new",
+        "task": "Create a company page called Northwind.",
+    }
+
+    def setUp(self) -> None:
+        self._root()
+
+    async def test_an_offer_starts_no_browser_and_the_client_reads_it_from_the_call(self) -> None:
+        tools = self._tools(offer=True)
+        outcome = await tools.call("offer_browser_task", dict(self.OFFER))
+        self.assertEqual(outcome.status, "success")
+        self.assertTrue(json.loads(outcome.result)["ok"])
+        self.assertEqual(self.sessions, [])
+        self.assertEqual(
+            tools.display_args("offer_browser_task", {**self.OFFER, "extra": "x"}),
+            {
+                "title": "Create a company page",
+                "url": "https://shop.example/pages/new",
+                "task": "Create a company page called Northwind.",
+            },
+        )
+
+    async def test_one_offer_a_reply(self) -> None:
+        tools = self._tools(offer=True)
+        await tools.call("offer_browser_task", dict(self.OFFER))
+        again = await tools.call("offer_browser_task", dict(self.OFFER))
+        self.assertEqual(again.status, "error")
+
+    async def test_an_offer_that_could_not_start_is_refused(self) -> None:
+        for missing in ("title", "task", "url"):
+            with self.subTest(missing=missing):
+                args = {key: value for key, value in self.OFFER.items() if key != missing}
+                outcome = await self._tools(offer=True).call("offer_browser_task", args)
+                self.assertEqual(outcome.status, "error")
+        blocked = WebPageBlockedError("Private addresses are refused.")
+        with patch("app.api.chat_browser.guard_page_url", side_effect=blocked):
+            outcome = await self._tools(offer=True).call("offer_browser_task", dict(self.OFFER))
+        self.assertIn("Private addresses", json.loads(outcome.result)["error"])
+
+    async def test_an_agent_needs_no_address_and_is_looked_up_by_name(self) -> None:
+        args = {"title": "Check orders", "task": "Read the orders", "agent": "@Shop"}
+        with patch("app.api.chat_browser.find_browser_agent", AsyncMock()) as find:
+            tools = self._tools(uuid.uuid4(), offer=True)
+            outcome = await tools.call("offer_browser_task", args)
+            self.assertEqual(outcome.status, "success")
+            find.assert_awaited_once_with(self.user.id, "Shop", name_others=False)
+            find.side_effect = BrowserAgentError("No such agent.")
+            refused = await self._tools(offer=True).call("offer_browser_task", args)
+        self.assertEqual(refused.status, "error")
+
+    async def test_a_task_in_heym_work_needs_no_address_and_carries_none(self) -> None:
+        args = {
+            "title": "Add a page to the menu",
+            "task": "Open Add to sidebar and ask me which page.",
+            "in_work": True,
+            "url": "http://localhost:4018/home",
+            "agent": "Shop",
+        }
+        tools = self._tools(offer=True)
+        with patch("app.api.chat_browser.find_browser_agent", AsyncMock()) as find:
+            outcome = await tools.call("offer_browser_task", args)
+        self.assertEqual(outcome.status, "success")
+        find.assert_not_awaited()
+        self.assertEqual(self.sessions, [])
+        self.assertEqual(
+            tools.display_args("offer_browser_task", args),
+            {"title": args["title"], "task": args["task"], "in_work": True},
+        )
+
+    async def test_a_client_that_cannot_show_it_never_gets_it(self) -> None:
+        for offer in (False, True):
+            with self.subTest(offer=offer):
+                tools = self._tools(offer=offer)
+                names = [schema["function"]["name"] for schema in tools.schemas()]
+                self.assertEqual("offer_browser_task" in names, offer)
+                block = browser_prompt_block(approval=True, offer=offer)
+                self.assertEqual("offer_browser_task" in block, offer)
+                self.assertNotIn("{offering}", block)
+        outcome = await self._tools().call("offer_browser_task", dict(self.OFFER))
+        self.assertEqual(outcome.status, "error")
+
+    def test_regenerate_may_offer_again(self) -> None:
+        self.assertFalse(is_action_tool("offer_browser_task"))
 
 
 class ApprovalTests(_Rooted, IsolatedAsyncioTestCase):

@@ -61,10 +61,20 @@ export function looksLikeMarkdown(content: string): boolean {
   );
 }
 
+const SANDBOX_FILE_LINK_RE = /\bsandbox:(?=(?:https?:\/\/[^\s()<>]+)?\/api\/files\/)/gi;
+
+/**
+ * Some models write `sandbox:` in front of a file link. No browser follows that
+ * address, so the link to the Drive file would show as plain text.
+ */
+export function plainFileLinks(content: string): string {
+  return content.replace(SANDBOX_FILE_LINK_RE, "");
+}
+
 /** Render trusted-but-sanitized markdown to an HTML string for v-html. */
 export function renderMarkdown(content: string): string {
   if (!content) return "";
-  const html = marked(content, { breaks: true, gfm: true }) as string;
+  const html = marked(plainFileLinks(content), { breaks: true, gfm: true }) as string;
   return DOMPurify.sanitize(html, { ALLOWED_TAGS, ALLOWED_ATTR });
 }
 

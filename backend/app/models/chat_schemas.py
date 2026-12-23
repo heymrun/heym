@@ -281,6 +281,14 @@ class MessageCreate(BaseModel):
             "unless the message asks for it to be sent."
         ),
     )
+    browser_offer: bool = Field(
+        default=False,
+        description=(
+            "The client shows the task a reply offers to do in the browser (the arguments of its "
+            "`offer_browser_task` step) and sends it as a message when the user says yes. One with "
+            "`in_work` is done in Heym Work itself, by its Work assistant."
+        ),
+    )
     edit_message_id: uuid.UUID | None = Field(
         default=None,
         description=(
@@ -327,6 +335,7 @@ class ReplyRegenerate(BaseModel):
     allow_skill_write: bool = False
     target_workflow_id: uuid.UUID | None = None
     browser_approval: bool = Field(default=False, description="As for a new message.")
+    browser_offer: bool = Field(default=False, description="As for a new message.")
 
 
 class ReplyRegenerateResponse(BaseModel):

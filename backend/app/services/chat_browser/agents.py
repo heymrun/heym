@@ -105,6 +105,15 @@ def pick_agent(reference: str, agents: list[AgentName], *, name_others: bool = T
     raise BrowserAgentError(f"{missing} Their browser agents: {names}.")
 
 
+async def find_browser_agent(
+    user_id: uuid.UUID, reference: str, *, name_others: bool = True
+) -> AgentName:
+    """The agent a tool call names, without reading its address or cookies."""
+    async with async_session_maker() as db:
+        agents = await list_browser_agents(db, user_id)
+    return pick_agent(reference, agents, name_others=name_others)
+
+
 @asynccontextmanager
 async def browser_agent(
     user_id: uuid.UUID, reference: str, *, name_others: bool = True
@@ -113,9 +122,7 @@ async def browser_agent(
 
     Without ``name_others`` a refusal does not tell which other agents the user has.
     """
-    async with async_session_maker() as db:
-        agents = await list_browser_agents(db, user_id)
-        chosen = pick_agent(reference, agents, name_others=name_others)
+    chosen = await find_browser_agent(user_id, reference, name_others=name_others)
     with _agent_lock(chosen.id) as free:
         if not free:
             raise BrowserAgentError(

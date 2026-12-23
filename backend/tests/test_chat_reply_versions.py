@@ -16,6 +16,7 @@ from app.api import ai_assistant, chats
 from app.api.chat_files import INSPECT_FILE_TOOL, LIST_FILES_TOOL
 from app.db.models import CredentialType, DashboardMessageVersion
 from app.models.chat_schemas import ReplyRegenerate, ReplyVersionSelect
+from app.services.chat_browser.offer import OFFER_BROWSER_TASK_TOOL
 from app.services.chat_eval_mode import EVAL_TOOL_NAMES
 from app.services.chat_reply_versions import (
     NO_REQUEST,
@@ -87,6 +88,7 @@ class ToolClassificationTests(TestCase):
     def test_every_read_only_name_is_a_real_chat_tool(self) -> None:
         known = {tool["function"]["name"] for tool in ai_assistant.DASHBOARD_CHAT_TOOLS}
         known |= {LIST_FILES_TOOL, INSPECT_FILE_TOOL} | set(EVAL_TOOL_NAMES)
+        known |= {OFFER_BROWSER_TASK_TOOL}
 
         self.assertEqual(READ_ONLY_CHAT_TOOLS - known, set())
 
@@ -427,6 +429,7 @@ class RegenerateEndpointTests(IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["attachments"], [{"file_id": "d"}])
         self.assertEqual(kwargs["user_id"], self.user.id)
         self.assertEqual(kwargs["browser_approval"], self.body.browser_approval)
+        self.assertEqual(kwargs["browser_offer"], self.body.browser_offer)
         # The shown answer is kept as version 1 before the new one runs.
         self.assertEqual(self.db.add.call_args.args[0].position, 1)
         self.assertEqual((self.reply.version, self.reply.version_count), (1, 1))
