@@ -70,6 +70,8 @@ READ_ONLY_CHAT_TOOLS = frozenset(
         "list_eval_agents",
         "get_agent_baseline",
         "list_llm_models",
+        # Only asks the user; the browser starts with their next message.
+        "offer_browser_task",
     }
 )
 # Steps the chat records that are not tool calls.

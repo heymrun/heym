@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { looksLikeMarkdown } from "@/lib/markdown";
+import { looksLikeMarkdown, plainFileLinks } from "@/lib/markdown";
+
+describe("plainFileLinks", () => {
+  it("drops the sandbox: a model put in front of a Drive file, and nothing else", () => {
+    const path = "/api/files/0b7e2c1a-5f4d-4c3b-9a2e-1d0c9b8a7f6e/download";
+    expect(plainFileLinks(`[Plan.pdf](sandbox:${path})`)).toBe(`[Plan.pdf](${path})`);
+    expect(plainFileLinks(`sandbox:https://heym.example.com${path}`)).toBe(`https://heym.example.com${path}`);
+    expect(plainFileLinks("[a](sandbox:/mnt/data/a.pdf)")).toBe("[a](sandbox:/mnt/data/a.pdf)");
+  });
+});
 
 describe("looksLikeMarkdown", () => {
   it("returns false for empty or plain prose", () => {
