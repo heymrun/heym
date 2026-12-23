@@ -173,7 +173,7 @@ RUN ARCH="$(uname -m)" \
         armv7l)  DA=armv7   ;; \
         *) echo "Unsupported arch: $ARCH" && exit 1 ;; \
     esac \
-    && curl -fsSL "https://download.docker.com/linux/static/stable/${DA}/docker-29.9.3.tgz" \
+    && curl -fsSL "https://download.docker.com/linux/static/stable/${DA}/docker-29.10.2.tgz" \
         | tar xz --strip-components=1 -C /usr/local/bin docker/docker
 
 # Arbitrary Kubernetes UIDs may have no passwd entry. exchangelib calls getpass.getuser().

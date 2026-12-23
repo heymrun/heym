@@ -7,7 +7,7 @@ pandas==3.1.0
 openpyxl==3.1.5
 xlrd==2.0.2
 pdfplumber==0.11.10
-pypdf==6.21.4
+pypdf==7.2.0
 python-docx==1.2.0
 # Office skills parse document XML with it.
 defusedxml==0.7.1
