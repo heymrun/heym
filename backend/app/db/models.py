@@ -2611,6 +2611,10 @@ class DashboardChatQueueItem(Base):
     browser_approval: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # The client that queued it shows a form for what only the user can enter on a page.
+    browser_input: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     # The client that queued it shows a browser task the reply offers.
     browser_offer: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"

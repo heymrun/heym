@@ -226,6 +226,8 @@ class ChatTurn:
     offer_cleanup: bool = True
     # The client can show and answer the browser's question before a form is sent.
     browser_approval: bool = False
+    # The client also shows a form for what only the user can enter, such as a password.
+    browser_input: bool = False
     # The client shows a browser task the reply offers, and sends it on a yes.
     browser_offer: bool = False
 
@@ -871,7 +873,11 @@ async def _run_chat_turn(
                 allow_knowledge_base_creation=turn.build is not None and not turn.build.skill_only,
                 build_reference=build.reference() if build is not None else "",
                 file_rules=files.instructions()
-                + browser_prompt_block(approval=turn.browser_approval, offer=turn.browser_offer),
+                + browser_prompt_block(
+                    approval=turn.browser_approval,
+                    user_fills=turn.browser_input,
+                    offer=turn.browser_offer,
+                ),
                 conversation_instructions=(
                     (conversation_row.instructions or "") if conversation_row else ""
                 ),
@@ -957,6 +963,7 @@ async def _run_chat_turn(
                     trace_context=trace_context,
                     team_id=team_id,
                     approval=turn.browser_approval,
+                    user_fills=turn.browser_input,
                     offer=turn.browser_offer,
                 ),
                 repeat_guard=earlier,
@@ -1236,6 +1243,7 @@ async def _dequeue_next_turn(conv_id: str, item_id: uuid.UUID | None = None) -> 
             build=queued_build,
             author_id=item.author_user_id,
             browser_approval=item.browser_approval,
+            browser_input=item.browser_input,
             browser_offer=item.browser_offer,
         )
         queued_item_id = item.id
@@ -1291,6 +1299,7 @@ async def _process_chat(
     build: BuildRequest | None = None,
     regenerate_of: uuid.UUID | None = None,
     browser_approval: bool = False,
+    browser_input: bool = False,
     browser_offer: bool = False,
 ) -> None:
     """Background coroutine: streams assistant replies and drains queued messages.
@@ -1310,6 +1319,7 @@ async def _process_chat(
         build=build,
         regenerate_of=regenerate_of,
         browser_approval=browser_approval,
+        browser_input=browser_input,
         browser_offer=browser_offer,
     )
 
@@ -2387,6 +2397,7 @@ async def send_message(
             allow_skill_write=build is not None and build.skill_only,
             build_target_workflow_id=build.target_workflow_id if build is not None else None,
             browser_approval=body.browser_approval,
+            browser_input=body.browser_input,
             browser_offer=body.browser_offer,
             author_user_id=current_user.id,
             created_at=queued_at,
@@ -2483,6 +2494,7 @@ async def send_message(
             public_base_url=public_base_url,
             build=build,
             browser_approval=body.browser_approval,
+            browser_input=body.browser_input,
             browser_offer=body.browser_offer,
         )
     )
@@ -2594,6 +2606,7 @@ async def regenerate_reply(
             build=build,
             regenerate_of=reply.id,
             browser_approval=body.browser_approval,
+            browser_input=body.browser_input,
             browser_offer=body.browser_offer,
         )
     )
@@ -2899,10 +2912,10 @@ async def decide_browser_send(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Approve, change or decline the form a running `browse_web` waits with.
+    """Approve, change or decline the form a running `browse_web` waits with, or fill in its fields.
 
-    The browser goes on where it paused. Only the user whose message started it can answer, and the
-    first answer counts: a later one gets 409.
+    The browser goes on where it paused. What the user fills in goes into the page only. Only the
+    user whose message started it can answer, and the first answer counts: a later one gets 409.
     """
     await _get_conversation_or_404(conversation_id, current_user.id, db)
     await asyncio.to_thread(decide_send, current_user, conversation_id, run_id, body)

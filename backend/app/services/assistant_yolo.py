@@ -1,9 +1,11 @@
-"""One canvas AI Assistant turn in YOLO mode.
+"""One canvas AI Assistant turn in which the model has tools.
 
-The editor runs the YOLO loop: it applies the workflow, runs it on the canvas and sends
-the run report back as the next message. This module handles a single model turn inside
+In YOLO mode the editor runs the loop: it applies the workflow, runs it on the canvas and
+sends the run report back as the next message. This module handles a single model turn inside
 that loop. During the turn the model may run the user's other workflows through the
 ``execute_workflow`` tool before it answers.
+
+In every mode, a conversation with attached files also gets the tools that read them.
 """
 
 import asyncio
@@ -13,7 +15,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from threading import Event
-from typing import Any
+from typing import Any, Protocol
 
 from openai import OpenAI
 
@@ -28,6 +30,8 @@ YOLO_TRIGGER_SOURCE = "ai_assistant"
 YOLO_TRACE_NODE_LABEL = "AI Builder (YOLO)"
 YOLO_TEMPERATURE = 0.1
 MAX_YOLO_TOOL_CALLS_PER_TURN = 6
+# Enough to look into every file of a message and read on in the ones that matter.
+MAX_FILE_TOOL_CALLS_PER_TURN = 20
 EXECUTE_WORKFLOW_TOOL_NAME = "execute_workflow"
 EDITED_WORKFLOW_MESSAGE = (
     "This is the workflow being edited. Test it with a heym-yolo run block; it runs on the canvas."
@@ -72,6 +76,28 @@ class YoloToolOutcome:
 
 
 YoloWorkflowRunner = Callable[[str, dict[str, Any]], Awaitable[YoloToolOutcome]]
+
+
+class FileToolOutcome(Protocol):
+    """What one file tool call answers."""
+
+    result: str
+    summary: str
+    status: str
+
+
+class AssistantFileReader(Protocol):
+    """The tools that read the files attached to the conversation."""
+
+    def schemas(self) -> list[dict[str, Any]]: ...
+
+    def handles(self, name: str) -> bool: ...
+
+    def step_label(self, name: str, args: dict[str, Any]) -> str: ...
+
+    def display_args(self, name: str, args: dict[str, Any]) -> dict[str, Any]: ...
+
+    async def call(self, name: str, args: dict[str, Any]) -> FileToolOutcome: ...
 
 
 def run_step_label(workflow_name: str | None) -> str:
@@ -234,20 +260,25 @@ async def stream_yolo_assistant_turn(
     provider: str,
     system_prompt: str,
     messages: list[dict[str, Any]],
-    run_workflow: YoloWorkflowRunner,
+    run_workflow: YoloWorkflowRunner | None,
     workflow_names: Mapping[str, str],
     editing_workflow_id: str | None,
     cancel_event: Event,
     trace_context: LLMTraceContext | None = None,
+    files: AssistantFileReader | None = None,
 ) -> AsyncGenerator[str, None]:
-    """Stream one YOLO turn as SSE lines: tool steps, the model's answer, then ``done``.
+    """Stream one turn as SSE lines: tool steps, the model's answer, then ``done``.
 
     Forward text as it arrives. Only the assembled answer can trigger tool calls,
-    and only the editor can run the workflow being edited.
+    and only the editor can run the workflow being edited. ``run_workflow`` is None outside
+    YOLO mode, where the turn only reads ``files``.
     """
     request_kwargs: dict[str, Any] = {
         "model": model,
-        "tools": [YOLO_EXECUTE_WORKFLOW_TOOL],
+        "tools": [
+            *([YOLO_EXECUTE_WORKFLOW_TOOL] if run_workflow is not None else []),
+            *(files.schemas() if files is not None else []),
+        ],
         "stream": True,
     }
     if not is_reasoning_model(model):
@@ -259,6 +290,10 @@ async def stream_yolo_assistant_turn(
     last_user_message = str(messages[-1].get("content", "")) if messages else ""
     record = _TurnRecord(started=time.time())
     tool_calls_run = 0
+    file_calls_run = 0
+    # Text after a look into a file starts a paragraph of its own: a workflow's fence must not
+    # follow "Let me look." on the same line.
+    paragraph_break = ""
     try:
         while not cancel_event.is_set():
             response = None
@@ -270,8 +305,9 @@ async def stream_yolo_assistant_turn(
                     return
                 if isinstance(event, RoundDraft):
                     streamed_text = True
-                    record.text_parts.append(event.text)
-                    yield _sse({"type": "content", "text": event.text})
+                    text, paragraph_break = paragraph_break + event.text, ""
+                    record.text_parts.append(text)
+                    yield _sse({"type": "content", "text": text})
                 elif isinstance(event, RoundAnswer):
                     response = event.completion
             if response is None or cancel_event.is_set():
@@ -289,8 +325,9 @@ async def stream_yolo_assistant_turn(
             message = choice.message
             # Some providers return a whole completion without any drafts.
             if message.content and not streamed_text:
-                record.text_parts.append(message.content)
-                yield _sse({"type": "content", "text": message.content})
+                text, paragraph_break = paragraph_break + message.content, ""
+                record.text_parts.append(text)
+                yield _sse({"type": "content", "text": text})
             if cancel_event.is_set():
                 return
             tool_calls = list(message.tool_calls or [])
@@ -302,18 +339,34 @@ async def stream_yolo_assistant_turn(
                 name = tool_call.function.name
                 args = _parse_tool_arguments(tool_call.function.arguments)
                 target_id = str(args.get("workflow_id") or "")
-                label = run_step_label(workflow_names.get(target_id))
+                reader = files if files is not None and files.handles(name) else None
+                label = (
+                    reader.step_label(name, args)
+                    if reader is not None
+                    else run_step_label(workflow_names.get(target_id))
+                )
+                shown_args = reader.display_args(name, args) if reader is not None else args
                 yield _sse(
                     {
                         "type": "tool_start",
                         "id": tool_call.id,
                         "name": name,
                         "label": label,
-                        "args": args,
+                        "args": shown_args,
                     }
                 )
                 tool_started = time.time()
-                if name != EXECUTE_WORKFLOW_TOOL_NAME:
+                if reader is not None:
+                    if file_calls_run >= MAX_FILE_TOOL_CALLS_PER_TURN:
+                        outcome = _error_outcome(TOOL_BUDGET_MESSAGE)
+                    else:
+                        file_calls_run += 1
+                        paragraph_break = "\n\n" if record.text_parts else ""
+                        read = await reader.call(name, args)
+                        outcome = YoloToolOutcome(
+                            llm_content=read.result, summary=read.summary, status=read.status
+                        )
+                elif name != EXECUTE_WORKFLOW_TOOL_NAME or run_workflow is None:
                     outcome = _error_outcome(f"Unknown tool: {name}")
                 elif tool_calls_run >= MAX_YOLO_TOOL_CALLS_PER_TURN:
                     outcome = _error_outcome(TOOL_BUDGET_MESSAGE)
@@ -330,7 +383,7 @@ async def stream_yolo_assistant_turn(
                 record.add_tool(
                     call_id=tool_call.id,
                     name=name,
-                    args=args,
+                    args=shown_args,
                     status=status,
                     elapsed_ms=elapsed_ms,
                     summary=outcome.summary,

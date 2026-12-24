@@ -48,6 +48,8 @@ CREATE_FILE_TOOL = "create_file"
 FILE_TOOL_NAMES = frozenset(
     {LIST_FILES_TOOL, INSPECT_FILE_TOOL, RUN_PYTHON_TOOL, CLEAR_WORKSPACE_TOOL, CREATE_FILE_TOOL}
 )
+# What a surface gets that reads attached files and saves none (the canvas AI Assistant).
+READ_TOOL_NAMES = (INSPECT_FILE_TOOL, RUN_PYTHON_TOOL)
 
 _PARAMETERS: dict[str, dict[str, Any]] = {
     LIST_FILES_TOOL: {
@@ -142,6 +144,19 @@ _PARAMETERS: dict[str, dict[str, Any]] = {
     },
 }
 
+
+def _python_description(kept: str) -> str:
+    """What ``run_python`` does; ``kept`` says what happens to the files a call writes."""
+    return (
+        "Run Python 3 in an isolated sandbox with no network. pandas, openpyxl, xlrd, "
+        "pdfplumber, pypdf, python-docx, Pillow and langdetect are installed; "
+        "`heym_ocr.pdf_to_text` reads scanned PDF pages and `heym_ocr.image_to_text` "
+        "images. Files in `files` are "
+        f"mounted read-only: `import heym_files; heym_files.path('<name or id>')`. {kept} "
+        "stdout is capped at 20,000 characters, so print only what you need."
+    )
+
+
 _DESCRIPTIONS = {
     LIST_FILES_TOOL: (
         "List Heym Drive files you can open (your own and those shared with your teams), "
@@ -154,15 +169,9 @@ _DESCRIPTIONS = {
         "DOCX headings and tables; JSON shape; an image's size and its text read with OCR) "
         "with a short sample. Reads only what the summary needs."
     ),
-    RUN_PYTHON_TOOL: (
-        "Run Python 3 in an isolated sandbox with no network. pandas, openpyxl, xlrd, "
-        "pdfplumber, pypdf, python-docx, Pillow and langdetect are installed; "
-        "`heym_ocr.pdf_to_text` reads scanned PDF pages and `heym_ocr.image_to_text` "
-        "images. Files in `files` are "
-        "mounted read-only: `import heym_files; heym_files.path('<name or id>')`. /work keeps "
-        "files for this session; files written to heym_files.out_dir() are saved to Heym "
-        "Drive and returned as links. stdout is capped at 20,000 characters, so print only "
-        "what you need."
+    RUN_PYTHON_TOOL: _python_description(
+        "/work keeps files for this session; files written to heym_files.out_dir() are saved to "
+        "Heym Drive and returned as links."
     ),
     CLEAR_WORKSPACE_TOOL: (
         "Delete this conversation's file workspace: mounted copies and everything under /work. "
@@ -196,6 +205,27 @@ def tool_schemas(*, include_clear: bool, include_create: bool = False) -> list[d
             },
         }
         for name in tool_names(include_clear=include_clear, include_create=include_create)
+    ]
+
+
+def read_tool_schemas() -> list[dict[str, Any]]:
+    """OpenAI function-tool schemas for a surface that only reads attached files."""
+    descriptions = {
+        **_DESCRIPTIONS,
+        RUN_PYTHON_TOOL: _python_description(
+            "/work keeps files for this session; no file is saved to Drive."
+        ),
+    }
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": descriptions[name],
+                "parameters": _PARAMETERS[name],
+            },
+        }
+        for name in READ_TOOL_NAMES
     ]
 
 
@@ -259,6 +289,7 @@ class FileToolbox:
         input_files: list[DriveFileRef] | None = None,
         scope: RunFileScope | None = None,
         conversation_id: uuid.UUID | None = None,
+        save_outputs: bool = True,
     ) -> None:
         self.workspace = workspace
         self.actor_id = actor_id
@@ -273,6 +304,8 @@ class FileToolbox:
         self.scope = scope
         # Chat only: a file this conversation makes again under the same name replaces the old one.
         self.conversation_id = conversation_id
+        # Off where the tools only read: files a call writes stay in the workspace.
+        self.save_outputs = save_outputs
 
     def call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Run one tool; errors are returned to the model, never raised."""
@@ -394,7 +427,9 @@ class FileToolbox:
         with self.workspace.lock:
             _entries, pruned = self._prepare(_string_list(args.get("files")))
             outcome = run_in_sandbox(self.workspace, build_payload("python", code=code))
-            collected, rejected = self.workspace.collect_outputs()
+            collected, rejected = (
+                self.workspace.collect_outputs() if self.save_outputs else ([], [])
+            )
             self.workspace.touch()
             used = self.workspace.usage_bytes()
         generated, store_rejected = self._store(collected)

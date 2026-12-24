@@ -14,7 +14,7 @@ interface Props {
   /** Where this run's newest picture is; the frame number only makes the browser ask again. */
   frameUrl: string;
   live: boolean;
-  /** Whether this person may answer when the browser asks before it sends a form, and how. */
+  /** Whether this person may answer when the browser waits for its user, and how. */
   canDecide?: boolean;
   decide?: (decision: BrowserDecision) => Promise<void>;
 }

@@ -1,8 +1,10 @@
 """The file and web tools of one chat turn, on the conversation's workspace.
 
 Offered on every persisted chat turn (the Chat tab, Heym Work's Chat, MCP
-``heym_chat``, A2A). Each Drive file mounted for the first time in the
-conversation, and each web page read, is audited here, in the API layer.
+``heym_chat``, A2A). The canvas AI Assistant gets the reading ones only, for the
+files attached to it (``AssistantFileTools``). Each Drive file mounted for the
+first time in the conversation, and each web page read, is audited here, in the
+API layer.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlparse
 
@@ -18,16 +21,22 @@ from app.services.audit_log import OUTCOME_DENIED, OUTCOME_FAILURE, OUTCOME_SUCC
 from app.services.chat_build_mode import BuildToolOutcome
 from app.services.chat_progress import ToolProgress
 from app.services.file_sandbox.docs_writer import normalize_format, output_name
-from app.services.file_sandbox.instructions import chat_file_instructions
+from app.services.file_sandbox.instructions import (
+    assistant_file_instructions,
+    chat_file_instructions,
+)
 from app.services.file_sandbox.manifest import DriveFileRef
+from app.services.file_sandbox.scope import RunFileScope, as_uuid
 from app.services.file_sandbox.tools import (
     CLEAR_WORKSPACE_TOOL,
     CREATE_FILE_TOOL,
     FILE_TOOL_NAMES,
     INSPECT_FILE_TOOL,
     LIST_FILES_TOOL,
+    READ_TOOL_NAMES,
     RUN_PYTHON_TOOL,
     FileToolbox,
+    read_tool_schemas,
     tool_schemas,
 )
 from app.services.file_sandbox.workspace import FileWorkspace, WorkspaceQuotaError
@@ -257,6 +266,54 @@ class ChatFileTools:
             conversation_id=str(self.conversation_id),
             **detail,
         )
+
+
+class AssistantFileTools:
+    """The file tools of the canvas AI Assistant: ``inspect_file`` and ``run_python``.
+
+    They read, with OCR for scans and images, and open only ``files``: the Drive files attached
+    to this assistant conversation, by id with their names. Nothing is saved to Drive.
+    """
+
+    def __init__(
+        self, *, user: User, conversation_id: uuid.UUID, files: Mapping[uuid.UUID, str]
+    ) -> None:
+        self._names = dict(files)
+        self._chat = ChatFileTools(user=user, conversation_id=conversation_id)
+        self._chat.toolbox = FileToolbox(
+            self._chat.workspace,
+            user.id,
+            source_label="AI Assistant",
+            on_mount=self._chat._audit_mounts,
+            scope=RunFileScope(file_ids=frozenset(self._names)),
+            save_outputs=False,
+        )
+
+    @staticmethod
+    def instructions() -> str:
+        """The rules block for the system prompt."""
+        return "\n\n" + assistant_file_instructions()
+
+    @staticmethod
+    def schemas() -> list[dict[str, Any]]:
+        return read_tool_schemas()
+
+    @staticmethod
+    def handles(name: str) -> bool:
+        return name in READ_TOOL_NAMES
+
+    def step_label(self, name: str, args: dict[str, Any]) -> str:
+        """The step row's text, with the file's name where the model passed its id."""
+        named = self._names.get(as_uuid(args.get("file")))
+        return ChatFileTools.step_label(name, {**args, "file": named} if named else args)
+
+    @staticmethod
+    def display_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        return ChatFileTools.display_args(name, args)
+
+    async def call(self, name: str, args: dict[str, Any]) -> BuildToolOutcome:
+        """Run one reading tool off the event loop."""
+        return await self._chat.call(name, args)
 
 
 def _clip(text: str) -> str:

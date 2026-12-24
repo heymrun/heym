@@ -128,7 +128,7 @@ Runs started by a schedule, a trigger node, a queue or an event are not audit li
 | Folders | `folder.create` · `update` · `delete` · `workflow_move` |
 | Agent memory | `agent_memory.node_create` · `node_update` · `node_delete` · `edge_create` · `edge_update` · `edge_delete` · `ai_insert` · `clear`. The workflow is the target and `canvas_node_id` names the agent. `ai_insert` records the model and how many entities and relationships it applied; `clear` records how many it deleted. Entity names and the inserted text are never logged. |
 
-`drive.chat_mount` is logged the first time a conversation opens a Drive file in the [file sandbox](./file-analysis.md), with the conversation id and whether the file was shared with the user.
+`drive.chat_mount` is logged the first time a conversation in Chat or in the AI Assistant opens a Drive file in the [file sandbox](./file-analysis.md), with the conversation id and whether the file was shared with the user.
 
 Bulk operations are logged once per request with a count, not once per row. A CSV import of 5,000 rows produces one `data_table.import_csv` line carrying `imported`, `rejected`, and `total`.
 

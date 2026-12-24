@@ -12,6 +12,7 @@ const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  */
 const PRESENTATIONAL = [
   "components/Chat/ChatBrowserApproval.vue",
+  "components/Chat/ChatBrowserInput.vue",
   "components/Chat/ChatBrowserLightbox.vue",
   "components/Chat/ChatBrowserPicture.vue",
   "components/Chat/ChatBrowserView.vue",

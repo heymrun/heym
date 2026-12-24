@@ -2479,7 +2479,13 @@ export interface AIAssistantRequest {
     nodes: unknown[];
     edges: unknown[];
   };
-  conversationHistory?: Array<{ role: string; content: string }>;
+  conversationHistory?: Array<{
+    role: string;
+    content: string;
+    attachments?: FileAttachmentPayload[];
+  }>;
+  /** Files of this message; the assistant reads them in the file sandbox. */
+  attachments?: FileAttachmentPayload[];
   availableWorkflows?: Array<{
     id: string;
     name: string;
@@ -3192,6 +3198,7 @@ export const aiApi = {
         available_workflows: request.availableWorkflows,
         ask_mode: request.askMode ?? false,
         execution_log: request.executionLog ?? null,
+        ...(request.attachments?.length ? { attachments: request.attachments } : {}),
         ...(request.yoloMode ? { yolo_mode: true } : {}),
         ...(request.targetNodeId ? { target_node_id: request.targetNodeId } : {}),
         ...(request.targetNodeId && request.targetNodeDoc
@@ -4256,6 +4263,7 @@ export const chatApi = {
       model,
       allow_build: true,
       browser_approval: true,
+      browser_input: true,
       ...(attachments.length > 0 ? { attachments } : {}),
       // Edit and resend: the server removes this message and everything after it first.
       ...(editMessageId ? { edit_message_id: editMessageId } : {}),
@@ -4272,7 +4280,7 @@ export const chatApi = {
   ): Promise<ReplyRegenerateResponse> => {
     const response = await api.post<ReplyRegenerateResponse>(
       `/chats/${conversationId}/messages/${messageId}/regenerate`,
-      { credential_id: credentialId, model, allow_build: true, browser_approval: true },
+      { credential_id: credentialId, model, allow_build: true, browser_approval: true, browser_input: true },
     );
     return response.data;
   },
@@ -4329,7 +4337,7 @@ export const chatApi = {
   browserFrameUrl: (id: string, runId: string): string =>
     `${API_URL}/api/chats/${encodeURIComponent(id)}/browser/${encodeURIComponent(runId)}/frame`,
 
-  /** Answer a browser that waits before it sends a form. */
+  /** Answer a browser that waits for its user. */
   decideBrowserSend: async (id: string, decision: BrowserDecision): Promise<void> => {
     await api.post(`/chats/${id}/browser/${decision.runId}/decision`, decisionBody(decision));
   },

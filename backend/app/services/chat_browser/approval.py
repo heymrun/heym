@@ -1,8 +1,11 @@
-"""The question a browser run asks before it sends a form, and the answer of the user who started it.
+"""The question a browser run asks its user, and the answer of the user who started it.
+
+It asks before it sends a form, and for what only the user can enter, such as a password.
 
 The run waits in one worker process and the answer may reach another one. Both see the files beside
 the newest pictures (``frames``), so a question is a file and its answer is a second one that only one
-writer can create: the user's first click, Stop, or the run when the time is up.
+writer can create: the user's first click, Stop, or the run when the time is up. What the user typed
+is encrypted in that file, which is gone as soon as the run has read it.
 """
 
 from __future__ import annotations
@@ -12,10 +15,12 @@ import contextlib
 import json
 import os
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from app.services.chat_browser.frames import browser_root
+from app.services.encryption import decrypt_text, encrypt_text
 
 WAIT_SECONDS = 600.0
 POLL_SECONDS = 0.5
@@ -24,6 +29,7 @@ MAX_NOTE_CHARS = 2_000
 APPROVED = "approved"
 CHANGED = "changed"
 DECLINED = "declined"
+FILLED = "filled"
 EXPIRED = "expired"
 STOPPED = "stopped"
 
@@ -34,6 +40,10 @@ class NoOpenQuestionError(LookupError):
 
 class NotTheirsError(PermissionError):
     """Someone other than the user who started the run answered."""
+
+
+class WrongAnswerError(ValueError):
+    """The answer is for another kind of question, or does not fill in every field."""
 
 
 @dataclass(frozen=True)
@@ -54,11 +64,32 @@ class SendRequest:
 
 
 @dataclass(frozen=True)
+class AskedField:
+    """A field only the user can fill in; ``secret`` says what kind of secret it takes, or ""."""
+
+    name: str
+    secret: str = ""
+
+
+@dataclass(frozen=True)
+class InputRequest:
+    """What only the user can do: fill in ``inputs``, or without any something outside the page."""
+
+    url: str
+    message: str
+    inputs: tuple[AskedField, ...] = ()
+    # Pressed once the fields are filled in; ``fields`` is what the form holds already.
+    button: str = ""
+    fields: tuple[FormField, ...] = ()
+
+
+@dataclass(frozen=True)
 class Decision:
-    """What the user decided; ``note`` is the change they asked for."""
+    """What the user decided; ``note`` is the change they asked for, ``values`` what they typed."""
 
     kind: str
     note: str = ""
+    values: tuple[str, ...] = field(default=(), repr=False)
 
 
 def _question_path(conversation_id: uuid.UUID, run_id: uuid.UUID) -> Path:
@@ -69,7 +100,7 @@ def _answer_path(question: Path, question_id: uuid.UUID) -> Path:
     return question.with_name(f"{question.stem}-{question_id.hex}.json")
 
 
-def _create(path: Path, content: dict[str, str]) -> bool:
+def _create(path: Path, content: dict[str, Any]) -> bool:
     """Write a file nobody wrote yet; False when somebody did."""
     try:
         handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -80,7 +111,7 @@ def _create(path: Path, content: dict[str, str]) -> bool:
     return True
 
 
-def _read(path: Path) -> dict[str, str] | None:
+def _read(path: Path) -> dict[str, Any] | None:
     try:
         content = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -88,12 +119,33 @@ def _read(path: Path) -> dict[str, str] | None:
     return content if isinstance(content, dict) else None
 
 
-class Question:
-    """One open question of a run."""
+def _sealed(decision: Decision) -> dict[str, Any]:
+    content = {"kind": decision.kind, "note": decision.note}
+    if decision.values:
+        content["values"] = encrypt_text(json.dumps(decision.values))
+    return content
 
-    def __init__(self, conversation_id: uuid.UUID, run_id: uuid.UUID, user_id: uuid.UUID) -> None:
+
+def _unsealed(answer: dict[str, Any]) -> Decision:
+    values = json.loads(decrypt_text(answer["values"])) if answer.get("values") else ()
+    return Decision(
+        str(answer.get("kind") or EXPIRED), str(answer.get("note") or ""), tuple(map(str, values))
+    )
+
+
+class Question:
+    """One open question of a run; ``inputs`` is how many fields the user fills in, if it asks that."""
+
+    def __init__(
+        self,
+        conversation_id: uuid.UUID,
+        run_id: uuid.UUID,
+        user_id: uuid.UUID,
+        inputs: int | None = None,
+    ) -> None:
         self.id = uuid.uuid4()
         self._user_id = user_id
+        self._inputs = inputs
         self._path = _question_path(conversation_id, run_id)
         self._answer = _answer_path(self._path, self.id)
 
@@ -101,7 +153,14 @@ class Question:
         """Let the user answer from now on."""
         self._path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._path.unlink(missing_ok=True)
-        _create(self._path, {"question_id": str(self.id), "user_id": str(self._user_id)})
+        _create(
+            self._path,
+            {
+                "question_id": str(self.id),
+                "user_id": str(self._user_id),
+                "inputs": self._inputs,
+            },
+        )
 
     async def wait(self, seconds: float) -> Decision:
         """The user's answer, or ``EXPIRED`` when there is none after ``seconds``."""
@@ -115,7 +174,7 @@ class Question:
                     return Decision(EXPIRED)
                 answer = _read(self._answer)
             if answer is not None:
-                return Decision(str(answer.get("kind") or EXPIRED), str(answer.get("note") or ""))
+                return _unsealed(answer)
             await asyncio.sleep(POLL_SECONDS)
 
     def close(self) -> None:
@@ -140,10 +199,14 @@ def answer_question(
         raise NoOpenQuestionError
     if asked.get("user_id") != str(user_id):
         raise NotTheirsError
+    # A note goes to the model, so it is no answer where the user was asked for a secret.
+    kinds = (APPROVED, CHANGED) if asked.get("inputs") is None else (FILLED,)
+    if decision.kind not in (*kinds, DECLINED):
+        raise WrongAnswerError
+    if len(decision.values) != (asked["inputs"] if decision.kind == FILLED else 0):
+        raise WrongAnswerError
     try:
-        first = _create(
-            _answer_path(path, question_id), {"kind": decision.kind, "note": decision.note}
-        )
+        first = _create(_answer_path(path, question_id), _sealed(decision))
     except FileNotFoundError as exc:
         raise NoOpenQuestionError from exc
     if not first:

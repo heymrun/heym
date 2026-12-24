@@ -20,19 +20,32 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
     releaseId: "2026.42",
     publishedAt: new Date("2026-12-07T12:00:00Z"),
-    headline: "A browser in Chat you can watch, partial workflow edits and AI Fix, Prompt Suite imports, regenerated replies, suggested prompts, and files and web pages in Chat",
+    headline: "Files in the AI Assistant, a browser in Chat you can watch, partial workflow edits and AI Fix, Prompt Suite imports, regenerated replies, and suggested prompts",
     releaseTour: {
       label: "New in Heym",
       introTitle: "New in this release",
-      introDescription: "Watch Chat work on a website, fix a failed run with one click, change parts of a large workflow without rewriting it, import past runs into Prompt Suites, regenerate a reply, take the suggested next message, and have Chat make files and read web pages.",
-      sectionOrder: ["chat-browse-web", "assistant-changes", "prompt-history", "chat-regenerate-next-prompt", "chat-files-and-pages"],
+      introDescription: "Give the AI Assistant a file and have it build for what is in it, watch Chat work on a website, fix a failed run with one click, change parts of a large workflow without rewriting it, import past runs into Prompt Suites, regenerate a reply, and take the suggested next message.",
+      sectionOrder: ["assistant-files", "chat-browse-web", "assistant-changes", "prompt-history", "chat-regenerate-next-prompt"],
     },
     sections: [{
+      id: "assistant-files",
+      title: "Give the AI Assistant a file",
+      blocks: [{
+        type: "prose",
+        markdown: "The AI Assistant on the canvas now takes files: click the paperclip, drop them anywhere on the panel, or paste a screenshot. It opens PDF, Excel, CSV, Word and image files in the sandbox Chat uses, reads scans and photos with OCR, and builds for what is really in them, such as the columns of your table or the fields of your invoice. Every look into a file shows as a step above the reply. It works in Agent, Ask and YOLO mode, the files stay with the conversation until you press **Clear**, and the assistant only reads them.",
+      }],
+      tour: {
+        description: "Drop a file on the assistant and it builds the workflow for what is in it.",
+        useCases: ["Build a workflow from a sample invoice", "Map the columns of a spreadsheet to a data table", "Ask what an error screenshot says"],
+        tourVisual: "assistant-files",
+        docTarget: { categoryId: "reference", slug: "ai-assistant", title: "AI Assistant" },
+      },
+    }, {
       id: "chat-browse-web",
       title: "Watch Chat use a website",
       blocks: [{
         type: "prose",
-        markdown: "Ask Chat to do something on a public website: open a page, scroll, search, filter, fill in a form, take a screenshot, or download an image or a file. While it works, the browser shows under the step with a pointer, so you see where it clicks, and one button shows it full screen. Screenshots and downloads are saved to Drive and appear in the reply, without a workflow. Before a form is sent, the browser pauses and shows you what it filled in: approve it, ask for a change, or decline. For a website where you have an account, set up a browser agent: Chat shows how to copy your session cookies, keeps them away from every AI model, and from then on `@name` works there signed in as you. It never types passwords or payment details.",
+        markdown: "Ask Chat to do something on a public website: open a page, scroll, search, filter, fill in a form, take a screenshot, or download an image or a file. While it works, the browser shows under the step with a pointer, so you see where it clicks, and one button shows it full screen. Screenshots and downloads are saved to Drive and appear in the reply, without a workflow. Before a form is sent, the browser pauses and shows you what it filled in: approve it, ask for a change, or decline. For a website where you have an account, set up a browser agent: Chat shows how to copy your session cookies, keeps them away from every AI model, and from then on `@name` works there signed in as you. When a page asks for a password or a code, you type it into a form in Heym: it goes straight into the page, and no AI model sees it.",
       }],
       tour: {
         description: "Give Chat a task on a public website and watch it work, with a pointer that shows every click.",
@@ -78,19 +91,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Ask for a shorter or clearer answer to the same question", "Compare two answers and continue from the better one", "Follow up on a run report with one key press"],
         tourVisual: "chat-regenerate-next-prompt",
         docTarget: { categoryId: "tabs", slug: "chat-tab", title: "Chat" },
-      },
-    }, {
-      id: "chat-files-and-pages",
-      title: "Make files and read web pages in Chat",
-      blocks: [{
-        type: "prose",
-        markdown: "Ask Chat for a file and it makes one: PDF, Word, Excel, CSV, Markdown, HTML or text, saved to Drive with a link. \"Turn these two photos into one PDF\" puts each photo on its own page, and a table becomes an Excel sheet with a bold header row. Give Chat a web address and it opens the page in a browser and reads all of its text, so you can summarize an article or turn it into a document without copying anything. Heym Work's Chat and MCP `heym_chat` have both.",
-      }],
-      tour: {
-        description: "Get PDF, Word and Excel files from a chat message, and let Chat read the web pages you share.",
-        useCases: ["Combine photos of receipts into one PDF", "Put a table from the conversation into Excel", "Turn a web article into a Word document"],
-        tourVisual: "chat-files-and-pages",
-        docTarget: { categoryId: "reference", slug: "file-analysis", title: "File Analysis" },
       },
     }],
   },

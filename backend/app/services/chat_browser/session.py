@@ -9,7 +9,8 @@ and pointer positions are clamped before anything else sees them.
 
 A browser agent's cookies go in with the configuration on stdin. The driver reports them whenever
 they change, so ``jar`` is current also when the run is stopped or the sandbox dies. What a page shows
-of a session's hidden cookies is replaced here, before the model or the chat sees it.
+of a session's hidden cookies is replaced here, before the model or the chat sees it. The same goes for
+the secrets a user typed into the page themselves (``hide``).
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from types import TracebackType
 from typing import Any
+from urllib.parse import quote, quote_plus
 
 from app.config import settings
 from app.services import playwright_sandbox
@@ -44,6 +46,8 @@ COMMAND_SECONDS = 60.0
 # How long a closing browser may take to say which cookies it has.
 _LAST_COOKIES_SECONDS = 4.0
 HIDDEN = "[hidden]"
+# Anything shorter, such as a card's check digits, is in every other text by chance.
+_MIN_TYPED_SECRET_CHARS = 4
 # Answers whose text is the bytes of a file.
 _FILE_KEYS = frozenset({"file", "image"})
 MAX_FRAME_BYTES = 1024 * 1024
@@ -162,6 +166,12 @@ class BrowserSession:
         finally:
             await self._stop()
 
+    def hide(self, typed: list[str]) -> None:
+        """Keep secrets the user is about to type out of every answer from now on."""
+        for secret in typed:
+            if len(secret) >= _MIN_TYPED_SECRET_CHARS:
+                self._secrets |= {secret, quote(secret, safe=""), quote_plus(secret)}
+
     async def run(self, action: str, **arguments: Any) -> dict[str, Any]:
         """Run one action and return the driver's answer."""
         process = self._process
@@ -268,11 +278,12 @@ class BrowserSession:
                     logger.warning("browse_web frame could not be shown", exc_info=True)
 
     def _without_secrets(self, value: Any) -> Any:
-        """The same answer without the values of the session's hidden cookies."""
+        """The same answer without the session's hidden cookies and the secrets the user typed."""
         if not self._secrets:
             return value
         if isinstance(value, str):
-            for secret in self._secrets:
+            # The longest first, so a secret inside another one does not leave its rest behind.
+            for secret in sorted(self._secrets, key=len, reverse=True):
                 value = value.replace(secret, HIDDEN)
             return value
         if isinstance(value, dict):

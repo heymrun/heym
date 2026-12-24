@@ -112,6 +112,11 @@ class BuildModeInstructionsTests(unittest.TestCase):
         self.assertIn(f"At most {MAX_BUILD_TEST_RUNS} test runs", text)
         self.assertNotIn("target workflow for this turn", text)
 
+    def test_a_bot_is_not_yet_a_workflow(self) -> None:
+        rules = build_mode_instructions(None, None).split("Rules:")[1]
+
+        self.assertIn("A request for a bot is not yet a request for a workflow", rules)
+
     def test_names_the_target_workflow(self) -> None:
         target = uuid.uuid4()
 

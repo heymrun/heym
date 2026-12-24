@@ -7,7 +7,9 @@ steps and questions for the chat stream and the run's LLM trace. The browser and
 
 Where the client can show a question (``approval``), the run pauses before a form is sent and the user
 approves it, asks for a change or declines (``decide_send``). Elsewhere the model says with
-``send_form`` whether the user asked for the form to be sent.
+``send_form`` whether the user asked for the form to be sent. With ``user_fills`` the run also pauses
+where a page needs what only the user can enter, such as a password: what they type goes from the
+decision route into the page, past every model, event, trace and audit line.
 
 With ``agent`` the run belongs to a browser agent: it starts on that agent's website with its saved
 cookies, and the cookies it ends with are saved again. The model passes the agent's name and gets
@@ -63,10 +65,12 @@ from app.services.chat_browser.approval import (
     STOPPED,
     WAIT_SECONDS,
     Decision,
+    InputRequest,
     NoOpenQuestionError,
     NotTheirsError,
     Question,
     SendRequest,
+    WrongAnswerError,
     answer_question,
 )
 from app.services.chat_browser.driver import VIEWPORT
@@ -202,20 +206,54 @@ site, so do not call it once per click.
 the user sees the picture or gets the link.
 {sending}\
 {offering}\
-- It never types passwords, one-time codes or payment details and does not sign in. Never put them \
-into `task`; tell the user to do that step themselves, or offer a browser agent.
+{secrets}\
 - A browser agent (also: browser bot) is a website with the user's saved session. Each one is a \
 credential of type `browser_session`; its name is all you know of it. Pass that name as `agent` and \
 the browser starts on that website signed in as the user, and saves the session again when it \
 closes. `@Name` in a message calls the browser agent of that name. Use an agent only when the user \
 names it or their request is clearly about its website.
-- When the user wants to start, create or set up a browser agent or bot, or a task needs a sign-in \
-and no agent fits, offer to create a `browser_session` credential in the way described under \
+- When the user wants to start, create or set up a browser agent{sign_in}, offer to create a `browser_session` credential in the way described under \
 Credentials. That form takes both values, the address of the website and its cookies. Never ask for \
 either in the chat. If the user pastes cookies anyway, do not repeat or use them; offer the form. \
 Once it is saved, ask what the agent should do unless they already said so.
 """
 
+
+# Its own section: as one of the rules above it lost to the build tools and their questions.
+_BOT_RULES = """
+## When the user asks for a bot
+A bot in Heym is first of all a browser agent: it does tasks on the internet for the user, on a \
+website where it is signed in as them. So a request for a bot is not yet a request for a workflow. \
+This section comes before the Clarification Protocol and before every tool that builds.
+- For "set up a LinkedIn bot", "make a bot for this site" or only "I want a bot", first ask exactly \
+one `heym-clarify` question of type `single` and stop: should the bot do tasks on the internet for \
+them? Ask nothing else yet: no goals, triggers, schedules, sign-in or output. It has two options:
+  1. Yes, a browser agent: it works on the website, signed in as the user, whenever they ask for \
+something in the chat. This option itself offers the new `browser_session` credential, in the way \
+described under Credentials.
+  2. No, an automation that runs by itself, on a schedule or when something happens.
+- Build a workflow only after the second answer. After the first one, go on as for any new browser \
+agent.
+- Do not ask when the user already said which. "Browser bot", "browser agent" or "for the browser" \
+is a browser agent: offer its credential right away. "Workflow", "automation" or a schedule is a \
+workflow, and so is a bot that answers messages in Telegram, Slack, Discord or another messenger, \
+or a chatbot for the user's own website.
+"""
+
+_NO_SECRETS_RULE = """\
+- It never types passwords, one-time codes or payment details and does not sign in. Never put them \
+into `task`; tell the user to do that step themselves, or offer a browser agent.
+"""
+
+_USER_SECRETS_RULE = """\
+- When a page needs a password, a one-time code or payment details, the browser pauses and Heym shows \
+the user a form for them. What they type goes straight into the page: neither you nor the browser's \
+model sees it, and the browser then goes on where it was. So start a task that needs a sign-in right \
+away, never ask for these values in the chat, and never put them into `task`. When the user says that \
+they will enter something themselves or that you should wait for them, call it with the whole task and \
+add that the user will be asked on screen. A browser agent whose session has expired is signed in the \
+same way, and its new session is saved.
+"""
 
 _AGENTS_HEAD = """
 
@@ -261,12 +299,18 @@ def browser_enabled() -> bool:
     return os.environ.get(ENABLED_ENV, "true").strip().lower() not in ("0", "false", "no", "off")
 
 
-def browser_prompt_block(*, approval: bool = False, offer: bool = False) -> str:
+def browser_prompt_block(
+    *, approval: bool = False, user_fills: bool = False, offer: bool = False
+) -> str:
     """The static rules for the tool, or nothing when it is off."""
     if not browser_enabled():
         return ""
     rules = _RULES.replace("{sending}", _ASKING_RULE if approval else _SEND_RULE)
-    return rules.replace("{offering}", OFFER_RULES if offer else "")
+    fills = approval and user_fills
+    rules = rules.replace("{secrets}", _USER_SECRETS_RULE if fills else _NO_SECRETS_RULE).replace(
+        "{sign_in}", "" if fills else ", or a task needs a sign-in and no agent fits"
+    )
+    return rules.replace("{offering}", OFFER_RULES if offer else "") + _BOT_RULES
 
 
 def decide_send(
@@ -280,8 +324,13 @@ def decide_send(
             run_id,
             body.question_id,
             user.id,
-            Decision(body.decision, body.note.strip()),
+            Decision(body.decision, body.note.strip(), tuple(body.values)),
         )
+    except WrongAnswerError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="This is not an answer to what the browser asks.",
+        ) from None
     except NotTheirsError:
         outcome = OUTCOME_DENIED
         refusal = HTTPException(
@@ -319,6 +368,7 @@ class ChatBrowserTools:
         trace_context: LLMTraceContext | None = None,
         team_id: uuid.UUID | None = None,
         approval: bool = False,
+        user_fills: bool = False,
         offer: bool = False,
     ) -> None:
         self.user = user
@@ -332,6 +382,8 @@ class ChatBrowserTools:
         self._team_id = team_id
         # The client shows the question before a form is sent and can answer it.
         self._approval = approval
+        # It also shows a form for what only the user can enter.
+        self._user_fills = approval and user_fills
         # The client shows a task the model offers, and sends it when the user says yes.
         self._offer = offer
         self._offered = False
@@ -480,6 +532,7 @@ class ChatBrowserTools:
                             cancel_event=self._cancel_event,
                             on_step=on_step,
                             ask=ask,
+                            user_fills=self._user_fills,
                             signed_in=agent is not None,
                         )
                         try:
@@ -578,8 +631,11 @@ class ChatBrowserTools:
                 }
             )
 
-        async def ask(request: SendRequest, seconds: float) -> Decision:
-            question = Question(self.conversation_id, run_id, self.user.id)
+        async def ask(request: SendRequest | InputRequest, seconds: float) -> Decision:
+            fills = isinstance(request, InputRequest)
+            question = Question(
+                self.conversation_id, run_id, self.user.id, len(request.inputs) if fills else None
+            )
             event = {
                 "type": QUESTION_EVENT,
                 "run_id": str(run_id),
@@ -589,6 +645,12 @@ class ChatBrowserTools:
                 "button": request.button,
                 "fields": [{"name": field.name, "value": field.value} for field in request.fields],
             }
+            if fills:
+                event |= {
+                    "kind": "input",
+                    "message": request.message,
+                    "inputs": [{"name": i.name, "secret": i.secret} for i in request.inputs],
+                }
             question.open()
             try:
                 progress.emit({**event, "status": "waiting"})

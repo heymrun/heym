@@ -6,8 +6,9 @@ import axios from "axios";
 import DOMPurify from "dompurify";
 import { jsonrepair } from "jsonrepair";
 import { marked } from "marked";
-import { AlertCircle, Bot, CheckCircle2, ChevronDown, ChevronUp, ChevronsUp, Clock, Copy, Download, ExternalLink, GripHorizontal, LayoutGrid, Loader2, LocateFixed, Maximize2, Mic, MicOff, Minimize2, Pencil, RefreshCcw, RotateCcw, Send, Sparkles, Square, Terminal, Timer, Trash2, Upload, X } from "lucide-vue-next";
+import { AlertCircle, Bot, CheckCircle2, ChevronDown, ChevronUp, ChevronsUp, Clock, Copy, Download, ExternalLink, GripHorizontal, LayoutGrid, Loader2, LocateFixed, Maximize2, Mic, MicOff, Minimize2, Paperclip, Pencil, RefreshCcw, RotateCcw, Send, Sparkles, Square, Terminal, Timer, Trash2, Upload, X } from "lucide-vue-next";
 
+import type { FileAttachmentPayload } from "@/types/chat";
 import type { CredentialListItem, LLMModel } from "@/types/credential";
 import type { DataTable, DataTableListItem } from "@/types/dataTable";
 import type {
@@ -24,6 +25,7 @@ import type { AssistantStreamHandlers, WorkflowWithInputs } from "@/services/api
 import ChatAnnotateLayer from "@/components/Chat/ChatAnnotateLayer.vue";
 import ChatAnnotationQuotes from "@/components/Chat/ChatAnnotationQuotes.vue";
 import ChatAnnotationTray from "@/components/Chat/ChatAnnotationTray.vue";
+import ChatAttachmentChips from "@/components/Chat/ChatAttachmentChips.vue";
 import ChatScrollDownButton from "@/components/Chat/ChatScrollDownButton.vue";
 import Button from "@/components/ui/Button.vue";
 import ClarifyCard from "@/components/ui/ClarifyCard.vue";
@@ -64,11 +66,14 @@ import {
   applyYoloToolEnd,
   applyYoloToolStart,
   buildYoloPatchReport,
+  closeRunningSteps,
   extractYoloDirective,
+  isFileTool,
   stripYoloBlock,
   visibleYoloDraft,
   type YoloInputDraft,
   type YoloInputState,
+  type YoloStep,
 } from "@/features/assistant-yolo/yoloProtocol";
 import type { TimelineEntry, TimelineSelectPayload } from "@/components/Panels/executionTimeline";
 import { buildExecutionLogForAssistant, formatExecutionLogToolCallTitle, getLatestNodeResultForNode, isHitlWaitNodeResult } from "@/lib/executionLog";
@@ -96,6 +101,8 @@ import { onDismissOverlays } from "@/composables/useOverlayBackHandler";
 import { useAiAssistantPanelFrame } from "@/composables/useAiAssistantPanelFrame";
 import { useAssistantInputResize } from "@/composables/useAssistantInputResize";
 import { useChatFollow } from "@/composables/useChatFollow";
+import { pastedFiles, useFileAttachment } from "@/composables/useFileAttachment";
+import { useFileDrop } from "@/composables/useFileDrop";
 import {
   appendChatAnnotations,
   extractChatAnnotations,
@@ -1488,6 +1495,10 @@ interface ChatMessage extends YoloMessageFields {
   clarifyAnswered?: boolean;
   /** Set on replies to a node-focused Agent turn: only this node is updated. */
   nodeEditTargetId?: string;
+  /** Files the user sent with this message. */
+  attachments?: FileAttachmentPayload[];
+  /** How the assistant read attached files before it answered. */
+  fileSteps?: YoloStep[];
 }
 
 interface SelectOption {
@@ -1637,6 +1648,35 @@ const {
   onHandlePointerDown: onAiInputResizePointerDown,
   resetHeight: resetAiInputHeight,
 } = useAssistantInputResize(aiTextareaRef, aiInputAreaRef, aiPanelRef, aiInputMessage);
+// Attached files go to Drive, and the assistant reads them in the file sandbox as Chat does.
+const {
+  attachedFiles: aiFiles,
+  attachmentErrors: aiFileErrors,
+  attachmentLoading: aiFilesLoading,
+  attachmentPayloads: aiFilePayloads,
+  addFiles: addAiFiles,
+  removeAttachment: removeAiFile,
+  dismissAttachmentErrors: dismissAiFileErrors,
+  clearAttachments: clearAiFiles,
+} = useFileAttachment(undefined, { zips: false });
+const aiFileInputRef = ref<HTMLInputElement | null>(null);
+const {
+  draggingFiles: draggingAiFiles,
+  onDragOver: onAiDragOver,
+  onDragLeave: onAiDragLeave,
+  onDrop: onAiDrop,
+} = useFileDrop(
+  (files) => void addAiFiles(files),
+  () => !mirroredAssistant.value,
+);
+const canSendAiMessage = computed<boolean>(
+  () =>
+    (aiInputMessage.value.trim().length > 0
+      || aiAnnotations.value.length > 0
+      || aiFiles.value.length > 0)
+    && !aiFilesLoading.value
+    && Boolean(selectedCredentialId.value && selectedModel.value),
+);
 const availableWorkflows = ref<WorkflowWithInputs[]>([]);
 const speechRecognition = ref<SpeechRecognition | null>(null);
 const isSpeechSupported = ref(false);
@@ -1704,6 +1744,7 @@ const renderedAiMessages = computed<ChatMessage[]>(() => {
   return aiMessages.value.filter((msg) =>
     msg.role !== "assistant"
     || (msg !== waiting && msg.content.length > 0)
+    || Boolean(msg.fileSteps?.length)
     || Boolean(msg.yoloSteps?.length)
     || Boolean(msg.yoloInputs)
     || Boolean(msg.clarify),
@@ -1716,6 +1757,7 @@ const conversationHistory = computed(() => {
     .map((m) => ({
       role: m.role,
       content: m.content,
+      ...(m.attachments?.length ? { attachments: m.attachments } : {}),
     }));
 });
 
@@ -2112,14 +2154,21 @@ async function sendAiMessage(
     (overrideText ?? aiInputMessage.value).trim(),
     typed ? aiAnnotations.value : [],
   );
-  if (!message || !selectedCredentialId.value || !selectedModel.value) return;
+  if (typed && aiFilesLoading.value) return;
+  const attachments = typed ? aiFilePayloads.value : [];
+  if (!message && attachments.length === 0) return;
+  if (!selectedCredentialId.value || !selectedModel.value) return;
   if (aiStreaming.value) return;
-  if (typed) aiAnnotations.value = [];
+  if (typed) {
+    aiAnnotations.value = [];
+    clearAiFiles();
+  }
 
   const userMessage: ChatMessage = {
     id: `msg_${Date.now()}`,
     role: "user",
     content: message,
+    ...(attachments.length > 0 ? { attachments } : {}),
   };
   if (options.report) {
     userMessage.kind = "yolo-report";
@@ -2134,7 +2183,7 @@ async function sendAiMessage(
   const useYolo =
     options.report !== undefined || (canvasMode.value === "agent" && yoloMode.value);
   if (useYolo && !options.report) yoloLoop.begin();
-  streamAssistantReply(message, { useYolo });
+  streamAssistantReply(userMessage, { useYolo });
 }
 
 function handleClarifySubmit(msg: ChatMessage, answers: ClarifyAnswer[]): void {
@@ -2147,6 +2196,7 @@ function handleClarifySubmit(msg: ChatMessage, answers: ClarifyAnswer[]): void {
 function stopAiStreaming(): void {
   const message = lastAssistantMessage();
   if (message && streamingYoloText.value !== null) message.content = streamingYoloText.value;
+  closeRunningSteps(message?.fileSteps, "cancelled");
   if (aiAbortController.value) {
     aiAbortController.value.abort();
     aiAbortController.value = null;
@@ -2172,13 +2222,13 @@ function retryMessage(failedMessageId: string): void {
 
   if (userMessageIndex < 0) return;
 
-  const userMessage = aiMessages.value[userMessageIndex].content;
+  const userMessage = aiMessages.value[userMessageIndex];
   const useYolo = canvasMode.value === "agent" && yoloMode.value;
   if (useYolo) yoloLoop.begin();
   streamAssistantReply(userMessage, { useYolo, idSuffix: "_retry" });
 }
 
-function streamAssistantReply(requestText: string, options: StreamAssistantReplyOptions): void {
+function streamAssistantReply(request: ChatMessage, options: StreamAssistantReplyOptions): void {
   const isAskMode = canvasMode.value === "ask";
   const focusNodeId = workflowStore.aiFocusNodeId ?? undefined;
   aiMessages.value.push({
@@ -2198,7 +2248,8 @@ function streamAssistantReply(requestText: string, options: StreamAssistantReply
     {
       credentialId: selectedCredentialId.value,
       model: selectedModel.value,
-      message: requestText,
+      message: request.content,
+      attachments: request.attachments,
       currentWorkflow: currentWorkflowContext.value,
       conversationHistory: historyForRequest,
       conversationId: aiConversationId.value,
@@ -2241,11 +2292,12 @@ function streamAssistantReply(requestText: string, options: StreamAssistantReply
       const lastMsg = lastAssistantMessage();
       if (lastMsg) {
         lastMsg.content = `Error: ${error.message}`;
+        closeRunningSteps(lastMsg.fileSteps, "error");
       }
       if (options.useYolo) yoloLoop.abandon();
     },
     controller.signal,
-    options.useYolo ? yoloStreamHandlers() : undefined,
+    toolStepHandlers(),
   );
 }
 
@@ -2335,17 +2387,20 @@ function handleYoloResponse(msg: ChatMessage): void {
   });
 }
 
-function yoloStreamHandlers(): AssistantStreamHandlers {
+/** Reading a file is a step in every mode; the other tools exist only in YOLO mode. */
+function toolStepHandlers(): AssistantStreamHandlers {
   return {
     onToolStart: (event) => {
       const msg = lastAssistantMessage();
       if (!msg) return;
-      if (!msg.yoloSteps) msg.yoloSteps = [];
-      applyYoloToolStart(msg.yoloSteps, event);
+      const list = isFileTool(event.name) ? "fileSteps" : "yoloSteps";
+      if (!msg[list]) msg[list] = [];
+      applyYoloToolStart(msg[list], event);
     },
     onToolEnd: (event) => {
       const msg = lastAssistantMessage();
-      if (msg?.yoloSteps) applyYoloToolEnd(msg.yoloSteps, event);
+      if (!msg) return;
+      applyYoloToolEnd([...(msg.fileSteps ?? []), ...(msg.yoloSteps ?? [])], event);
     },
   };
 }
@@ -2994,7 +3049,25 @@ function clearAiChat(): void {
   selectedNodeQuickAction.value = null;
   aiMessages.value = [];
   aiAnnotations.value = [];
+  clearAiFiles();
   aiConversationId.value = randomUUID();
+}
+
+function onAiFilesPicked(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  // Picking the same file again after removing it is a change too.
+  input.value = "";
+  void addAiFiles(files);
+  focusAiTextarea();
+}
+
+/** Pasted files, such as a screenshot, attach; pasted text stays text. */
+function onAiPaste(event: ClipboardEvent): void {
+  const files = pastedFiles(event.clipboardData);
+  if (files.length === 0) return;
+  event.preventDefault();
+  void addAiFiles(files);
 }
 
 function handleAiKeydown(event: KeyboardEvent): void {
@@ -4077,7 +4150,21 @@ function renderContent(content: string): string {
           'ai-panel-resizing': aiPanelResizing,
         }"
         :style="aiPanelFrameStyle"
+        @dragenter="onAiDragOver"
+        @dragover="onAiDragOver"
+        @dragleave="onAiDragLeave"
+        @drop="onAiDrop"
       >
+        <div
+          v-if="draggingAiFiles"
+          class="pointer-events-none absolute inset-1.5 z-20 flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-primary bg-card/95 text-foreground"
+          data-testid="ai-assistant-drop-overlay"
+        >
+          <Paperclip class="h-8 w-8 text-primary" />
+          <p class="text-sm font-medium">
+            Drop files to attach
+          </p>
+        </div>
         <div
           v-if="!props.mobileAiSheet"
           class="ai-panel-resize-corner ai-panel-resize-corner-top-left"
@@ -4269,6 +4356,13 @@ function renderContent(content: string): string {
                     :class="visibleMessageText(msg).trim() ? 'mb-2' : ''"
                     :annotations="messageAnnotations(msg)"
                   />
+                  <YoloStepList
+                    v-if="msg.fileSteps?.length"
+                    class="!mt-0"
+                    :class="visibleMessageText(msg).trim() ? 'mb-2' : ''"
+                    :steps="msg.fileSteps"
+                    data-testid="ai-assistant-file-steps"
+                  />
                   <!-- eslint-disable vue/no-v-html -->
                   <div
                     class="message-content"
@@ -4276,6 +4370,21 @@ function renderContent(content: string): string {
                     v-html="renderContent(visibleMessageText(msg))"
                   />
                   <!-- eslint-enable vue/no-v-html -->
+                  <ul
+                    v-if="msg.attachments?.length"
+                    class="flex flex-col gap-0.5 text-xs"
+                    :class="visibleMessageText(msg).trim() ? 'mt-1.5' : ''"
+                    data-testid="ai-assistant-message-files"
+                  >
+                    <li
+                      v-for="(file, index) in msg.attachments"
+                      :key="index"
+                      class="flex min-w-0 items-center gap-1"
+                    >
+                      <Paperclip class="h-3 w-3 shrink-0" />
+                      <span class="truncate">{{ file.name }}</span>
+                    </li>
+                  </ul>
                   <ClarifyCard
                     v-if="msg.clarify"
                     :questions="msg.clarify"
@@ -4414,6 +4523,13 @@ function renderContent(content: string): string {
             v-model="aiAnnotations"
             @edited="focusAiTextarea"
           />
+          <ChatAttachmentChips
+            v-if="!mirroredAssistant"
+            :files="aiFiles"
+            :errors="aiFileErrors"
+            @remove="removeAiFile"
+            @dismiss-errors="dismissAiFileErrors"
+          />
           <textarea
             ref="aiTextareaRef"
             v-model="aiInputMessage"
@@ -4425,6 +4541,7 @@ function renderContent(content: string): string {
             rows="2"
             :style="aiInputHeight !== null ? { height: `${aiInputHeight}px` } : undefined"
             @keydown="handleAiKeydown"
+            @paste="onAiPaste"
           />
           <YoloModeToggle
             v-if="canvasMode === 'agent'"
@@ -4432,6 +4549,26 @@ function renderContent(content: string): string {
             :disabled="yoloLoopActive"
           />
           <div class="ai-input-actions">
+            <input
+              ref="aiFileInputRef"
+              type="file"
+              multiple
+              class="hidden"
+              data-testid="ai-assistant-file-input"
+              @change="onAiFilesPicked"
+            >
+            <button
+              type="button"
+              class="ai-btn-secondary !px-2.5"
+              :disabled="Boolean(mirroredAssistant)"
+              title="Attach files"
+              aria-label="Attach files"
+              data-collab-no-mirror
+              data-testid="ai-assistant-attach"
+              @click="aiFileInputRef?.click()"
+            >
+              <Paperclip class="w-3.5 h-3.5" />
+            </button>
             <button
               v-if="isSpeechSupported"
               class="ai-btn-secondary"
@@ -4471,7 +4608,7 @@ function renderContent(content: string): string {
             </button>
             <button
               v-else
-              :disabled="(!aiInputMessage.trim() && aiAnnotations.length === 0) || !selectedCredentialId || !selectedModel"
+              :disabled="!canSendAiMessage"
               class="ai-btn-primary"
               title="Send"
               @click="() => sendAiMessage()"

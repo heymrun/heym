@@ -290,6 +290,46 @@ test("a button in a browser agent's account is asked about by its name", async (
   await expect(view.getByText("Not approved. The button was not pressed.")).toBeVisible();
 });
 
+test("a password goes from the form to the browser, and is gone from the page after that", async ({ page }, testInfo) => {
+  const chat = await openRunningChat(page);
+  const view = page.getByTestId("chat-browser-view");
+  const ask = (status: string, id = FIRST, inputs = [{ name: "Password", secret: "password" }, { name: "Code", secret: "code" }]): StreamEvent => ({
+    ...question(id, chat.userId, status), kind: "input", message: "Sign in to go on.", button: inputs.length > 0 ? "Sign in" : "", fields: [], inputs,
+  });
+  await expect.poll(async () => {
+    await push(page, [started, frame(1), step(3, "Waiting for input"), ask("waiting")]);
+    return view.count();
+  }).toBe(1);
+  const card = view.getByRole("region", { name: "What the browser needs from you" });
+  await expect(card.getByRole("heading", { name: "Fill this in on example.com" })).toBeVisible();
+  await expect(card.getByText("The browser then presses “Sign in”.")).toBeVisible();
+  await expect(view.getByText("Paused", { exact: true })).toBeVisible();
+  const go = card.getByRole("button", { name: "Fill in and continue" });
+  await expect(go).toBeDisabled();
+  const password = card.getByLabel("Password", { exact: true });
+  await expect(password).toHaveAttribute("type", "password");
+  await password.fill("hunter2");
+  await card.getByRole("button", { name: "Show the password" }).click();
+  await expect(password).toHaveAttribute("type", "text");
+  await page.screenshot({ path: testInfo.outputPath("input.png") });
+  await card.getByLabel("Code").fill("482913");
+  await card.getByLabel("Code").press("Enter");
+  await expect.poll(() => chat.decisions).toEqual([
+    { question_id: FIRST, decision: "filled", note: "", values: ["hunter2", "482913"] },
+  ]);
+  await expect(password).toHaveValue("");
+  await push(page, [ask("filled")]);
+  await expect(view.getByText("Filled in. The browser goes on.")).toBeVisible();
+
+  // Something to do outside the page has no fields, and can be skipped.
+  await push(page, [ask("waiting", SECOND, [])]);
+  await expect(card.getByRole("heading", { name: "The browser waits for you" })).toBeVisible();
+  await expect(card.getByRole("textbox")).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Done, continue" })).toBeEnabled();
+  await card.getByRole("button", { name: "Skip" }).click();
+  await expect.poll(() => chat.decisions.at(-1)).toEqual({ question_id: SECOND, decision: "declined", note: "" });
+});
+
 test("a late answer says so, and somebody else's browser has no buttons", async ({ page }) => {
   const chat = await openRunningChat(page);
   const card = page.getByTestId("chat-browser-approval");

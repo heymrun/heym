@@ -138,6 +138,7 @@ class SendMessageBuildTests(unittest.IsolatedAsyncioTestCase):
                 allow_build=True,
                 target_workflow_id=target,
                 browser_approval=True,
+                browser_input=True,
                 browser_offer=True,
             ),
             self._db(conversation),
@@ -147,6 +148,7 @@ class SendMessageBuildTests(unittest.IsolatedAsyncioTestCase):
             process_chat.call_args.kwargs["build"], BuildRequest(target_workflow_id=target)
         )
         self.assertTrue(process_chat.call_args.kwargs["browser_approval"])
+        self.assertTrue(process_chat.call_args.kwargs["browser_input"])
         self.assertTrue(process_chat.call_args.kwargs["browser_offer"])
 
     async def test_a_queued_turn_stores_what_its_client_can_do(self) -> None:
@@ -156,7 +158,11 @@ class SendMessageBuildTests(unittest.IsolatedAsyncioTestCase):
         db.refresh = AsyncMock(side_effect=self._stamp)
 
         body = _body(
-            allow_build=True, target_workflow_id=target, browser_approval=True, browser_offer=True
+            allow_build=True,
+            target_workflow_id=target,
+            browser_approval=True,
+            browser_input=True,
+            browser_offer=True,
         )
         await self._send(conversation, body, db)
 
@@ -168,6 +174,7 @@ class SendMessageBuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(item.allow_build)
         self.assertEqual(item.build_target_workflow_id, target)
         self.assertTrue(item.browser_approval)
+        self.assertTrue(item.browser_input)
         self.assertTrue(item.browser_offer)
 
     @staticmethod
@@ -191,6 +198,7 @@ class QueuedBuildTurnTests(unittest.IsolatedAsyncioTestCase):
             allow_build=True,
             build_target_workflow_id=target,
             browser_approval=True,
+            browser_input=True,
             browser_offer=True,
             created_at=datetime.now(timezone.utc),
         )
@@ -210,6 +218,7 @@ class QueuedBuildTurnTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(turn.build, BuildRequest(target_workflow_id=target))
         self.assertTrue(turn.browser_approval)
+        self.assertTrue(turn.browser_input)
         self.assertTrue(turn.browser_offer)
 
 

@@ -11,6 +11,8 @@ import type { ExecutionResult, NodeResult } from "@/types/workflow";
 import { parseWebhookJson, stringifyWebhookJson } from "@/lib/webhookBody";
 import { WORKFLOW_PATCH_FENCE } from "@/lib/workflowPatch";
 
+/** Tools that read an attached file; their steps show in every mode, not only in YOLO. */
+const FILE_TOOLS = new Set(["inspect_file", "run_python"]);
 /** Fence tag of the block the assistant ends every YOLO-mode response with. */
 export const YOLO_FENCE = "```heym-yolo";
 /** Canvas runs one loop may start before it stops. */
@@ -374,6 +376,17 @@ export function applyYoloToolStart(steps: YoloStep[], event: AssistantToolStartE
     args: event.args,
     status: "running",
   });
+}
+
+export function isFileTool(name: string): boolean {
+  return FILE_TOOLS.has(name);
+}
+
+/** Give the steps a stopped or failed turn left running a final status. */
+export function closeRunningSteps(steps: YoloStep[] | undefined, status: ToolCallStatus): void {
+  for (const step of steps ?? []) {
+    if (step.status === "running") step.status = status;
+  }
 }
 
 export function applyYoloToolEnd(steps: YoloStep[], event: AssistantToolEndEvent): void {

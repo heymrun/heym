@@ -5,7 +5,7 @@ export const BROWSE_WEB_TOOL = "browse_web";
 
 const RUN_ID = /^[0-9a-f-]{36}$/i;
 const VIEWPORT = { width: 1280, height: 720 };
-const QUESTION_STATES = ["waiting", "approved", "changed", "declined", "expired"] as const;
+const QUESTION_STATES = ["waiting", "approved", "changed", "declined", "filled", "expired"] as const;
 
 function count(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0;
@@ -28,13 +28,16 @@ function text(value: unknown): string {
 function parseQuestion(raw: Record<string, unknown>): BrowserQuestion | null {
   const status = QUESTION_STATES.find((state) => state === raw.status);
   if (!status || !RUN_ID.test(text(raw.question_id))) return null;
-  const fields = (Array.isArray(raw.fields) ? raw.fields : []) as Record<string, unknown>[];
+  const rows = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value : []);
   return {
     id: text(raw.question_id),
+    kind: raw.kind === "input" ? "input" : "approval",
     userId: text(raw.user_id),
     url: text(raw.url),
     button: text(raw.button),
-    fields: fields.map((field) => ({ name: text(field?.name), value: text(field?.value) })),
+    fields: rows(raw.fields).map((field) => ({ name: text(field?.name), value: text(field?.value) })),
+    message: text(raw.message),
+    inputs: rows(raw.inputs).map((input) => ({ name: text(input?.name), secret: text(input?.secret) })),
     status,
   };
 }
@@ -112,7 +115,7 @@ export function isBrowserLive(call: ToolCall): boolean {
   return call.status === "running" && call.browser !== undefined && !call.browser.closed;
 }
 
-/** Whether a step's browser waits for its user before it sends a form. */
+/** Whether a step's browser waits for its user. */
 export function isBrowserPaused(call: ToolCall): boolean {
   return isBrowserLive(call) && call.browser?.question?.status === "waiting";
 }
@@ -124,8 +127,18 @@ export function browserState(view: BrowserView, live: boolean): "Live" | "Paused
 }
 
 /** The user's answer as the decision route takes it. */
-export function decisionBody(decision: BrowserDecision): { question_id: string; decision: string; note: string } {
-  return { question_id: decision.questionId, decision: decision.kind, note: decision.note };
+export function decisionBody(decision: BrowserDecision): { question_id: string; decision: string; note: string; values?: string[] } {
+  const body = { question_id: decision.questionId, decision: decision.kind, note: decision.note };
+  return decision.values ? { ...body, values: decision.values } : body;
+}
+
+/** The host a question is about, or "" when it has no address. */
+export function questionSite(question: BrowserQuestion): string {
+  try {
+    return new URL(question.url).host;
+  } catch {
+    return "";
+  }
 }
 
 /** The address as the view shows it: host and path, without the scheme and the query. */
