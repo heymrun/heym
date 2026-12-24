@@ -127,7 +127,7 @@ The page only opens for the Heym account that started the request, so a forwarde
 
 ### Browser agents
 
-Tell `heym_chat` that you want to start a browser agent, and the same form asks for the website's address and your session cookies, with pictures of how to copy them. Afterwards, name the agent in a message: "with Shop Bot, download last month's invoice". Chat works on that website signed in as you and saves the cookies again when the browser closes. Before a button acts in your account, the result asks you; answer with the same `conversation_id`. See [Browser agents](../reference/file-analysis.md#browser-agents).
+Tell `heym_chat` that you want to start a browser agent, and the same form asks for the website's address and your session cookies, with pictures of how to copy them. Afterwards, name the agent in a message: "with Shop Bot, download last month's invoice". Chat works on that website signed in as you and saves the cookies again when the browser closes. Before a button acts in your account, the result asks you, unless your message already asks for that action; answer with the same `conversation_id`. See [Browser agents](../reference/file-analysis.md#browser-agents).
 
 ### Cleaning up
 
