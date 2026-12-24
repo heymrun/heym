@@ -23,31 +23,40 @@ import {
   Variable,
   Workflow,
 } from "lucide-vue-next";
+import {
+  TooltipContent,
+  TooltipPortal,
+  TooltipProvider,
+  TooltipRoot,
+  TooltipTrigger,
+} from "radix-vue";
 
+import DashboardNavPreview from "@/components/Layout/DashboardNavPreview.vue";
+import { onDismissOverlays } from "@/composables/useOverlayBackHandler";
 import { cn } from "@/lib/utils";
 
 const router = useRouter();
 const route = useRoute();
 
 const tabs = [
-  { id: "workflows", label: "Workflows", icon: Workflow },
-  { id: "board", label: "Board", icon: SquareKanban },
-  { id: "schedules", label: "Scheduled", icon: CalendarClock },
-  { id: "traces", label: "Traces", icon: Activity },
-  { id: "alerts", label: "Alerts", icon: BellRing },
-  { id: "mcp", label: "MCP / A2A", icon: Server },
-  { id: "chat", label: "Chat", icon: MessageCircle },
-  { id: "analytics", label: "Analytics", icon: BarChart3 },
-  { id: "datatable", label: "DataTable", icon: Table2 },
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "vectorstores", label: "Vectors", icon: Database },
-  { id: "globalvariables", label: "Variables", icon: Variable },
-  { id: "templates", label: "Templates", icon: LayoutTemplate },
-  { id: "drive", label: "Drive", icon: HardDrive },
-  { id: "credentials", label: "Credentials", icon: Key },
-  { id: "evals", label: "Evals", icon: FlaskConical },
-  { id: "teams", label: "Teams", icon: Users },
-  { id: "logs", label: "Logs", icon: Terminal },
+  { id: "workflows", label: "Workflows", icon: Workflow, preview: "Build, organize and open your AI workflows." },
+  { id: "board", label: "Board", icon: SquareKanban, preview: "Move cards across columns, and each column runs its workflows on them." },
+  { id: "schedules", label: "Scheduled", icon: CalendarClock, preview: "See on a calendar when your scheduled workflows run next." },
+  { id: "traces", label: "Traces", icon: Activity, preview: "Follow every AI call with its prompt, tools, time and cost." },
+  { id: "alerts", label: "Alerts", icon: BellRing, preview: "Get told when errors, run time, AI cost or run counts cross your limit." },
+  { id: "mcp", label: "MCP / A2A", icon: Server, preview: "Let Claude, ChatGPT, Cursor and other agents use your workflows as tools." },
+  { id: "chat", label: "Chat", icon: MessageCircle, preview: "Ask a question or describe a job, and Heym does it or builds a workflow for it." },
+  { id: "analytics", label: "Analytics", icon: BarChart3, preview: "See how often your workflows run, how fast they are and what fails." },
+  { id: "datatable", label: "DataTable", icon: Table2, preview: "Keep structured data in tables that your workflows read and write." },
+  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, preview: "Turn the results of your workflows into charts on one page." },
+  { id: "vectorstores", label: "Vectors", icon: Database, preview: "Add documents here, and your workflows find the answers in them." },
+  { id: "globalvariables", label: "Variables", icon: Variable, preview: "Store a value once and use it in all your workflows." },
+  { id: "templates", label: "Templates", icon: LayoutTemplate, preview: "Start from a ready workflow or node instead of an empty canvas." },
+  { id: "drive", label: "Drive", icon: HardDrive, preview: "Find, download and share the files that your workflows and Chat make." },
+  { id: "credentials", label: "Credentials", icon: Key, preview: "Keep the API keys and sign-ins of your workflows in one place." },
+  { id: "evals", label: "Evals", icon: FlaskConical, preview: "Test your prompts and agents against the answers you expect." },
+  { id: "teams", label: "Teams", icon: Users, preview: "Group people, and share workflows, credentials and data with them." },
+  { id: "logs", label: "Logs", icon: Terminal, preview: "Read the container logs of your Heym installation." },
 ] as const;
 
 type DashboardTabId = (typeof tabs)[number]["id"];
@@ -105,6 +114,17 @@ function goToTab(tabId: (typeof tabs)[number]["id"], event?: MouseEvent): void {
   router.push({ path: "/", query: { tab: tabId } });
 }
 
+/** The tab whose card is open. */
+const previewTab = ref<DashboardTabId | null>(null);
+
+function setPreview(tabId: DashboardTabId, open: boolean): void {
+  if (open) previewTab.value = tabId;
+  else if (previewTab.value === tabId) previewTab.value = null;
+}
+
+// The app's Escape handler stops the key before it reaches the card.
+let stopDismissListener: (() => void) | null = null;
+
 const tabContainerRef = ref<HTMLElement | null>(null);
 const showLeftShadow = ref(false);
 const showRightShadow = ref(false);
@@ -131,6 +151,9 @@ function isTabFullyVisible(container: HTMLElement, tabEl: HTMLElement): boolean 
 const TAB_ANIM_KEY = "dashboardNav:tabScrollAnimPlayed";
 
 onMounted(() => {
+  stopDismissListener = onDismissOverlays(() => {
+    previewTab.value = null;
+  });
   nextTick(() => {
     const container = tabContainerRef.value;
     if (!container) return;
@@ -159,6 +182,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  stopDismissListener?.();
   resizeObserver?.disconnect();
 });
 
@@ -212,25 +236,54 @@ watch(activeTab, () => {
       )"
       @scroll="updateShadows"
     >
-      <button
-        v-for="tab in tabs"
-        :key="tab.id"
-        :data-tab-id="tab.id"
-        :title="`${tab.label} (Ctrl+click to open in new tab)`"
-        :class="cn(
-          'tab-item flex shrink-0 items-center justify-center gap-1.5 px-2 sm:px-2.5 py-1.5 min-h-[36px] rounded-lg text-sm font-medium transition-all duration-250 whitespace-nowrap',
-          activeTab === tab.id
-            ? 'bg-primary text-primary-foreground shadow-md'
-            : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
-        )"
-        @click="goToTab(tab.id, $event)"
+      <TooltipProvider
+        :delay-duration="350"
+        disable-hoverable-content
+        ignore-non-keyboard-focus
       >
-        <component
-          :is="tab.icon"
-          class="tab-icon w-4 h-4"
-        />
-        <span class="hidden sm:inline">{{ tab.label }}</span>
-      </button>
+        <!-- The open tab gets no card: its page is already on screen. -->
+        <TooltipRoot
+          v-for="tab in tabs"
+          :key="tab.id"
+          :open="previewTab === tab.id"
+          :disabled="activeTab === tab.id"
+          @update:open="setPreview(tab.id, $event)"
+        >
+          <TooltipTrigger as-child>
+            <button
+              :data-tab-id="tab.id"
+              :aria-label="tab.label"
+              :class="cn(
+                'tab-item flex shrink-0 items-center justify-center gap-1.5 px-2 sm:px-2.5 py-1.5 min-h-[36px] rounded-lg text-sm font-medium transition-all duration-250 whitespace-nowrap',
+                activeTab === tab.id
+                  ? 'bg-primary text-primary-foreground shadow-md'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+              )"
+              @click="goToTab(tab.id, $event)"
+            >
+              <component
+                :is="tab.icon"
+                class="tab-icon w-4 h-4"
+              />
+              <span class="hidden sm:inline">{{ tab.label }}</span>
+            </button>
+          </TooltipTrigger>
+          <TooltipPortal>
+            <TooltipContent
+              side="bottom"
+              :side-offset="18"
+              :collision-padding="12"
+              :aria-label="tab.preview"
+              class="pointer-events-none z-[200] w-96 max-w-[calc(100vw-1.5rem)] animate-[fade-in_0.15s_ease-out] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl data-[state=closed]:animate-[fade-out_0.1s_ease-in_forwards]"
+            >
+              <DashboardNavPreview
+                :tab="tab.id"
+                :text="tab.preview"
+              />
+            </TooltipContent>
+          </TooltipPortal>
+        </TooltipRoot>
+      </TooltipProvider>
     </div>
   </div>
 </template>

@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+
 import { createSSRApp, h, reactive, type Component } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import { renderToString } from "vue/server-renderer";
@@ -97,5 +99,18 @@ describe("DashboardNav activeTab", () => {
     mockRoute.query = { tab: ["traces", "board"] };
     const html = await renderNav();
     expect(getActiveTabId(html)).toBe("traces");
+  });
+});
+
+describe("DashboardNav cards", () => {
+  it("has a picture for every tab in both themes", async () => {
+    mockRoute.path = "/";
+    mockRoute.query = {};
+    const tabs = [...(await renderNav()).matchAll(/data-tab-id="([^"]+)"/g)].map((match) => match[1]);
+    expect(tabs).toHaveLength(18);
+    const missing = tabs
+      .flatMap((tab) => [`${tab}-light.webp`, `${tab}-dark.webp`])
+      .filter((name) => !existsSync(new URL(`../../../public/features/nav/${name}`, import.meta.url)));
+    expect(missing).toEqual([]);
   });
 });
