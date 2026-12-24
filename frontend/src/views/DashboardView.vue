@@ -83,6 +83,8 @@ import ReleaseTourHost from "@/features/release-tour/components/ReleaseTourHost.
 import { resolveShowcaseContext } from "@/features/showcase/showcaseResolver";
 import TemplatesPage from "@/features/templates/components/TemplatesPage.vue";
 import { useRunbookPlayer } from "@/features/runbook/useRunbookPlayer";
+import WelcomeTour from "@/features/welcome-tour/components/WelcomeTour.vue";
+import { useWelcomeTour } from "@/features/welcome-tour/useWelcomeTour";
 import { joinOriginAndPath } from "@/lib/appUrl";
 import { dashboardTabAlias } from "@/lib/dashboardTabAliases";
 import {
@@ -109,6 +111,7 @@ const quickDrawerStore = useQuickDrawerStore();
 const { pinnedWorkflowIds: quickDrawerPinnedWorkflowIds } = storeToRefs(quickDrawerStore);
 let removeOverlayDismiss: (() => void) | null = null;
 const { addRecent } = useRecentWorkflows();
+const { isNewcomer, isTourOpen, greetNewcomer, closeTour } = useWelcomeTour();
 const paletteAutoOpenId = ref<string | undefined>(undefined);
 const paletteAutoOpenKind = ref<"workflow" | "node" | undefined>(undefined);
 
@@ -193,7 +196,7 @@ watch(activeTab, (newTab) => {
     // Other tabs can create workflows without going through this view - the Alerts
     // wizard makes a notify workflow, for one - so the list is refetched on return
     // instead of staying at whatever it was when the dashboard mounted.
-    void loadWorkflows();
+    void openHome();
   }
 });
 
@@ -343,6 +346,9 @@ const showcaseContext = computed(() => {
 const releaseTourEligible = computed(() => {
   return !showCommandPalette.value && !historyOpen.value && !showWorkflowActionSheet.value;
 });
+
+/** On the home page the welcome tour comes first, so a newcomer meets one introduction at a time. */
+const otherIntrosAllowed = computed(() => activeTab.value !== "workflows" || isNewcomer.value === false);
 
 const longPressTargetWorkflow = ref<WorkflowListItem | null>(null);
 const { handlers: longPressHandlers } = useLongPress(() => {
@@ -880,7 +886,7 @@ function onNodeTemplateSelectFromPalette(template: NodeTemplate): void {
 onMounted(async () => {
   await authStore.fetchUser();
   quickDrawerStore.hydratePreferences();
-  await Promise.all([loadWorkflows(), folderStore.fetchFolderTree()]);
+  await Promise.all([openHome(), folderStore.fetchFolderTree()]);
   if (workflows.value.length === 0 && folderStore.folderTree.length === 0) {
     await loadRecentTemplates();
   }
@@ -923,6 +929,11 @@ async function loadWorkflows(): Promise<void> {
   } finally {
     loading.value = false;
   }
+}
+
+async function openHome(): Promise<void> {
+  await loadWorkflows();
+  if (activeTab.value === "workflows") greetNewcomer(workflows.value);
 }
 
 /**
@@ -1829,6 +1840,7 @@ async function restoreFromTrash(workflowId: string, event: Event): Promise<void>
   <WorkspaceShell
     :enabled="true"
     :showcase-context="showcaseContext"
+    :intro-video-enabled="otherIntrosAllowed"
   >
     <div class="min-h-screen bg-background overflow-x-clip">
       <AppHeader :on-open-command-palette="() => { showCommandPalette = true; pushOverlayState(); }">
@@ -2783,7 +2795,16 @@ async function restoreFromTrash(workflowId: string, event: Event): Promise<void>
         </div>
       </Transition>
 
-      <ReleaseTourHost :eligible="releaseTourEligible" />
+      <ReleaseTourHost
+        :eligible="releaseTourEligible"
+        :auto-open="otherIntrosAllowed"
+      />
+      <WelcomeTour
+        :open="isTourOpen"
+        @close="closeTour()"
+        @create="closeTour(); showCreateDialog = true; pushOverlayState()"
+        @browse-templates="closeTour(); activeTab = 'templates'"
+      />
     </div>
   </WorkspaceShell>
 </template>

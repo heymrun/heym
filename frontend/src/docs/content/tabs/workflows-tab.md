@@ -7,6 +7,14 @@ Rest the pointer on a tab in the menu, or reach it with the **Tab** key, to see 
 <video src="/features/showcase/workflows.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
 <p class="github-video-link"><a href="../../../../public/features/showcase/workflows.webm">▶ Watch Workflows demo</a></p>
 
+## Welcome Tour
+
+Until you create your first workflow, a short animated tour opens each time you open this page. It shows how to build on the canvas and with Chat, what agents can do with skills, memory, MCP servers and their own browser, and how to follow your runs with Traces, Evals and Alerts.
+
+Use **Next** and **Back** or the arrow keys to move, or click the line at the top to jump to a step. **Skip** or **Esc** closes the tour. From the last step you go straight to your first workflow or to the [templates](./templates-tab.md).
+
+Only workflows that you create yourself end the tour. Workflows that others share with you do not.
+
 ## Start a Chat
 
 Above the workflow list there is a chat box that greets you by name and asks what you want to automate. Type a prompt, optionally attach files (drop, paste or pick up to 10), and pick the credential and model you want. Both dropdowns are searchable and start on your [AI defaults](../reference/user-settings.md).

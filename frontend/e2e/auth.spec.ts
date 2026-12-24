@@ -37,6 +37,7 @@ test("logs in and logs out through the UI", async ({ page }) => {
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page).toHaveURL("/");
 
+  await page.getByRole("dialog", { name: "Welcome to Heym" }).getByRole("button", { name: "Skip" }).click();
   await page.getByRole("button", { name: "Logout", exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
 
@@ -71,4 +72,5 @@ test("registers a user and opens the dashboard", async ({ page }) => {
   await expect(
     page.getByRole("main").getByRole("heading", { name: "Workflows" }),
   ).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Welcome to Heym" })).toBeVisible();
 });

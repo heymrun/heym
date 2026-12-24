@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import { E2E_ADMIN, E2E_AUTH_ENV } from "./auth-fixtures";
-import { E2E_USER, expectOk } from "./support";
+import { E2E_USER, expectOk, welcomeTourDoneKey } from "./support";
 
 function bootstrapTestAdmin(): void {
   const database = new URL(process.env.DATABASE_URL ?? "");
@@ -50,7 +50,11 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
     } else {
       await expectOk(login);
     }
-    await context.storageState({ path: authStatePath });
+    const state = await context.storageState();
+    state.origins = [
+      { origin: baseURL, localStorage: [{ name: await welcomeTourDoneKey(context), value: "1" }] },
+    ];
+    await fs.writeFile(authStatePath, JSON.stringify(state));
   } finally {
     await context.dispose();
   }

@@ -1000,6 +1000,7 @@ async def list_workflows(
             ),
             scheduled_for_deletion=w.scheduled_for_deletion if admin else scheduled_for_deletion,
             owner_email=owner_emails.get(w.owner_id),
+            is_owner=w.owner_id == current_user.id,
             created_at=w.created_at,
             updated_at=w.updated_at,
         )
