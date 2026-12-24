@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyBrowserEvent,
   browserState,
+  decisionBody,
   isBrowserLive,
   isBrowserPaused,
   parseBrowserEvent,
@@ -89,15 +90,38 @@ describe("parseBrowserEvent", () => {
       runId: RUN,
       question: {
         id: QUESTION.question_id,
+        kind: "approval",
         userId: "user-1",
         url: "https://example.com/book",
         button: "Book demo",
         fields: [{ name: "Day", value: "Wed 23" }, { name: "", value: "" }, { name: "", value: "" }],
+        message: "",
+        inputs: [],
         status: "waiting",
       },
     });
     expect(parseBrowserEvent({ ...QUESTION, status: "sent" })).toBeNull();
     expect(parseBrowserEvent({ ...QUESTION, status: "waiting", question_id: "../1" })).toBeNull();
+  });
+
+  it("reads what the user is asked to enter, without a value in it", () => {
+    const asked = parseBrowserEvent({
+      ...QUESTION, status: "waiting", kind: "input", message: "Sign in to go on.",
+      inputs: [{ name: "Password", secret: "password" }, null],
+    });
+    expect(asked).toMatchObject({
+      question: {
+        kind: "input", message: "Sign in to go on.",
+        inputs: [{ name: "Password", secret: "password" }, { name: "", secret: "" }],
+      },
+    });
+    expect(parseBrowserEvent({ ...QUESTION, status: "filled" })).toMatchObject({ question: { kind: "approval", inputs: [], status: "filled" } });
+  });
+
+  it("sends typed values only with the answer that has them", () => {
+    const answer = { runId: RUN, questionId: RUN, note: "" };
+    expect(decisionBody({ ...answer, kind: "approved" })).toEqual({ question_id: RUN, decision: "approved", note: "" });
+    expect(decisionBody({ ...answer, kind: "filled", values: ["a"] })).toEqual({ question_id: RUN, decision: "filled", note: "", values: ["a"] });
   });
 
   it("ignores other events and run ids that could change the frame address", () => {

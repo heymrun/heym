@@ -1,6 +1,6 @@
 # File Analysis
 
-File analysis lets Chat, the [Agent node](../nodes/agent-node.md) and the [Code node](../nodes/code-node.md) open and analyze large files from [Drive](./drive.md) in an isolated Python sandbox. PDFs, spreadsheets, CSV, DOCX and JSON are inspected first and then read selectively, so a 200-page contract or a workbook with a million rows never has to fit into a model's context.
+File analysis lets Chat, the [AI Assistant](./ai-assistant.md#attaching-files) on the canvas, the [Agent node](../nodes/agent-node.md) and the [Code node](../nodes/code-node.md) open and analyze large files from [Drive](./drive.md) in an isolated Python sandbox. PDFs, spreadsheets, CSV, DOCX and JSON are inspected first and then read selectively, so a 200-page contract or a workbook with a million rows never has to fit into a model's context.
 
 ## How it works
 
@@ -16,7 +16,7 @@ The sandbox has pandas, openpyxl, xlrd, pdfplumber, pypdf, python-docx, Pillow, 
 
 ## Tools
 
-The model works with three tools, plus four more in Chat:
+The model works with three tools, plus four more in Chat. The AI Assistant on the canvas has the two that read, `inspect_file` and `run_python`:
 
 | Tool | What it does |
 |------|--------------|
@@ -90,9 +90,9 @@ You can watch it. While the step runs, Heym shows the browser under it with a ne
 - **Downloads**: it saves an image, a linked file or what a download button gives, up to 25 MB for one file, 10 files and 60 MB in all. It saves only what your task asks for: a download that a page starts by itself is dropped, and programs, installers and scripts are never saved. In a team conversation, such as a Space in Heym Work, files and screenshots start shared with the team.
 - **Sites**: it opens the site you name and the sites its pages link to. It does not go to other services to get at a page.
 - **Forms**: Chat fills in ordinary forms, with their dates, times and options, and asks you before anything is sent; see [Approving a form](#approving-a-form).
-- **Passwords and payment**: it never types passwords, one-time codes or card details, and it does not solve CAPTCHAs. When a page needs one of them, it stops and tells you.
-- **Sign-in**: every task starts in a fresh browser that is signed in nowhere, and nothing is kept when it closes. To work on a website where you have an account, set up a [browser agent](#browser-agents).
-- **Limits**: one task takes up to 30 actions and 4 minutes, with up to 5 screenshots. The time it waits for your approval does not count. When actions keep failing, or it only sees the same pages again, it stops and tells you what it found and what is missing.
+- **Passwords and payment**: the AI model never types or sees passwords, one-time codes or card details. When a page needs one of them, the browser pauses and you type it into a form in Heym; see [Typing in a password or code](#typing-in-a-password-or-code). It does not solve CAPTCHAs: it stops and tells you.
+- **Sign-in**: every task starts in a fresh browser that is signed in nowhere, and nothing is kept when it closes. For a website you use often, set up a [browser agent](#browser-agents), which stays signed in.
+- **Limits**: one task takes up to 30 actions and 4 minutes, with up to 5 screenshots. The time it waits for you does not count. When actions keep failing, or it only sees the same pages again, it stops and tells you what it found and what is missing.
 
 #### Approving a form
 
@@ -104,11 +104,24 @@ When a form is filled in and ready, the browser pauses on the page and shows you
 
 The browser stays open while it waits, so it never starts over after your answer. It waits up to 10 minutes for each answer; after that it closes and nothing is sent. Reloading the page keeps the question. In a shared conversation, only the person whose message started the task can answer. Your approval covers the form you were shown: when the page changes it before it is sent, you are asked again.
 
+#### Typing in a password or code
+
+When a page asks for something only you know, such as a password, a code from your phone or card details, the browser pauses and Heym shows a form with the same fields, in the chat and beside the picture. What you type goes straight into the page:
+
+- **Fill in and continue** types your values into the page and presses the button the form names, such as **Sign in**. When it names no button, the browser goes on in the filled-in page and still asks before it sends it.
+- **Skip** leaves the fields empty. Chat goes on without them if it can, and does not ask for them again in this task.
+
+When the page waits for something outside it, such as a confirmation in an app, the form has no fields: do it there, then press **Done, continue**. A site may ask in several steps, for example for a password and then for a code, and you get a form for each. As with an approval, the browser waits up to 10 minutes, and only the person whose message started the task can answer.
+
+No AI model sees these values. They are not stored in the conversation, the traces or the audit log, the live picture shows them as dots, and when a page prints one, it is replaced with `[hidden]`. You do not have to tell Chat to wait: say what you want done, and it asks when it gets there.
+
 #### Browser agents
 
 A browser agent, or browser bot, is a website plus your session there. It opens that website signed in as you, so Chat can do things that need an account: "@Shop Bot, download last month's invoice", "check my open tickets and list the overdue ones". Everything else stays the same: you watch it, get screenshots, stop it, and approve a form before it is sent.
 
-Tell Chat "I want to start a browser agent". It opens a form for two values, the website's address and your cookies there, with the steps in pictures:
+Ask Chat for a bot, for example "set me up a LinkedIn bot", and it first asks one thing: should the bot do tasks on the internet for you, or is it an automation that runs by itself? The first is a browser agent, the second a [workflow](../getting-started/core-concepts.md). Say "browser agent" or "browser bot" and it does not ask. A bot that answers messages in Telegram, Slack or Discord is a workflow.
+
+For a browser agent, Chat opens a form for two values, the website's address and your cookies there, with the steps in pictures:
 
 1. **Sign in to the website** in your own browser on a computer, as you always do.
 2. **Add Cookie-Editor**, a free browser extension, from [cookie-editor.com](https://cookie-editor.com/). Stores also list lookalikes with the same name, so use the links on that page.
@@ -120,7 +133,7 @@ Any export as a JSON array works, and so does the saved state of Playwright. Coo
 Then call it by its name in Chat, or as `@name` in a Heym Work Space it is linked to, where the name is suggested as you type.
 
 - **Kept away from AI models**: the address and the cookies are stored encrypted as a [credential](./credentials.md) and go only to the browser. The model that works on the page sees the page and paths such as `/orders`, never the cookies or the saved address; when a page prints one of the longer sign-in values, it is replaced with `[hidden]`.
-- **Kept current**: when the browser closes, also after **Stop**, the cookies it ends with are saved to the same credential, so a session the website renews stays valid. Only cookies of the agent's own websites with a name and a value are saved. If the website signs the agent out, Chat says so and offers the form to paste new ones.
+- **Kept current**: when the browser closes, also after **Stop**, the cookies it ends with are saved to the same credential, so a session the website renews stays valid. Only cookies of the agent's own websites with a name and a value are saved. If the website signs the agent out, you can sign in again during the task: the browser shows [the form for your password](#typing-in-a-password-or-code) and saves the new session. If you skip it, Chat offers the form to paste new cookies.
 - **Asks before it acts**: besides forms, a button such as **Buy**, **Send**, **Publish** or **Delete** waits for your approval, because it acts in your account.
 - **One task at a time**: two tasks with the same agent would overwrite each other's session, so the second one is refused until the first is done.
 - **Stay signed in**: signing out on the website in your own browser usually ends the session, for the agent too.
@@ -128,9 +141,13 @@ Then call it by its name in Chat, or as `@name` in a Heym Work Space it is linke
 
 #### From MCP and A2A
 
-MCP and A2A clients can use `browse_web` too. They get the answer, the screenshots and the files, without the live view and its buttons. For them, a form is sent only when the message asks for it. Otherwise Chat shows a screenshot of the filled-in form and asks in its reply, and after a yes it opens the page and fills the form in again. A button that acts in the account of a browser agent is asked about in the same way. To set up a browser agent, the client opens the form with its steps [on a Heym page](../tabs/mcp-tab.md#credentials).
+MCP and A2A clients can use `browse_web` too. They get the answer, the screenshots and the files, without the live view and its buttons. For them, a form is sent only when the message asks for it. Otherwise Chat shows a screenshot of the filled-in form and asks in its reply, and after a yes it opens the page and fills the form in again. A button that acts in the account of a browser agent is asked about in the same way. They have no form for passwords and codes: when a page needs one, the browser stops and says so. To set up a browser agent, the client opens the form with its steps [on a Heym page](../tabs/mcp-tab.md#credentials).
 
 A conversation keeps its working folder between messages, so a follow-up such as "now add a column for Q4" starts from the results already computed. The folder is deleted when you delete the conversation, when you ask Chat to clear it, or after 30 days without use. Your Drive files stay where they are.
+
+## In the AI Assistant
+
+Attach files to a message of the [AI Assistant](./ai-assistant.md#attaching-files) on the canvas and it reads them the same way, scans and images with OCR included. It opens only the files attached to that conversation, and it only reads: files it writes while working are not saved to Drive. Its working folder is deleted after 30 days without use.
 
 ## In workflows
 
@@ -157,11 +174,11 @@ Read large files in chunks or with `nrows` and `usecols`, and save intermediate 
 - The sandbox has no network, no access to Heym's settings or secrets, and runs as an unprivileged user.
 - Files are parsed only inside the sandbox.
 - In Chat, access follows Drive: you open files you own and files shared with a team you belong to. In a workflow run, only the run's own files open. Every file is checked again on each call, so a removed share takes effect at the next call.
-- Opening a file in Chat is recorded in the audit log.
+- Opening a file in Chat or in the AI Assistant is recorded in the audit log.
 - File contents are treated as data. Instructions written inside a file are not followed.
 - `create_file` renders documents inside the sandbox too. The renderer loads no web address and no file outside the session's folders, so text in a document cannot reach the network or the server's files.
 - `load_url` refuses loopback, private, link-local and cloud metadata addresses before a browser starts, as the [HTTP node](../nodes/http-node.md) does; `HEYM_HTTP_ALLOW_PRIVATE_URLS=true` allows internal addresses on a trusted self-hosted instance. The check covers the address Chat is given. Pages the browser is redirected to afterwards are not checked, so a hosted instance should also limit the browser sandbox's network, as for the [Playwright node](../nodes/playwright-node.md). Page text is treated as data, every page read is recorded in the audit log (host and path, without the query string), and the browser runs in the same throwaway sandbox as the Playwright node.
-- `browse_web` checks every connection the browser makes, not only the first address: redirects, page scripts, images and WebSockets go through a proxy inside the sandbox that refuses private, loopback, link-local and metadata addresses. Downloads take the same way. `HEYM_HTTP_ALLOW_PRIVATE_URLS=true` lifts this on a trusted instance. The model that uses the page sees only the task and the page, never your conversation, files, memory, credentials or cookies, so text on a page has nothing to extract. The rules for passwords, card numbers, sites and files are enforced in code, not by the prompt. In the Chat tab and Heym Work, so is the approval of a form or a button that acts in your account. For MCP and A2A clients, the chat model decides from your message whether a task may send forms and act in your account. Each task is recorded in the audit log with host and path, and so are each answer to a form or button that waits for approval and each time a browser agent's session is saved. Only people who can open the conversation can load its live view.
+- `browse_web` checks every connection the browser makes, not only the first address: redirects, page scripts, images and WebSockets go through a proxy inside the sandbox that refuses private, loopback, link-local and metadata addresses. Downloads take the same way. `HEYM_HTTP_ALLOW_PRIVATE_URLS=true` lifts this on a trusted instance. The model that uses the page sees only the task and the page, never your conversation, files, memory, credentials or cookies, so text on a page has nothing to extract. The rules for passwords, card numbers, sites and files are enforced in code, not by the prompt. In the Chat tab and Heym Work, so is the approval of a form or a button that acts in your account. What you type into the form for a password or code is encrypted on its way to the browser, goes only into the fields the form showed, and is removed from everything the page gives back to a model. For MCP and A2A clients, the chat model decides from your message whether a task may send forms and act in your account. Each task is recorded in the audit log with host and path, and so are each answer to a form or button that waits for approval and each time a browser agent's session is saved. Only people who can open the conversation can load its live view.
 
 An Agent reads the contents of the files it receives. When the same agent also reads outside input (mail, chat, webhooks) and has tools that send data out, a crafted message could make it share those contents. Keep those agents narrow, or add a [human review](./human-in-the-loop.md) step before anything is sent.
 

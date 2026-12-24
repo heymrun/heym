@@ -380,6 +380,18 @@ describe("addFiles - image files", () => {
     expect(attachmentErrors.value).toEqual(["screen.png: Drive is full"]);
   });
 
+  it("refuses a zip where no skill can be installed", async () => {
+    const file = new File([new Uint8Array([80, 75])], "skill.zip", { type: "application/zip" });
+
+    const { addFiles, attachedFiles, attachmentErrors } = useFileAttachment(chatFiles, {
+      zips: false,
+    });
+    await addFiles([file]);
+
+    expect(attachedFiles.value).toEqual([]);
+    expect(attachmentErrors.value).toEqual(["skill.zip: Unsupported file type"]);
+  });
+
   it("reads an image file as a data URL", async () => {
     const file = new File([new Uint8Array([1, 2, 3])], "photo.png", { type: "image/png" });
 

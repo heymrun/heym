@@ -129,6 +129,11 @@ export interface FileAttachmentState {
   clearAttachments: () => void;
 }
 
+export interface FileAttachmentOptions {
+  /** Whether zips (skill archives) attach; off where nothing can install a skill. */
+  zips?: boolean;
+}
+
 let nextKey = 0;
 
 /**
@@ -137,6 +142,7 @@ let nextKey = 0;
  */
 export function useFileAttachment(
   chatFiles: ChatFilesPort | null = inject(chatFilesPortKey, null),
+  { zips = true }: FileAttachmentOptions = {},
 ): FileAttachmentState {
   const attachedFiles = ref<AttachedFile[]>([]);
   const attachmentErrors = ref<string[]>([]);
@@ -161,7 +167,7 @@ export function useFileAttachment(
 
   async function addFile(file: File, key: string): Promise<void> {
     const kind = await detectKind(file, chatFiles !== null);
-    if (!kind) {
+    if (!kind || (kind === "zip" && !zips)) {
       drop(key);
       fail(file, "Unsupported file type");
       return;

@@ -47,6 +47,7 @@ In Agent mode, the **YOLO mode** box under the message field makes the assistant
 
 - Type your request in the input (e.g. "Create a workflow that takes user input and sends it to an LLM")
 - Press **Enter** to send (Shift+Enter for newline)
+- Attach files with the paperclip, drop them on the panel or paste a screenshot. See [Attaching Files](#attaching-files)
 - The AI streams its response. In **Agent** mode, if the response includes a workflow in a \`\`\`json code block, it is automatically parsed and applied to the canvas. In **Ask** mode the canvas is never modified.
 - While the workflow JSON streams in, a line under the reply names the workflow and the nodes written so far, for example `Writing "Lead intake" · 3 nodes (start, Qualify, Save lead)`. While changes to an existing workflow stream in, the line counts them.
 - Use **Clear** to reset the conversation
@@ -55,6 +56,20 @@ In Agent mode, the **YOLO mode** box under the message field makes the assistant
 - Select text in a message and click **Annotate** to write a note about that passage. The passages and notes collect above the message box, where you can change or remove them, and go with your next typed message. See [Chat › Annotate messages](../tabs/chat-tab.md#features)
 - The message box grows with your text, such as a long pasted one, up to five times its default height, and then scrolls
 - Drag the line above the message box to choose its height yourself. The input area can grow to 60% of the panel. Double-click the line, or reload the page, to let the box follow the text again
+
+## Attaching Files
+
+Give the assistant a real file and it builds for what is in it: "build a workflow that reads invoices like this one", "map these columns to my table", "what does this error screenshot say?".
+
+- Click the **paperclip**, drop files anywhere on the panel, or paste a screenshot into the message box. One message carries up to 10 files.
+- PDF, Excel, CSV, DOCX, JSON, images (PNG, JPG, GIF, WebP) and plain text files of any name work. Source files such as `.py` or `.html` go into the message as text. Zip files are not accepted here; add a skill on the [Agent node](../nodes/agent-node.md) instead.
+- You can send files without a message. The assistant then says what they hold and asks what to do with them.
+
+Each file is stored in your [Drive](./drive.md), and only its name and id go into the message. The assistant opens it in the isolated sandbox that Chat uses, looks at its structure first and then reads the part it needs, so a large file does not fill up the conversation. Scanned PDFs and images are read with OCR: their text, not their colours or layout. Every look into a file shows as a step above the reply, such as `Inspecting "invoices.xlsx"...`.
+
+This works in Agent, Ask and YOLO mode. The files stay with the conversation, so later messages can refer to them until you press **Clear**; they stay in Drive until you delete them. The assistant opens only the files attached to this conversation, and it only reads them. To have a file made or changed, use [Chat](../tabs/chat-tab.md#working-with-files).
+
+A workflow does not get the attached file by itself. When you ask for one that works with such files, the assistant starts it with a [File Upload trigger](../nodes/file-upload-trigger-node.md). See [File Analysis](./file-analysis.md) for the limits and the security rules.
 
 ## Workflow Auto-Apply
 
@@ -164,7 +179,7 @@ See [Agent Node](../nodes/agent-node.md) for the workflow node that executes LLM
 
 The AI Assistant is powered by a **workflow DSL** (domain-specific language) that describes nodes, edges, and expressions. When you send a message:
 
-1. Your message plus [User Rules](./user-settings.md) and the current workflow (if any) are sent to the backend.
+1. Your message, its attached files, [User Rules](./user-settings.md) and the current workflow (if any) are sent to the backend.
 2. The backend builds a **system prompt** that includes:
    - The full workflow DSL (node types, expression syntax, rules, examples)
    - Your User Rules appended as "User Custom Rules"
@@ -212,5 +227,6 @@ Choose a store or click **Create Vector Store** to open the existing form with t
 - [Chat with Heym](./chat-with-heym.md) – Page-aware assistant inside the documentation area
 - [Core Concepts](../getting-started/core-concepts.md) – Workflows, nodes, and execution flow
 - [Agent Node](../nodes/agent-node.md) – LLM node with tools and MCP
+- [File Analysis](./file-analysis.md) – How attached files are read
 - [Credentials Tab](../tabs/credentials-tab.md) – Add API keys for the AI Assistant
 - [Workflow Structure](./workflow-structure.md) – JSON format for workflows

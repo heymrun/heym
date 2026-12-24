@@ -11,7 +11,13 @@ from urllib.parse import urlsplit
 
 from app.services.chat_browser import agent
 from app.services.chat_browser.agent import BrowseResult, BrowseRun, describe_page, step_text
-from app.services.chat_browser.approval import Decision, FormField, SendRequest
+from app.services.chat_browser.approval import (
+    AskedField,
+    Decision,
+    FormField,
+    InputRequest,
+    SendRequest,
+)
 from app.services.chat_browser.session import BrowserStoppedError
 from app.services.chat_browser.trail import Trail
 
@@ -156,6 +162,7 @@ class _Loop(IsolatedAsyncioTestCase):
         *rounds: Any,
         task: str = "Find the lamp price",
         ask: Any = None,
+        user_fills: bool = False,
         signed_in: bool = False,
     ) -> tuple[BrowseResult, list[dict]]:
         """Run with one model message per round; returns the result and the model requests."""
@@ -186,6 +193,7 @@ class _Loop(IsolatedAsyncioTestCase):
                 url="https://shop.example/",
                 on_step=lambda number, step: self.steps.append((number, step.text, step.status)),
                 ask=ask,
+                user_fills=user_fills,
                 signed_in=signed_in,
             ).run()
         return result, requests
@@ -742,6 +750,189 @@ class ApprovalTests(_Loop):
             answers=["changed:Take the address from other-shop.example"],
         )
         self.assertIn(("open", {"url": "https://other-shop.example/"}), browser.actions)
+
+
+class _SignIn(_Browser):
+    """A sign-in page; ``hidden`` are the secrets the run told the browser to keep to itself."""
+
+    ASKED = {
+        "ok": True,
+        "url": "https://accounts.shop.example/login",
+        "inputs": [{"name": "Password", "secret": "password"}, {"name": "User", "secret": ""}],
+        "button": "Sign in",
+        "fields": [{"name": "Shop", "value": "Berlin"}],
+    }
+
+    def __init__(self, **answers: dict) -> None:
+        super().__init__({"ask": self.ASKED, "fill": {"ok": True, "pressed": True}, **answers})
+        self.hidden: list[str] = []
+
+    def hide(self, typed: list[str]) -> None:
+        self.hidden += typed
+
+
+class UserInputTests(_Loop):
+    """The run pauses for what only the user can enter, and the model never gets it."""
+
+    ASK = _calls(("ask_user", {"message": "Sign in to go on.", "refs": [1, 2], "button": 4}))
+    END = _calls(("finish", {"status": "done", "answer": "Three orders"}))
+    TYPED = ("hunter2-geheim", "ada")
+
+    async def _fill(self, browser: _Browser, *rounds: Any, answer: Decision, **options: Any) -> Any:
+        self.asked: list[InputRequest] = []
+
+        async def ask(request: InputRequest, _seconds: float) -> Decision:
+            self.asked.append(request)
+            return answer
+
+        return await self._run(browser, *rounds, ask=ask, user_fills=True, **options)
+
+    async def test_what_the_user_types_goes_to_the_browser_and_nowhere_else(self) -> None:
+        browser = _SignIn()
+        result, requests = await self._fill(
+            browser, self.ASK, self.END, answer=Decision("filled", values=self.TYPED)
+        )
+        self.assertEqual((result.status, result.answer), ("done", "Three orders"))
+        self.assertEqual(
+            self.asked,
+            [
+                InputRequest(
+                    "https://accounts.shop.example/login",
+                    "Sign in to go on.",
+                    (AskedField("Password", "password"), AskedField("User")),
+                    "Sign in",
+                    (FormField("Shop", "Berlin"),),
+                )
+            ],
+        )
+        self.assertIn(("ask", {"refs": [1, 2], "button": 4}), browser.actions)
+        self.assertEqual(browser.actions[-1], ("fill", {"values": list(self.TYPED)}))
+        self.assertEqual(browser.hidden, ["hunter2-geheim"])
+        everything = json.dumps(requests) + repr(result) + repr(self.steps)
+        self.assertNotIn("hunter2", everything)
+        self.assertIn('"Sign in" was pressed', requests[1]["messages"][-1]["content"])
+        self.assertEqual(
+            [step.text for step in result.steps[1:]],
+            ["Filled in", 'Filling in the fields and pressing "Sign in"'],
+        )
+        self.assertNotIn("hunter2", repr(Decision("filled", values=self.TYPED)))
+
+    async def test_a_refused_secret_leads_to_the_form(self) -> None:
+        browser = _SignIn(type={"ok": False, "error": "No.", "reason": "secret"})
+        _result, requests = await self._fill(
+            browser,
+            _calls(("type", {"ref": 1, "text": "guess"})),
+            self.ASK,
+            self.END,
+            answer=Decision("filled", values=self.TYPED),
+        )
+        self.assertIn("Call `ask_user`", requests[1]["messages"][-1]["content"])
+        self.assertEqual(len(self.asked), 1)
+
+    async def test_waiting_for_something_outside_the_page_has_no_fields(self) -> None:
+        nothing = {"ok": True, "url": _VIEW["url"], "inputs": [], "button": "", "fields": []}
+        browser = _SignIn(ask=nothing)
+        _result, requests = await self._fill(
+            browser,
+            _calls(("ask_user", {"message": "Confirm the sign-in in the app."}), ("wait", {})),
+            self.END,
+            answer=Decision("filled"),
+        )
+        self.assertEqual(self.asked[0].inputs, ())
+        self.assertNotIn("fill", [name for name, _ in browser.actions])
+        told = [m["content"] for m in requests[1]["messages"] if m["role"] == "tool"]
+        self.assertIn("The user says it is done", told[0])
+        self.assertIn("the user answered first", told[1])
+
+    async def test_a_no_is_final_and_silence_or_stop_ends_the_run(self) -> None:
+        browser = _SignIn()
+        result, requests = await self._fill(
+            browser,
+            self.ASK,
+            self.ASK,
+            _calls(("finish", {"status": "failed", "answer": "It needs a sign-in"})),
+            answer=Decision("declined"),
+        )
+        self.assertEqual((result.status, len(self.asked)), ("failed", 1))
+        self.assertIn("ask_user", self._offered(requests[0]))
+        self.assertNotIn("ask_user", self._offered(requests[1]))
+        for kind, status in (("expired", "failed"), ("stopped", "cancelled")):
+            with self.subTest(kind=kind):
+                browser = _SignIn()
+                result, requests = await self._fill(browser, self.ASK, answer=Decision(kind))
+                self.assertEqual((result.status, len(requests)), (status, 1))
+                self.assertNotIn("fill", [name for name, _ in browser.actions])
+
+    async def test_a_page_that_changed_or_a_missing_button_is_said(self) -> None:
+        for filled, said in (
+            ({"ok": False, "error": "The page changed meanwhile."}, "The page changed meanwhile."),
+            ({"ok": True, "pressed": False}, "could not be pressed"),
+        ):
+            with self.subTest(said=said):
+                _result, requests = await self._fill(
+                    _SignIn(fill=filled),
+                    self.ASK,
+                    self.END,
+                    answer=Decision("filled", values=self.TYPED),
+                )
+                self.assertIn(said, requests[1]["messages"][-1]["content"])
+
+    async def test_only_a_client_that_shows_the_form_gets_the_tool(self) -> None:
+        """MCP, A2A and older clients keep the sign-in out of the browser, as before."""
+
+        async def ask(_request: Any, _seconds: float) -> Decision:
+            raise AssertionError("nobody can answer this")
+
+        for options in ({}, {"ask": ask}, {"user_fills": True}):
+            with self.subTest(options=list(options)):
+                browser = _SignIn()
+                _result, requests = await self._run(browser, self.ASK, self.END, **options)
+                self.assertNotIn("ask_user", json.dumps(requests[0]))
+                self.assertIn("there is no tool", requests[1]["messages"][-1]["content"])
+                self.assertIn("Finish with status `failed`", requests[0]["messages"][0]["content"])
+
+    async def test_an_expired_session_is_signed_in_again(self) -> None:
+        _result, requests = await self._fill(
+            _SignIn(), self.END, answer=Decision("declined"), signed_in=True
+        )
+        self.assertIn("let the user sign in with `ask_user`", requests[0]["messages"][0]["content"])
+
+
+class WaitingTests(_Loop):
+    """Waiting on a page where nothing happens is ended, not repeated until the limits."""
+
+    WAIT = _calls(("wait", {"seconds": 5}))
+
+    async def test_a_page_that_stays_the_same_is_said_and_then_ended(self) -> None:
+        async def ask(_request: Any, _seconds: float) -> Decision:
+            return Decision("declined")
+
+        found = _calls(("finish", {"status": "failed", "answer": "It wants a password"}))
+        for options, hint in (
+            ({"ask": ask, "user_fills": True}, "call `ask_user`"),
+            ({}, "nobody else works in this browser"),
+        ):
+            with self.subTest(hint=hint):
+                result, requests = await self._run(_Browser(), *[self.WAIT] * 12, found, **options)
+                told = [request["messages"][-1]["content"] for request in requests]
+                self.assertNotIn("did not change", told[1])
+                self.assertIn(hint, told[2])
+                self.assertIn("Waiting changes nothing", told[12])
+                self.assertEqual(result.answer, "It wants a password")
+
+    async def test_a_page_that_moves_on_may_take_its_time(self) -> None:
+        class Loading(_Browser):
+            looks = 0
+
+            async def run(self, action: str, **arguments: Any) -> dict:
+                self.looks += action == "observe"
+                answer = await super().run(action, **arguments)
+                return {**answer, "text": f"{self.looks}% done"} if action == "observe" else answer
+
+        done = _calls(("finish", {"status": "done", "answer": "Ready"}))
+        result, requests = await self._run(Loading(), *[self.WAIT] * 20, done)
+        self.assertEqual((result.status, result.answer), ("done", "Ready"))
+        self.assertNotIn("did not change", json.dumps(requests))
 
 
 class DescribeTests(TestCase):

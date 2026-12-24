@@ -233,11 +233,20 @@ class ChatFileAttachment(BaseModel):
 
 
 class BrowserDecisionRequest(BaseModel):
-    """The user's answer to a browser that waits before it sends a form."""
+    """The user's answer to a browser that waits: before it sends a form, or for their input."""
 
     question_id: uuid.UUID
-    decision: Literal["approved", "changed", "declined"]
+    decision: Literal["approved", "changed", "declined", "filled"]
     note: str = Field(default="", max_length=2_000, description="What to change in the form.")
+    values: list[Annotated[str, StringConstraints(max_length=1_000)]] = Field(
+        default_factory=list,
+        max_length=8,
+        repr=False,
+        description=(
+            "With `filled`: what the user typed for each of the question's `inputs`, in their "
+            "order. It goes into the page and is never stored, logged or shown to a model."
+        ),
+    )
 
     @model_validator(mode="after")
     def _change_says_what(self) -> "BrowserDecisionRequest":
@@ -279,6 +288,15 @@ class MessageCreate(BaseModel):
             "The client shows the question `browse_web` asks before it sends a form, and answers "
             "it with POST /chats/{id}/browser/{run_id}/decision. Without it a form stays unsent "
             "unless the message asks for it to be sent."
+        ),
+    )
+    browser_input: bool = Field(
+        default=False,
+        description=(
+            "The client also shows a `browser_question` of kind `input`: a form for what only the "
+            "user can enter on the page, such as a password or a code, which it answers with "
+            "`filled`. Works together with browser_approval. Without it the browser stops at a "
+            "page that asks for a secret."
         ),
     )
     browser_offer: bool = Field(
@@ -335,6 +353,7 @@ class ReplyRegenerate(BaseModel):
     allow_skill_write: bool = False
     target_workflow_id: uuid.UUID | None = None
     browser_approval: bool = Field(default=False, description="As for a new message.")
+    browser_input: bool = Field(default=False, description="As for a new message.")
     browser_offer: bool = Field(default=False, description="As for a new message.")
 
 

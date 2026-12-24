@@ -101,6 +101,23 @@ _PAGES = {
         <input aria-label=User name=user><input type=password aria-label=Secret>
         <input autocomplete=one-time-code aria-label=Code>
         <input autocomplete=cc-number aria-label=Card></form>""",
+    # As sign-in pages are built: a remembered user, an eye that shows the password, and a script that
+    # puts what was typed on the page and into its address.
+    "/welcome-back": """<title>Welcome back</title><form onsubmit="event.preventDefault(); go()">
+        <input type=hidden name=user value=ada><label>Password <input id=pw type=password></label>
+        <label>Verification code <input name=pin inputmode=numeric></label>
+        <label>Note <input name=note></label>
+        <button type=button aria-label=Eye onclick="pw.type = 'text'">o</button>
+        <button type=button aria-label="" onclick="go()"><i></i></button><button>Sign in</button></form>
+        <iframe src="/pay-frame" width=400 height=100></iframe><p id=out></p><script>
+        const pw = document.getElementById('pw');
+        async function go() {
+          const typed = [pw.value, document.querySelector('[name=pin]').value];
+          await fetch('/sent', { method: 'POST', body: JSON.stringify(typed) });
+          document.getElementById('out').innerText = 'You typed ' + typed.join(' and ');
+          history.pushState({}, '', '/account?' + new URLSearchParams({ p: pw.value }));
+        }</script>""",
+    "/pay-frame": """<label>Card number <input autocomplete=cc-number></label>""",
     "/search-form": """<title>Search</title><form role=search action=/found>
         <input name=q aria-label=Search></form>""",
     "/found": "<title>Found</title>",
@@ -292,7 +309,7 @@ class RealBrowserTests(IsolatedAsyncioTestCase):
         view = await browser.run("observe")
 
         def ref(name: str) -> int:
-            return next(row["ref"] for row in view["elements"] if name in row["name"])
+            return next(row["ref"] for row in view["elements"] if name in row.get("name", ""))
 
         return ref
 
@@ -592,6 +609,85 @@ class RealBrowserTests(IsolatedAsyncioTestCase):
                 self.assertTrue((await browser.run("back"))["ok"])
                 view = await browser.run("observe")
                 self.assertTrue(view["url"].endswith("/links"), view["url"])
+
+    async def test_what_the_user_types_reaches_the_page_and_no_answer(self) -> None:
+        frames: list[Any] = []
+        browser = await self._browser(allow_private=True)
+        browser._on_frame = frames.append
+        ref = await self._open(browser, "/welcome-back")
+        asked = await browser.run(
+            "ask", refs=[ref("Password"), ref("Verification")], button=ref("Sign in")
+        )
+        self.assertEqual(
+            asked["inputs"],
+            [
+                {"name": "Password", "secret": "password"},
+                {"name": "Verification code", "secret": "code"},
+            ],
+        )
+        self.assertEqual((asked["button"], asked["url"]), ("Sign in", f"{self.site}/welcome-back"))
+        typed = ["hunter2 & g\u00fcnther", "482913"]
+        browser.hide(typed)
+        filled = await browser.run("fill", values=typed)
+        self.assertEqual((filled["ok"], filled["pressed"]), (True, True))
+        self.assertEqual([json.loads(body) for body in _Site.bodies], [typed])
+
+        # The page shows both in its text, its address and, after a press on the eye, its field.
+        await browser.run("click", ref=ref("Eye"))
+        answers = [await browser.run("observe"), await browser.run("read")]
+        self.assertIn("You typed [hidden] and [hidden]", answers[0]["text"])
+        self.assertTrue(answers[0]["url"].endswith("/account?p=[hidden]"), answers[0]["url"])
+        shown = {row.get("name"): row.get("value") for row in answers[0]["elements"]}
+        self.assertIsNone(shown["Password"])
+        self.assertIsNone(shown["Verification code"])
+        for text in (*typed, "hunter2", "g%C3%BCnther"):
+            self.assertNotIn(text, json.dumps(answers, ensure_ascii=False))
+            self.assertNotIn(text, "".join(frame.url for frame in frames))
+
+    async def test_the_users_entry_is_for_the_page_they_saw_and_for_once(self) -> None:
+        browser = await self._browser(allow_private=True)
+        ref = await self._open(browser, "/welcome-back")
+        await browser.run("ask", refs=[ref("Password")], button=ref("Sign in"))
+        self.assertFalse((await browser.run("fill", values=["one", "two"]))["ok"])
+        # The question is used up, also by an answer that did not fit.
+        self.assertFalse((await browser.run("fill", values=["hunter2"]))["ok"])
+        await browser.run("ask", refs=[ref("Password")], button=ref("Sign in"))
+        await browser.run("open", url=f"{self.site}/sign-in")
+        changed = await browser.run("fill", values=["hunter2"])
+        self.assertIn("The page changed", changed["error"])
+        self.assertNotIn("hunter2", json.dumps(changed))
+        self.assertEqual(_Site.bodies, [])
+
+    async def test_filling_in_approves_the_named_button_only(self) -> None:
+        browser = await self._browser(allow_private=True)
+        ref = await self._open(browser, "/welcome-back")
+        # Without a button nothing is sent, and a press by the model still waits for the user.
+        await browser.run("ask", refs=[ref("Password")])
+        self.assertEqual((await browser.run("fill", values=["hunter2"]))["pressed"], False)
+        self.assertEqual(await self._reason(browser, "click", ref=ref("Sign in")), "send")
+        self.assertEqual(_Site.bodies, [])
+        # A button without a name could not be shown to the user.
+        nameless = next(
+            row["ref"]
+            for row in (await browser.run("observe"))["elements"]
+            if row["role"] == "button" and not row.get("name")
+        )
+        asked = await browser.run("ask", refs=[ref("Password")], button=nameless)
+        self.assertEqual(asked["button"], "")
+        self.assertEqual((await browser.run("fill", values=["hunter2"]))["pressed"], False)
+        self.assertEqual(_Site.bodies, [])
+
+    async def test_only_text_fields_of_one_site_are_asked_for(self) -> None:
+        browser = await self._browser(allow_private=True)
+        ref = await self._open(browser, "/welcome-back")
+        self.assertFalse((await browser.run("ask", refs=[ref("Sign in")]))["ok"])
+        self.assertFalse((await browser.run("ask", refs=[999]))["ok"])
+        asked = await browser.run("ask", refs=[ref("Card number")])
+        # Who gets the card number is the frame's site, not the page's.
+        self.assertEqual(asked["url"], f"{self.site}/pay-frame")
+        self.assertEqual(asked["inputs"], [{"name": "Card number", "secret": "payment"}])
+        nothing = await browser.run("ask", refs=[], button=ref("Sign in"))
+        self.assertEqual((nothing["inputs"], nothing["button"]), ([], ""))
 
     async def test_secrets_are_never_typed(self) -> None:
         browser = await self._browser(allow_private=True, send_form=True)

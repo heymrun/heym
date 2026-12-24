@@ -21,7 +21,7 @@ from app.models.chat_schemas import BrowserDecisionRequest
 from app.services.chat_browser import approval
 from app.services.chat_browser.agent import BrowseResult, Download, Screenshot, Step
 from app.services.chat_browser.agents import BrowserAgentError
-from app.services.chat_browser.approval import FormField, SendRequest
+from app.services.chat_browser.approval import AskedField, FormField, InputRequest, SendRequest
 from app.services.chat_browser.frames import FrameFile
 from app.services.chat_browser.session import BrowserFrame, BrowserUnavailableError
 from app.services.chat_progress import ToolProgress
@@ -108,7 +108,12 @@ class _Rooted:
         return None
 
     def _tools(
-        self, team_id: uuid.UUID | None = None, *, approval: bool = False, offer: bool = False
+        self,
+        team_id: uuid.UUID | None = None,
+        *,
+        approval: bool = False,
+        user_fills: bool = False,
+        offer: bool = False,
     ) -> ChatBrowserTools:
         self.user = SimpleNamespace(id=uuid.uuid4(), email="a@example.com")
         self.conversation_id = uuid.uuid4()
@@ -125,6 +130,7 @@ class _Rooted:
             ),
             team_id=team_id,
             approval=approval,
+            user_fills=user_fills,
             offer=offer,
         )
 
@@ -450,6 +456,72 @@ class ApprovalTests(_Rooted, IsolatedAsyncioTestCase):
         )
         self.assertNotIn("15:00", json.dumps(logged, default=str))
 
+    async def test_a_secret_goes_from_the_route_to_the_run_and_into_nothing_else(self) -> None:
+        self.REQUEST = InputRequest(
+            "https://shop.example/login",
+            "Sign in to go on.",
+            (AskedField("Password", "password"), AskedField("Code", "code")),
+            "Sign in",
+        )
+        on_disk: list[str] = []
+
+        async def fill(event: dict) -> None:
+            # A note would go to the model, and every field needs its value.
+            for wrong in (
+                {"decision": "approved"},
+                {"decision": "changed", "note": "hunter2"},
+                {"decision": "filled", "values": ["hunter2"]},
+                {"decision": "declined", "values": ["hunter2", "1"]},
+            ):
+                with self.assertRaises(HTTPException) as refused:
+                    await self._decide(event, **wrong)
+                self.assertEqual(refused.exception.status_code, 422)
+            with patch.object(approval, "_create", wraps=approval._create) as create:
+                await self._decide(event, decision="filled", values=["hunter2", "482913"])
+            on_disk.append(json.dumps([call.args[1] for call in create.call_args_list]))
+
+        decision, events = await self._ask(fill)
+        self.assertEqual((decision.kind, decision.values), ("filled", ("hunter2", "482913")))
+        self.assertEqual([event["status"] for event in events], ["waiting", "filled"])
+        self.assertEqual((events[0]["kind"], events[0]["message"]), ("input", "Sign in to go on."))
+        self.assertEqual(
+            events[0]["inputs"],
+            [{"name": "Password", "secret": "password"}, {"name": "Code", "secret": "code"}],
+        )
+        logged = json.dumps([call.kwargs for call in self.audit.call_args_list], default=str)
+        for kept in (*on_disk, json.dumps(events), logged):
+            self.assertNotIn("hunter2", kept)
+            self.assertNotIn("482913", kept)
+        self.assertIn("filled", on_disk[0])
+
+    async def test_a_form_that_waits_for_approval_takes_no_values(self) -> None:
+        async def answer(event: dict) -> None:
+            for wrong in ({"decision": "filled"}, {"decision": "approved", "values": ["x"]}):
+                with self.assertRaises(HTTPException) as refused:
+                    await self._decide(event, **wrong)
+                self.assertEqual(refused.exception.status_code, 422)
+            await self._decide(event)
+
+        decision, events = await self._ask(answer)
+        self.assertEqual(decision.kind, "approved")
+        self.assertNotIn("kind", events[0])
+
+    async def test_only_a_client_that_shows_the_form_is_asked_for_a_secret(self) -> None:
+        for approves, fills, expected in (
+            (True, True, True),
+            (True, False, False),
+            (False, True, False),
+        ):
+            tools = self._tools(approval=approves, user_fills=fills)
+            await tools.call(
+                "browse_web", {"url": "shop.example", "task": "x"}, progress=ToolProgress()
+            )
+            self.assertEqual(self.run_options["user_fills"], expected)
+            rules = browser_prompt_block(approval=approves, user_fills=fills)
+            self.assertEqual("Heym shows the user a form for them" in rules, expected)
+            self.assertEqual("It never types passwords" in rules, not expected)
+            self.assertNotIn("{", rules)
+
     async def test_only_the_person_who_asked_decides_and_only_once(self) -> None:
         async def answer(event: dict) -> None:
             someone = SimpleNamespace(id=uuid.uuid4(), email="b@example.com")
@@ -604,6 +676,17 @@ class SwitchTests(TestCase):
             self.assertEqual(browser_prompt_block(), "")
             self.assertEqual(self._schemas(approval=False), [])
             self.assertFalse(ChatBrowserTools.handles("browse_web"))
+
+    def test_a_bot_is_asked_about_before_anything_is_built(self) -> None:
+        for options in ({}, {"approval": True, "user_fills": True, "offer": True}):
+            with self.subTest(options=options):
+                block = browser_prompt_block(**options)
+                _, bots = block.split("## When the user asks for a bot")
+                self.assertIn("before every tool that builds", bots)
+                self.assertIn("should the bot do tasks on the internet", bots)
+                self.assertIn("`browser_session` credential", bots)
+                self.assertIn("Telegram, Slack, Discord", bots)
+                self.assertNotIn("{", block)
 
     def test_regenerate_does_not_run_it_again(self) -> None:
         self.assertTrue(is_action_tool("browse_web"))

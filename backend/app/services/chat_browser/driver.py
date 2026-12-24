@@ -15,6 +15,9 @@ Two rules live here rather than in the prompt, because a page can talk to the mo
   in a form, such as a day in a calendar, are free: while one is pressed, a request that would send
   the form is held back.
 
+The user can type a secret themselves: ``ask`` describes the fields and ``fill`` puts in what they
+typed. No answer carries it back, and the page view leaves it out.
+
 A file is downloaded only by the ``download`` action. One that a page starts by itself is dropped.
 
 A browser agent starts with ``cookies`` in its configuration and is signed in with them. It reports
@@ -39,6 +42,7 @@ from urllib.parse import unquote, unquote_plus, unquote_to_bytes, urlsplit
 from .egress import NOT_FOUND, PRIVATE, UNREACHABLE, EgressProxy
 from .page_scripts import (
     ACTS_JS,
+    ASKED_JS,
     BLOB_JS,
     COLLECT_JS,
     FIELDS_JS,
@@ -50,6 +54,7 @@ from .page_scripts import (
     NAME_JS,
     PAGE_JS,
     PRESS_JS,
+    PRIVATE_JS,
     READ_JS,
     SAME_DOCUMENT_JS,
     SAME_FORM_JS,
@@ -67,6 +72,7 @@ MAX_IMAGES = 30
 MAX_TEXT_CHARS = 8_000
 MAX_READ_CHARS = 15_000
 MAX_TYPED_CHARS = 5_000
+MAX_ASKED_FIELDS = 8
 MAX_SCREENSHOT_HEIGHT = 12_000
 MAX_SCREENSHOT_BYTES = 12 * 1024 * 1024
 MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
@@ -101,7 +107,7 @@ ACT_MESSAGE = (
     "with status needs_confirmation."
 )
 # Actions that leave the page as it is; a press is still watched while they run.
-_LOOKING = frozenset("observe read screenshot scroll wait form send cookies".split())
+_LOOKING = frozenset("observe read screenshot scroll wait form send ask fill cookies".split())
 # Requests that measure a visit. One that carries typed text counts as sending all the same.
 _TELEMETRY = re.compile(
     r"(?:^|[/._-])(?:cdn-cgi|_vercel|collect|analytics|telemetry|metrics|beacon|rum|sentry|envelope"
@@ -282,6 +288,14 @@ class _Refused:
     acts: bool = False
 
 
+@dataclass
+class _Asked:
+    """What the user is asked to fill in: each field with its description, and the button after it."""
+
+    fields: list[tuple[Any, dict]] = field(default_factory=list)
+    button: Any = None
+
+
 class BrowserDriver:
     """One browser session: runs actions and sends frames."""
 
@@ -302,6 +316,7 @@ class BrowserDriver:
         self._approved = False
         self._refused: _Refused | None = None
         self._shown: list[dict[str, str]] | None = None
+        self._asked = _Asked()
         # Handles of a document that was replaced stop answering, so nothing clears this list.
         self._filled: list[_Filled] = []
         self._typed: list[str] = []
@@ -447,6 +462,8 @@ class BrowserDriver:
             "screenshot": self._screenshot,
             "form": self._describe_form,
             "send": self._send,
+            "ask": self._describe_asked,
+            "fill": self._fill_asked,
             "cookies": self.send_cookies,
         }
         name = str(command.get("action"))
@@ -713,6 +730,90 @@ class BrowserDriver:
         await self._settle()
         return {"pressed": True}
 
+    async def _describe_asked(self, command: dict) -> dict:
+        """The fields the user fills in themselves, and the button pressed once they did."""
+        refs = list(command.get("refs") or [])
+        if len(refs) > MAX_ASKED_FIELDS:
+            raise ActionError(f"At most {MAX_ASKED_FIELDS} fields can be asked for at once.")
+        asked = _Asked()
+        for ref in refs:
+            element = await self._element({"ref": ref})
+            about = await self._about_field(element)
+            if about is None:
+                raise ActionError(f"Control {ref} is not a field the user can type into.")
+            asked.fields.append((element, about))
+        sites = {urlsplit(about["address"]).netloc for _, about in asked.fields}
+        if len(sites) > 1:
+            raise ActionError("These fields belong to different sites. Ask for one site's first.")
+        button = ""
+        if asked.fields and command.get("button") is not None:
+            asked.button = await self._element({"ref": command["button"]})
+            button = " ".join(str(await asked.button.evaluate(NAME_JS)).split())[:200]
+            if not button:
+                # The user could not be told what is pressed, so it is not.
+                asked.button = None
+        self._asked = asked
+        if asked.fields:
+            await self._point_at(asked.fields[0][0])
+        return {
+            "url": asked.fields[0][1]["address"] if asked.fields else self._page.url,
+            "inputs": [
+                {"name": about["name"], "secret": about["secret"]} for _, about in asked.fields
+            ],
+            "button": button,
+            "fields": await self._filled_fields(),
+        }
+
+    async def _about_field(self, element: Any) -> dict[str, str] | None:
+        """A text field's label, kind of secret and site; None for any other control."""
+        about = await element.evaluate(ASKED_JS)
+        if not isinstance(about, dict):
+            return None
+        # A sign-in or payment form is often a frame of another site: that is who gets the secret.
+        frame = await element.owner_frame()
+        address = frame.url if frame is not None and frame.url.startswith("http") else ""
+        return {
+            "name": " ".join(str(about.get("name") or "").split())[:120],
+            "secret": str(about.get("secret") or "")[:20],
+            "address": address or self._page.url,
+        }
+
+    async def _fill_asked(self, command: dict) -> dict:
+        """Type what the user entered, in the order of `ask`, then press the button they saw."""
+        asked, self._asked = self._asked, _Asked()
+        values = [str(value) for value in command.get("values") or []]
+        if not values or len(values) != len(asked.fields):
+            raise ActionError("No field waits for this.")
+        await self._watch("")
+        self._held = self._approved = False
+        try:
+            for element, about in asked.fields:
+                # Another page may have come meanwhile, and it must not get the secret.
+                if await self._about_field(element) != about:
+                    raise LookupError
+        except Exception:  # noqa: BLE001 - a page that was replaced answers nothing
+            raise ActionError("The page changed meanwhile, so nothing was filled in.") from None
+        try:
+            for (element, about), value in zip(asked.fields, values, strict=True):
+                if value:
+                    await self._enter_private(element, value, secret=bool(about["secret"]))
+        except Exception:  # noqa: BLE001 - its message may hold what was typed
+            raise ActionError("A field could not be filled in.") from None
+        pressed = False
+        if asked.button is not None:
+            with contextlib.suppress(Exception):
+                await self._press_mouse(asked.button)
+                pressed = True
+        await self._settle()
+        return {"pressed": pressed}
+
+    async def _enter_private(self, element: Any, value: str, *, secret: bool) -> None:
+        await element.evaluate(PRIVATE_JS, secret)
+        await self._point_at(element)
+        await self._put_text(element, value)
+        self._typed.append(value)
+        await self._remember_form(element)
+
     async def _press_mouse(self, element: Any) -> None:
         await element.click(trial=True, timeout=_ACTION_MS)
         await self._point_at(element)
@@ -746,11 +847,7 @@ class BrowserDriver:
         await self._point_at(element)
         if not search:
             self._approved = False
-        await element.fill("", timeout=_ACTION_MS)
-        if len(text) <= 120:
-            await element.type(text, delay=20)
-        else:
-            await element.fill(text, timeout=_ACTION_MS)
+        await self._put_text(element, text)
         if not search:
             self._typed.append(text)
             await self._remember_form(element)
@@ -760,6 +857,14 @@ class BrowserDriver:
             await element.press("Enter")
         await self._settle()
         return {}
+
+    @staticmethod
+    async def _put_text(element: Any, text: str) -> None:
+        await element.fill("", timeout=_ACTION_MS)
+        if len(text) <= 120:
+            await element.type(text, delay=20)
+        else:
+            await element.fill(text, timeout=_ACTION_MS)
 
     async def _remember_form(self, element: Any) -> None:
         form = (await element.evaluate_handle(FORM_JS)).as_element()

@@ -159,9 +159,9 @@ When you ask Chat to build a workflow around a file, it inspects the real file f
 
 "Find the images on this page and download the first one" works the same way: Chat lists the images, saves the one you asked for to Drive and links it in the reply, without building a workflow. It saves only what you ask for, and never programs or installers.
 
-Chat fills in ordinary forms and asks you before it sends one. It never types passwords, one-time codes or card details, does not solve CAPTCHAs, and starts every task signed out. Private and internal addresses are refused. To only read a page, Chat uses `load_url`, which is faster. See [File Analysis](../reference/file-analysis.md#using-a-website) for the limits and the safety rules.
+Chat fills in ordinary forms and asks you before it sends one. When a page needs a password, a one-time code or card details, the browser pauses and you type them into a form in Heym: they go straight into the page, and no AI model sees them. It does not solve CAPTCHAs, and it starts every task signed out. Private and internal addresses are refused. To only read a page, Chat uses `load_url`, which is faster. See [File Analysis](../reference/file-analysis.md#using-a-website) for the limits and the safety rules.
 
-For a website where you have an account, say "I want to start a browser agent". Chat shows how to copy your cookies from your own browser, step by step with pictures, and opens a form for them and the website's address. From then on, a message such as "@Shop Bot, download last month's invoice" works there signed in as you. Neither value goes to an AI model. See [Browser agents](../reference/file-analysis.md#browser-agents).
+For a website where you have an account, say "I want to start a browser agent". When you ask for a bot, such as "set me up a LinkedIn bot", Chat first asks whether it should do tasks on the internet for you, which is a browser agent, or run by itself, which is a workflow. For a browser agent, Chat shows how to copy your cookies from your own browser, step by step with pictures, and opens a form for them and the website's address. From then on, a message such as "@Shop Bot, download last month's invoice" works there signed in as you. Neither value goes to an AI model. See [Browser agents](../reference/file-analysis.md#browser-agents).
 
 ## Managing Kanban Tasks
 

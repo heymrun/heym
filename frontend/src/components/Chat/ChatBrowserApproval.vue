@@ -3,11 +3,14 @@ import { computed, nextTick, ref, useId, watch } from "vue";
 import { Check, Loader2, PenLine, Send, X } from "lucide-vue-next";
 
 import type { BrowserDecision, BrowserQuestion } from "@/types/chat";
+import ChatBrowserInput from "@/components/Chat/ChatBrowserInput.vue";
+import { questionSite } from "@/lib/chatBrowser";
 import { responseDetail } from "@/lib/responseDetail";
 
 /**
  * The form a paused browser is about to send, and what its user decides about it. The browser stays
- * on the page meanwhile, so an approval sends this form and a change is made in it.
+ * on the page meanwhile, so an approval sends this form and a change is made in it. A question for the
+ * user's own input is `ChatBrowserInput`.
  */
 interface Props {
   runId: string;
@@ -26,13 +29,7 @@ const error = ref("");
 const noteField = ref<HTMLTextAreaElement | null>(null);
 const noteId = useId();
 
-const site = computed((): string => {
-  try {
-    return new URL(props.question.url).host;
-  } catch {
-    return "";
-  }
-});
+const site = computed((): string => questionSite(props.question));
 /** A button in the user's account, such as Delete or Buy: it holds no form to show. */
 const pressing = computed(() => props.question.fields.length === 0 && props.question.button !== "");
 const title = computed((): string => {
@@ -97,8 +94,15 @@ const outlineClass = "border border-border bg-card text-foreground hover:bg-acce
 </script>
 
 <template>
+  <ChatBrowserInput
+    v-if="question.kind === 'input'"
+    :run-id="runId"
+    :question="question"
+    :can-decide="canDecide"
+    :decide="decide"
+  />
   <p
-    v-if="settled"
+    v-else-if="settled"
     class="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground"
     role="status"
     data-testid="chat-browser-approval-settled"

@@ -51,7 +51,8 @@ COLLECT_JS = r"""(limit) => {
     else if (tag === 'select') {
       row.value = clean((el.selectedOptions[0] || {}).text, 60);
       row.options = Array.from(el.options).slice(0, 30).map((o) => clean(o.text, 60));
-    } else if ((tag === 'input' || tag === 'textarea') && type !== 'password' && el.value) {
+    } else if ((tag === 'input' || tag === 'textarea') && type !== 'password' && el.value
+      && !el.matches('[data-heym-private]')) {
       row.value = clean(el.value, 80);
     }
     if (tag === 'a') row.to = clean(el.getAttribute('href'), 200);
@@ -296,6 +297,36 @@ SECRET_JS = r"""(el) => {
   return '';
 }"""
 
+# A field the user is asked to fill in: its label and the kind of secret it takes. Null for a control
+# that takes no text.
+ASKED_JS = (
+    r"""(el) => {
+  const type = String(el.type || '').toLowerCase();
+  const typed = ['text', 'password', 'email', 'tel', 'number', 'url', 'search'].includes(type);
+  if (!(el.tagName === 'INPUT' ? typed : el.tagName === 'TEXTAREA' || el.isContentEditable)) return null;
+  if (el.disabled || el.readOnly) return null;
+  const by = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+    .map((id) => (document.getElementById(id) || {}).innerText || '').join(' ');
+  const labels = Array.from(el.labels || []).map((label) => label.innerText).join(' ');
+  const name = [el.getAttribute('aria-label'), by, labels, el.getAttribute('placeholder'), el.name]
+    .find((text) => String(text || '').trim()) || '';
+  const words = [name, el.name, el.id, el.getAttribute('placeholder')].join(' ');
+  const code = /otp|2fa|mfa|one.?time|verif|passcode|(^|[^a-z])pin([^a-z]|$)/i.test(words)
+    || /(?<!(zip|postal|post|country|area|promo|coupon|discount|voucher)[^a-z]?)code/i.test(words);
+  const secret = ("""
+    + SECRET_JS
+    + r""")(el) || (code ? 'code' : '');
+  return { name, secret };
+}"""
+)
+
+# The user's own entry: its value is never listed for the model, and a secret stays out of the live
+# picture, also when the page shows what a password field holds.
+PRIVATE_JS = """(el, secret) => {
+  el.setAttribute('data-heym-private', '');
+  if (secret) el.style.setProperty('-webkit-text-security', 'disc', 'important');
+}"""
+
 # A search box or a form that only reads (method="get") can be submitted without asking.
 SEARCH_JS = r"""(el) => {
   const form = el.form || el.closest('form');
@@ -404,7 +435,7 @@ FIELDS_JS = (
   const rows = [];
   for (const el of found) {
     const type = String(el.type || '').toLowerCase();
-    if (el.disabled || type === 'hidden' || secret(el)) continue;
+    if (el.disabled || type === 'hidden' || secret(el) || el.matches('[data-heym-private]')) continue;
     if (el.matches(chosen)) {
       rows.push({ name: groupOf(el), value: labelOf(el) });
     } else if (['checkbox', 'radio'].includes(type)) {

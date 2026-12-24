@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from openai import OpenAI
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -55,6 +55,7 @@ from app.api.chat_data_tables import (
     data_table_tool_label,
     summarize_data_table_tool,
 )
+from app.api.chat_files import AssistantFileTools, ChatFileTools
 from app.api.chat_folders import (
     FOLDER_TOOL_NAMES,
     FOLDER_TOOL_SCHEMAS,
@@ -250,7 +251,6 @@ from app.services.workflow_save import WorkflowSnapshot, add_workflow_version
 if TYPE_CHECKING:
     from app.api.chat_browser import ChatBrowserTools
     from app.api.chat_build import ChatBuildSession
-    from app.api.chat_files import ChatFileTools
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -288,6 +288,35 @@ Respond in the same language the user uses."""
 CANVAS_ASK_SYSTEM_PROMPT = CANVAS_ASK_SYSTEM_PROMPT + CLARIFY_PROTOCOL_PROMPT
 
 
+class FileAttachment(BaseModel):
+    name: str
+    kind: Literal["text", "image", "pdf", "zip", "file"]
+    # Plain text for text/pdf, a base64 data URL for images and zips, empty for a Drive file.
+    content: str = ""
+    # kind "file": a Drive file the model opens with the file tools; never inlined.
+    file_id: uuid.UUID | None = None
+    size: int | None = None
+    mime: str | None = None
+    # kind "zip": the sender lets the zip's skills read the user's Drive files on an agent.
+    skill_drive_files: bool = False
+
+    def injection_value(self) -> str:
+        """What a workflow input receives for this attachment: the Drive id or the content."""
+        if self.kind == "file":
+            return str(self.file_id or "")
+        return self.content
+
+
+def _readable_attachments(attachments: list[FileAttachment]) -> list[FileAttachment]:
+    """The canvas assistant reads files: from Drive with its tools, or source text inline."""
+    for attachment in attachments:
+        if attachment.kind == "file" and attachment.file_id is None:
+            raise ValueError("file_id is required")
+        if attachment.kind not in ("file", "text"):
+            raise ValueError("Attach a document, an image in Drive or a text file")
+    return attachments
+
+
 class AIAssistantRequest(BaseModel):
     credential_id: uuid.UUID
     model: str
@@ -301,6 +330,31 @@ class AIAssistantRequest(BaseModel):
     yolo_mode: bool = False
     target_node_id: str | None = None
     target_node_doc: str | None = None
+    # Files of this message; earlier messages carry theirs in their history entry.
+    attachments: list[FileAttachment] = Field(default_factory=list, max_length=MAX_CHAT_ATTACHMENTS)
+
+    @field_validator("attachments")
+    @classmethod
+    def _check_attachments(cls, value: list[FileAttachment]) -> list[FileAttachment]:
+        return _readable_attachments(value)
+
+    @field_validator("conversation_history")
+    @classmethod
+    def _check_history_attachments(cls, value: list[dict] | None) -> list[dict] | None:
+        """Check the files of earlier messages the way the new message's are checked."""
+        if value is None:
+            return None
+        return [
+            {
+                **entry,
+                "attachments": _readable_attachments(
+                    TypeAdapter(list[FileAttachment]).validate_python(entry["attachments"])
+                ),
+            }
+            if "attachments" in entry
+            else entry
+            for entry in value
+        ]
 
     @field_validator("current_workflow")
     @classmethod
@@ -320,25 +374,6 @@ class AnalyzeWorkflowRequest(BaseModel):
     def _drop_record_data(cls, value: dict | None) -> dict | None:
         """The canvas's workflow reaches the model without per-record checklists."""
         return workflow_without_record_data(value)
-
-
-class FileAttachment(BaseModel):
-    name: str
-    kind: Literal["text", "image", "pdf", "zip", "file"]
-    # Plain text for text/pdf, a base64 data URL for images and zips, empty for a Drive file.
-    content: str = ""
-    # kind "file": a Drive file the model opens with the file tools; never inlined.
-    file_id: uuid.UUID | None = None
-    size: int | None = None
-    mime: str | None = None
-    # kind "zip": the sender lets the zip's skills read the user's Drive files on an agent.
-    skill_drive_files: bool = False
-
-    def injection_value(self) -> str:
-        """What a workflow input receives for this attachment: the Drive id or the content."""
-        if self.kind == "file":
-            return str(self.file_id or "")
-        return self.content
 
 
 class DashboardChatRequest(BaseModel):
@@ -3733,7 +3768,7 @@ async def stream_dashboard_chat(
     system_prompt_parts: Any | None = None,
     credential_mode: CredentialPromptMode = CredentialPromptMode.ASK_AND_CREATE,
     build: "ChatBuildSession | None" = None,
-    files: "ChatFileTools | None" = None,
+    files: ChatFileTools | None = None,
     work: "ChatWorkTools | None" = None,
     browser: "ChatBrowserTools | None" = None,
     repeat_guard: EarlierReply | None = None,
@@ -6077,7 +6112,50 @@ def _workflow_names(available_workflows: list[dict] | None) -> dict[str, str]:
     return names
 
 
-def _yolo_assistant_response(
+async def _assistant_messages(
+    db: AsyncSession, user_id: uuid.UUID, request: AIAssistantRequest
+) -> tuple[list[dict], dict[uuid.UUID, str]]:
+    """The conversation as the model gets it, and the attached Drive files it may open.
+
+    A file of the new message must be the user's to open. One of an earlier message can be gone
+    by now: its message keeps the reference, and the file no longer opens.
+    """
+    described: dict[uuid.UUID, FileAttachment | None] = {}
+
+    async def message(content: str, attachments: list[FileAttachment], *, new: bool) -> dict:
+        shown: list[FileAttachment] = []
+        for attachment in attachments:
+            file_id = attachment.file_id if attachment.kind == "file" else None
+            if file_id is None:
+                shown.append(attachment)
+                continue
+            if file_id not in described:
+                access = await get_accessible_file(db, file_id, user_id)
+                described[file_id] = access and FileAttachment(
+                    name=access.file.filename,
+                    kind="file",
+                    file_id=file_id,
+                    size=access.file.size_bytes,
+                    mime=access.file.mime_type,
+                )
+            if described[file_id] is None and new:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
+            shown.append(described[file_id] or attachment)
+        return _build_user_message(content, shown)
+
+    messages: list[dict] = []
+    for entry in request.conversation_history or []:
+        attachments = entry.get("attachments")
+        plain = {key: value for key, value in entry.items() if key != "attachments"}
+        if attachments and entry.get("role") == "user":
+            plain = await message(str(entry.get("content") or ""), attachments, new=False)
+        messages.append(plain)
+    messages.append(await message(request.message, request.attachments, new=True))
+    files = {file_id: file.name for file_id, file in described.items() if file is not None}
+    return messages, files
+
+
+def _assistant_tools_response(
     *,
     http_request: Request,
     db: AsyncSession,
@@ -6091,8 +6169,11 @@ def _yolo_assistant_response(
     workflow_id: uuid.UUID | None,
     available_workflows: list[dict] | None,
     trace_context: LLMTraceContext | None,
+    use_yolo: bool,
+    files: AssistantFileTools | None,
 ) -> StreamingResponse:
-    """Stream a YOLO turn, in which the model may run the user's other workflows."""
+    """Stream a turn with tools: YOLO mode may run the user's other workflows, and a
+    conversation with attached files may read them."""
     cancel_event = Event()
     public_base_url = build_public_base_url(http_request)
 
@@ -6119,11 +6200,12 @@ def _yolo_assistant_response(
         provider=provider,
         system_prompt=system_prompt,
         messages=messages,
-        run_workflow=run_other_workflow,
+        run_workflow=run_other_workflow if use_yolo else None,
         workflow_names=_workflow_names(available_workflows),
         editing_workflow_id=str(workflow_id) if workflow_id else None,
         cancel_event=cancel_event,
         trace_context=trace_context,
+        files=files,
     )
     return StreamingResponse(
         stream_until_disconnect(
@@ -6230,6 +6312,14 @@ async def workflow_assistant_stream(
     system_prompt += node_edit_prompt
     is_node_edit = bool(node_edit_prompt) and not request.ask_mode
 
+    messages, attached_files = await _assistant_messages(db, current_user.id, request)
+    file_tools: AssistantFileTools | None = None
+    if attached_files:
+        file_tools = AssistantFileTools(
+            user=current_user, conversation_id=uuid.UUID(session_id), files=attached_files
+        )
+        system_prompt += file_tools.instructions()
+
     system_prompt = _append_execution_log_to_prompt(system_prompt, request.execution_log)
 
     logger.debug(
@@ -6238,11 +6328,6 @@ async def workflow_assistant_stream(
         request.ask_mode,
         len(system_prompt),
     )
-
-    messages = []
-    if request.conversation_history:
-        messages.extend(request.conversation_history)
-    messages.append({"role": "user", "content": request.message})
 
     workflow_id = None
     if request.current_workflow:
@@ -6276,8 +6361,8 @@ async def workflow_assistant_stream(
         message=request.message,
     )
 
-    if use_yolo:
-        return _yolo_assistant_response(
+    if use_yolo or file_tools is not None:
+        return _assistant_tools_response(
             http_request=http_request,
             db=db,
             user=current_user,
@@ -6290,6 +6375,8 @@ async def workflow_assistant_stream(
             workflow_id=workflow_id,
             available_workflows=request.available_workflows,
             trace_context=trace_context,
+            use_yolo=use_yolo,
+            files=file_tools,
         )
 
     assistant_stream = stream_llm_response(
