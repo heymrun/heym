@@ -10,6 +10,7 @@ NodeHandler = Callable[[NodeExecutionContext], object]
 
 _HANDLER_MODULES: dict[str, str] = {
     "agent": "agent_node",
+    "approval": "approval_node",
     "bigquery": "bigquery_node",
     "chartOutput": "chart_output_node",
     "clickhouse": "clickhouse_node",
@@ -82,6 +83,14 @@ _HANDLER_MODULES: dict[str, str] = {
     "websocketTrigger": "websocket_trigger_node",
 }
 _HANDLER_CACHE: dict[str, NodeHandler] = {}
+# A question stops the run, so these start only when nothing else runs any more. Otherwise a
+# branch beside the question would be cut off in the middle.
+_ASKS_LAST = frozenset({"approval"})
+
+
+def asks_last(node: dict) -> bool:
+    """Whether the step waits with its question until the rest of the flow stands still."""
+    return node.get("type") in _ASKS_LAST
 
 
 def get_node_handler(node_type: str) -> NodeHandler | None:

@@ -24,48 +24,52 @@ const { createApp } = createRenderer<object, object>({
   nextSibling: () => null,
 });
 
-function mountCarousel(filter: HitlFilter | null): {
+function mountCarousel(sources: HitlFilter[]): {
   inbox: ReturnType<typeof vi.fn>;
-  setFilter: (next: HitlFilter | null) => void;
+  setSources: (next: HitlFilter[]) => void;
 } {
-  const current = ref<HitlFilter | null>(filter);
+  const current = ref(sources);
   const inbox = vi.fn(async () => ({ pending_total: 0, items: [] }));
   const port: HitlPort = { inbox, inboxDecide: vi.fn(), openRun: vi.fn() };
-  const app = createApp({ render: () => h(HitlCarousel, { filter: current.value }) });
+  const app = createApp({ render: () => h(HitlCarousel, { sources: current.value }) });
   app.provide(hitlPortKey, port);
   app.provide(ssrContextKey, { modules: new Set() });
   app.mount({});
   return {
     inbox,
-    setFilter: (next) => {
+    setSources: (next) => {
       current.value = next;
     },
   };
 }
 
 describe("HitlCarousel", () => {
-  it("asks for every review when the widget has no filter", () => {
-    const { inbox } = mountCarousel(null);
+  it("asks for every review when the widget chose no source", () => {
+    const { inbox } = mountCarousel([]);
 
-    expect(inbox).toHaveBeenCalledWith(null);
+    expect(inbox).toHaveBeenCalledWith([]);
   });
 
-  it("asks only for the chosen workflow and step", () => {
-    const { inbox } = mountCarousel({ workflow_id: "wf-1", node_id: "agent-1" });
+  it("asks for the chosen workflows and steps", () => {
+    const sources = [
+      { workflow_id: "wf-1", node_id: "agent-1" },
+      { workflow_id: "wf-2", node_id: null },
+    ];
+    const { inbox } = mountCarousel(sources);
 
-    expect(inbox).toHaveBeenCalledWith({ workflow_id: "wf-1", node_id: "agent-1" });
+    expect(inbox).toHaveBeenCalledWith(sources);
   });
 
-  it("reloads when the filter changes, and not when it is the same", async () => {
-    const { inbox, setFilter } = mountCarousel({ workflow_id: "wf-1", node_id: null });
+  it("reloads when the sources change, and not when they are the same", async () => {
+    const { inbox, setSources } = mountCarousel([{ workflow_id: "wf-1", node_id: null }]);
 
-    setFilter({ workflow_id: "wf-1", node_id: null });
+    setSources([{ workflow_id: "wf-1", node_id: null }]);
     await nextTick();
     expect(inbox).toHaveBeenCalledTimes(1);
 
-    setFilter({ workflow_id: "wf-1", node_id: "agent-2" });
+    setSources([{ workflow_id: "wf-1", node_id: "agent-2" }]);
     await nextTick();
     expect(inbox).toHaveBeenCalledTimes(2);
-    expect(inbox).toHaveBeenLastCalledWith({ workflow_id: "wf-1", node_id: "agent-2" });
+    expect(inbox).toHaveBeenLastCalledWith([{ workflow_id: "wf-1", node_id: "agent-2" }]);
   });
 });

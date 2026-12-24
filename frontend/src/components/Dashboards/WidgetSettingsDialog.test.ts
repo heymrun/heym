@@ -1,3 +1,4 @@
+import { nextTick } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DashboardWidget } from "@/types/dashboard";
@@ -216,5 +217,41 @@ describe("WidgetSettingsDialog cache_ttl_seconds validation", () => {
       cache_ttl_seconds: 300,
     });
     expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("WidgetSettingsDialog with reviews from several sources", () => {
+  const first = { workflow_id: "wf-1", node_id: "ask" };
+  const second = { workflow_id: "wf-2", node_id: null };
+  const widget = makeWidget({
+    chart_type: "hitl",
+    hitl_filter: first,
+    hitl_sources: [first, second],
+  });
+
+  beforeEach(() => {
+    updateWidgetMock.mockReset();
+    updateWidgetMock.mockResolvedValue(widget);
+  });
+
+  it("keeps the sources when nobody touches them", async () => {
+    const form = useWidgetSettingsForm({ widget, dashboards: [], onSaved: vi.fn() });
+
+    form.title.value = "Waiting";
+    await form.save();
+
+    expect(updateWidgetMock).toHaveBeenCalledWith("w-1", { title: "Waiting", cache_ttl_seconds: 300 });
+  });
+
+  it("replaces them with a pick, also when it is the first one again", async () => {
+    const form = useWidgetSettingsForm({ widget, dashboards: [], onSaved: vi.fn() });
+
+    form.hitlFilter.value = null;
+    await nextTick();
+    form.hitlFilter.value = { ...first };
+    await nextTick();
+    await form.save();
+
+    expect(updateWidgetMock).toHaveBeenCalledWith("w-1", expect.objectContaining({ hitl_filter: first }));
   });
 });

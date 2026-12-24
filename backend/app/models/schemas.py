@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, EmailStr, Field, computed_field, field_validator
 
 from app.config import settings
+from app.models.review_schemas import HITLDecisionPlace, ReviewQuestionItem
 from app.services.instance_admin import is_admin_email
 
 
@@ -923,6 +924,8 @@ class CredentialResponse(BaseModel):
     source: str | None = None
     # No configured key decrypts it; the owner can only delete and re-create it.
     unreadable: bool = False
+    # The provider refused the stored sign-in; the owner has to connect the account again.
+    sign_in_ended: bool = False
     header_key: str | None = None
     public_fields: dict[str, str | None] = Field(default_factory=dict)
     created_at: datetime
@@ -941,6 +944,8 @@ class CredentialListResponse(BaseModel):
     source: str | None = None
     # No configured key decrypts it; the owner can only delete and re-create it.
     unreadable: bool = False
+    # The provider refused the stored sign-in; the owner has to connect the account again.
+    sign_in_ended: bool = False
     header_key: str | None = None
     public_fields: dict[str, str | None] = {}
     created_at: datetime
@@ -1572,12 +1577,19 @@ class HITLPublicResponse(BaseModel):
     resolved_output: dict = Field(default_factory=dict)
     expires_at: datetime
     resolved_at: datetime | None = None
+    question: ReviewQuestionItem = Field(default_factory=ReviewQuestionItem)
 
 
 class HITLDecisionRequest(BaseModel):
-    action: str = Field(pattern=r"^(accept|edit|refuse)$")
+    """An answer. ``changes`` needs ``note``; ``answer`` needs ``choice`` or ``values``."""
+
+    action: str = Field(pattern=r"^(accept|edit|refuse|changes|answer)$")
     edited_text: str | None = None
     refusal_reason: str | None = None
+    note: str | None = Field(default=None, max_length=10_000)
+    choice: str | None = Field(default=None, max_length=1_000)
+    values: dict[str, Any] | None = None
+    place: HITLDecisionPlace | None = None
 
 
 class HITLDecisionResponse(BaseModel):
@@ -1594,6 +1606,11 @@ class HITLInboxItem(BaseModel):
     summary: str
     text: str
     created_at: datetime
+    expires_at: datetime | None = None
+    question: ReviewQuestionItem = Field(default_factory=ReviewQuestionItem)
+    can_decide: bool = True
+    # Who decides when the step names people; empty means everyone who can open the workflow.
+    deciders: list[str] = Field(default_factory=list)
 
 
 class HITLInboxResponse(BaseModel):
@@ -1610,7 +1627,7 @@ class HITLReviewSourceStep(BaseModel):
 
     node_id: str
     label: str
-    kind: Literal["agent", "slack"]
+    kind: Literal["agent", "slack", "approval"]
 
 
 class HITLReviewSource(BaseModel):
@@ -1829,6 +1846,32 @@ class TemplateListResponse(BaseModel):
 # ---------- Generated Files ----------
 
 
+class PreviousFileVersion(BaseModel):
+    """The one earlier version Heym keeps of a file that Chat wrote again."""
+
+    saved_at: datetime
+    size_bytes: int
+    # The file is back at its earlier version, and this describes the change it left.
+    restored: bool
+
+
+class RestorePreviousFileRequest(BaseModel):
+    # True goes back to the earlier version, false brings the change back.
+    restored: bool
+
+
+class GoogleDriveExportRequest(BaseModel):
+    credential_id: uuid.UUID
+
+
+class GoogleDriveExportResponse(BaseModel):
+    id: str
+    name: str
+    # "file": stored as it is, a PDF for example.
+    kind: Literal["document", "spreadsheet", "file"]
+    url: str
+
+
 class GeneratedFileResponse(BaseModel):
     id: uuid.UUID
     filename: str
@@ -1843,6 +1886,8 @@ class GeneratedFileResponse(BaseModel):
     shared_by_team: str | None = None
     shared_with_my_teams: bool = False
     created_at: datetime
+    # Only its owner sees that an earlier version exists.
+    previous: PreviousFileVersion | None = None
 
 
 class FileTeamSharingRequest(BaseModel):

@@ -58,7 +58,7 @@ from app.services.hitl_widget_service import (
     HITL_WIDGET_TYPE,
     ensure_saved_filter_allowed,
     hidden_hitl_widgets,
-    hitl_filters_for_widgets,
+    review_widgets,
 )
 from app.services.widget_title import DEFAULT_WIDGET_TITLE
 from app.services.workflow_dsl_prompt import DASHBOARD_WIDGET_PROMPT_HINT
@@ -400,7 +400,7 @@ async def list_dashboards_for_chat(
     if workflow_id is not None:
         widgets_query = widgets_query.where(DashboardWidget.workflow_id == workflow_id)
     widgets = list((await db.execute(widgets_query)).scalars().all()) if rows else []
-    hitl_filters = await hitl_filters_for_widgets(db, widgets)
+    reviews = await review_widgets(db, widgets)
     by_dashboard: dict[uuid.UUID, list[DashboardWidget]] = {}
     for widget in widgets:
         by_dashboard.setdefault(widget.dashboard_id, []).append(widget)
@@ -408,8 +408,8 @@ async def list_dashboards_for_chat(
     dashboards: list[dict[str, Any]] = []
     for dashboard, owner_email in rows:
         placed = by_dashboard.get(dashboard.id, [])
-        own_filters = {w.id: hitl_filters[w.id] for w in placed if w.id in hitl_filters}
-        hidden = await hidden_hitl_widgets(db, own_filters, user.id, dashboard.owner_id)
+        own_reviews = {w.id: reviews[w.id] for w in placed if w.id in reviews}
+        hidden = await hidden_hitl_widgets(db, own_reviews, user.id, dashboard.owner_id)
         visible = sorted((w for w in placed if w.id not in hidden), key=_reading_order)
         if workflow_id is not None and not visible:
             continue
@@ -826,8 +826,8 @@ async def tidy_dashboard_for_chat(
         .scalars()
         .all()
     )
-    hitl_filters = await hitl_filters_for_widgets(db, widgets)
-    hidden = await hidden_hitl_widgets(db, hitl_filters, user.id, dashboard.owner_id)
+    reviews = await review_widgets(db, widgets)
+    hidden = await hidden_hitl_widgets(db, reviews, user.id, dashboard.owner_id)
     ordered = sorted((w for w in widgets if w.id not in hidden), key=_reading_order)
     if not ordered:
         return {"error": "This dashboard has no widgets to tidy"}

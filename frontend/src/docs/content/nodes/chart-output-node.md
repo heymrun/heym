@@ -44,7 +44,9 @@ When you only have example/sample data (no real source), produce these rows with
 | `html` | string | HTML template for the `html` chart type. `$nodeLabel.field` expressions are filled in as in the [HTML output mapper](./html-output-mapper-node.md). Leave empty and set `valueField` to show HTML produced upstream. |
 | `title` | string | Optional chart title |
 | `hitlWorkflowId` | string | `hitl` only. Show only the reviews of this workflow. Left empty, the widget shows every review. |
-| `hitlNodeId` | string | `hitl` only. Narrow `hitlWorkflowId` to one step: an Agent with human review, or a Slack approval, buttons or form step. |
+| `hitlNodeId` | string | `hitl` only. Narrow `hitlWorkflowId` to one step: an Agent with human review, an [Approval](./approval-node.md) node, or a Slack approval, buttons or form step. |
+| `hitlSources` | array | `hitl` only. Several sources at once: up to 50 `{ "workflowId": "…", "nodeId": "…" }`, `nodeId` left out for every step of the workflow. The first one is also in `hitlWorkflowId` and `hitlNodeId`; changing these two replaces the list. |
+| `hitlLayout` | string | `hitl` only, for [Heym Work](../reference/heym-work.md): `cards`, `list` or `details`. The Dashboard tab always shows one review at a time. |
 
 ### Expressions in the settings
 
@@ -65,7 +67,7 @@ When you only have example/sample data (no real source), produce these rows with
 - **erDiagram** — database entities, fields, keys and relationships; see [Entity relationships](#entity-relationships-db).
 - **text** — a markdown message (e.g. a status note like "Last execution at 19:47"). Put the markdown in `text` for a static message, or leave `text` empty and set `valueField` to render a string produced upstream. Supports headings, bold/italic, [lists](../nodes/chart-output-node.md#interactive-task-lists), links, and inline code.
 - **html**: your own HTML, CSS and JavaScript, rendered in a sandboxed frame; see [HTML widgets](#html-widgets).
-- **hitl** — a carousel of your pending human reviews. The header shows `1/n pending`; the left arrow is disabled on the first card and the right arrow on the last. The workflow name opens that run on the canvas. **Approve**, **Request changes**, and **Reject** resolve it, and the history icon beside the widget title opens that run in the history dialog on the same page. This chart type ignores upstream rows, so the widget workflow is only the Chart Output node. Each signed-in person sees the reviews on workflows they own. Pick a **Workflow** (and **Select agent** when it has several review steps) in the node's properties or the widget's Settings to show that workflow's reviews instead, to everyone who can open it; see [HITL widgets](../tabs/dashboard-tab.md#hitl-widgets).
+- **hitl** — a carousel of your pending human reviews. The header shows `1/n pending`; the left arrow is disabled on the first card and the right arrow on the last. The workflow name opens that run on the canvas. **Approve**, **Request changes**, **Edit** and **Reject** decide it, a choice shows its answers and a form its fields, and the history icon beside the widget title opens that run in the history dialog on the same page. This chart type ignores upstream rows, so the widget workflow is only the Chart Output node. Each signed-in person sees the reviews on workflows they own. Pick a **Workflow** (and **Select agent** when it has several review steps) in the node's properties or the widget's Settings to show that workflow's reviews instead, to everyone who can open it; see [HITL widgets](../tabs/dashboard-tab.md#hitl-widgets).
 
 ### Gantt schedules
 

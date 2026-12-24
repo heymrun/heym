@@ -41,6 +41,7 @@ from app.services.heym_event_service import (
 )
 from app.services.hitl_service import build_default_public_base_url, persist_pending_hitl_execution
 from app.services.node_analytics_rollup import roll_up_node_analytics
+from app.services.review_deadlines import run_review_deadlines
 from app.services.schedule_events import skips_repeated_wall_time
 from app.services.timezone_utils import get_configured_timezone
 from app.services.workflow_executor import (
@@ -74,6 +75,8 @@ class CronScheduler:
         self._last_cron_slot_claim_cleanup_date: str | None = None
         self._last_alert_event_cleanup_date: str | None = None
         self._last_execution_history_toast_reclaim_week: str | None = None
+        # Beside the pass like the slots: what a step does to remind people may take long.
+        self._review_deadlines: asyncio.Task | None = None
 
     async def start(self) -> None:
         if self._running:
@@ -90,10 +93,12 @@ class CronScheduler:
                 await self._task
             except asyncio.CancelledError:
                 pass
-        slot_runs = list(self._slot_runs.values())
-        for run in slot_runs:
-            run.cancel()
-        await asyncio.gather(*slot_runs, return_exceptions=True)
+        beside = list(self._slot_runs.values())
+        if self._review_deadlines is not None:
+            beside.append(self._review_deadlines)
+        for task in beside:
+            task.cancel()
+        await asyncio.gather(*beside, return_exceptions=True)
         logger.info("Cron scheduler stopped")
 
     async def _run_loop(self) -> None:
@@ -106,6 +111,7 @@ class CronScheduler:
                 await self._check_and_execute()
                 await self._maintain_run_queue()
                 await self._apply_automatic_weighting()
+                self._start_review_deadlines()
                 await self._check_alerts()
                 await self._check_node_analytics_rollup()
                 await self._check_alert_event_cleanup()
@@ -432,6 +438,11 @@ class CronScheduler:
             )
         except Exception as e:
             logger.exception("Failed to execute workflow %s via cron: %s", workflow.id, e)
+
+    def _start_review_deadlines(self) -> None:
+        """Remind about unanswered requests and end old ones, one pass at a time."""
+        if self._review_deadlines is None or self._review_deadlines.done():
+            self._review_deadlines = asyncio.create_task(run_review_deadlines())
 
     async def _check_alerts(self) -> None:
         """Evaluate every alert that is due. Never lets one failure stop the loop."""

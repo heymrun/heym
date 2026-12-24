@@ -150,6 +150,7 @@ const {
           <HitlFilterFields
             v-if="isHitl"
             v-model="hitlFilter"
+            :source-count="widget.hitl_sources?.length"
             class="border-t pt-3"
           />
         </div>

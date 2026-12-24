@@ -235,14 +235,15 @@ Change a prompt or a model, rerun the suite, and compare the results before the 
 
 Heym has a built-in [Human-in-the-Loop](../reference/human-in-the-loop.md) system that lets agents pause execution, request human review, and resume from exactly where they left off.
 
+- **Approval node** – An [Approval](../nodes/approval-node.md) node asks at a fixed point of the workflow: approve or reject, pick an answer, or fill in a form. A no stops what waits behind it.
 - **Agent checkpoints** – Enable `hitlEnabled` on any Agent node to give it a `request_human_review` tool. The agent decides when a decision needs human oversight and calls the tool with a summary and draft.
-- **Public review URLs** – Each review request generates a secure one-time link at `/review/{token}` (168-hour TTL). Reviewers can **accept**, **edit & continue**, or **refuse** without signing in.
+- **Public review URLs** – Each review request generates a secure one-time link at `/review/{token}` (168-hour TTL). Reviewers can **approve**, **edit**, **request changes**, or **reject** without signing in, unless the node names who decides.
 - **Execution snapshots** – The workflow freezes its full state (conversation history, variables, tool results) so it resumes exactly where it paused after the reviewer responds.
 - **Notification branch** – An optional `review` output handle lets you wire a notification flow (Slack, email, webhook) that fires when a review is requested.
 - **MCP tool approval policies** – Written HITL guidelines are interpreted into approval scopes (`always` / `once` / `never`) so the agent can auto-approve low-risk tools and escalate high-risk ones.
 - **Multiple checkpoints** – A single agent run can pause for review multiple times; each checkpoint is independent.
 
-Public review URLs, edit-and-continue, notification branching, and snapshot-based resume all work from the same agent checkpoint.
+Public review URLs, change requests, notification branching, and snapshot-based resume all work from the same agent checkpoint.
 
 See [Human-in-the-Loop](../reference/human-in-the-loop.md) for the full reference.
 

@@ -46,7 +46,7 @@ Some integration nodes do **not** require credentials. [WebSocket Trigger](../no
 | **Redis** | [Redis node](../nodes/redis-node.md) | `host`, `port`, `password` |
 | **Slack** | [Slack node](../nodes/slack-node.md) | `webhook_url` |
 | **Slack Trigger** | [Slack Trigger node](../nodes/slack-trigger-node.md) | `signing_secret` |
-| **Slack Bot** | [Slack node](../nodes/slack-node.md) operations, [Slack Trigger node](../nodes/slack-trigger-node.md), [HTTP node](../nodes/http-node.md) | `bot_token`, `signing_secret` |
+| **Slack Bot** | [Slack node](../nodes/slack-node.md) operations, [Slack Trigger node](../nodes/slack-trigger-node.md), [Approval node](../nodes/approval-node.md), [HTTP node](../nodes/http-node.md) | `bot_token`, `signing_secret` |
 | **Bearer** | [HTTP node](../nodes/http-node.md) | `token` |
 | **Header** | [HTTP node](../nodes/http-node.md) | `header_key`, `header_value` |
 | **FlareSolverr** | [Crawler node](../nodes/crawler-node.md) | `flaresolverr_url` |
@@ -825,6 +825,7 @@ The Slack Bot credential stores a Slack app's **Bot User OAuth Token** (`xoxb-â€
 
 - **Copy app manifest** in the credential dialog creates the Slack app with every scope at once: `chat:write`, `chat:write.public`, `im:write`, `users:read`, `users:read.email`, `channels:read`, `groups:read`, `channels:history`, `groups:history`, `im:history`, `app_mentions:read`, `reactions:write`, `files:read`, `files:write`.
 - After saving, the dialog shows the credential's **Interactivity Request URL** (`<Heym URL>/api/slack/interactions/<credential id>`). Paste it under **Interactivity & Shortcuts** in the Slack app.
+- An [Approval node](../nodes/approval-node.md) uses the credential to ask its question in Slack too.
 - The same credential verifies [Slack Trigger](../nodes/slack-trigger-node.md) events, so one Slack app covers listening and replying.
 - `$credentials.<name>` resolves to the bot token, so the [HTTP node](../nodes/http-node.md) can call any Slack Web API method with `Authorization: Bearer $credentials.<name>`.
 
@@ -832,6 +833,7 @@ The Slack Bot credential stores a Slack app's **Bot User OAuth Token** (`xoxb-â€
 
 - [Slack node](../nodes/slack-node.md)
 - [Slack Trigger node](../nodes/slack-trigger-node.md)
+- [Approval node](../nodes/approval-node.md)
 - [HTTP node](../nodes/http-node.md)
 
 ---

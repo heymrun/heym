@@ -5,6 +5,8 @@ import time
 from importlib import import_module
 from typing import Any
 
+from app.services.approval_step import NODE_TYPE as APPROVAL_STEP
+from app.services.approval_step import choose_branch, is_approved
 from app.services.node_execution.base import NodeExecutionContext
 
 EPHEMERAL_PIN_ERROR_MARKER = "__ephemeral_pin_error__"
@@ -53,6 +55,12 @@ def replay_pinned_output(ctx: NodeExecutionContext) -> object | None:
         _skip_condition_branch(ctx, output)
     if ctx.allow_branch_skip and ctx.node_type == "switch":
         _skip_switch_branches(ctx, output)
+    metadata: dict = {}
+    if ctx.allow_branch_skip and ctx.node_type == APPROVAL_STEP:
+        # Data somebody pinned by hand has no decision and flows on like any other pinned output.
+        approved = not output.get("decision") or is_approved(output)
+        with executor.lock:
+            metadata = choose_branch(executor, ctx.node_id, approved=approved)
     return node_result_cls(
         node_id=ctx.node_id,
         node_label=ctx.node_label,
@@ -60,6 +68,7 @@ def replay_pinned_output(ctx: NodeExecutionContext) -> object | None:
         status="success",
         output=output,
         execution_time_ms=(time.time() - ctx.start_time) * 1000,
+        metadata=metadata,
     )
 
 

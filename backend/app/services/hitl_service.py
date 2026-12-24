@@ -20,7 +20,19 @@ from app.api.analytics import (
 from app.config import settings
 from app.db.models import ExecutionHistory, HITLRequest, Workflow
 from app.db.session import async_session_maker
+from app.services.approval_step import NODE_TYPE as APPROVAL_STEP
+from app.services.approval_step import answered_output, is_approval_step
 from app.services.hitl_widget_filter import HitlWidgetFilter, ReviewSource, review_steps
+from app.services.review_deciders import (
+    decidable_clause,
+    ensure_may_decide,
+    is_named_clause,
+    name_deciders,
+    own_queue_clause,
+    visible_clause,
+)
+from app.services.review_notify import after_notify
+from app.services.review_question import SEEDED_QUESTION, ReviewQuestion, question_of_pause
 from app.services.run_history_encryption import unseal_in_place
 from app.services.workflow_access import workflow_access_clause
 from app.services.workflow_executor import (
@@ -35,6 +47,7 @@ from app.services.workflow_executor import (
 logger = logging.getLogger(__name__)
 
 HITL_TTL_HOURS = 168
+_CHAT_TRIGGER = "dashboard_chat"
 
 
 def build_public_base_url(request: Request) -> str:
@@ -97,6 +110,7 @@ def _build_hitl_history_entry(
     request_id: uuid.UUID,
     edited_text: str | None = None,
     refusal_reason: str | None = None,
+    change_note: str | None = None,
 ) -> dict:
     entry = {
         "decision": decision,
@@ -109,7 +123,16 @@ def _build_hitl_history_entry(
         entry["editedText"] = edited_text
     if refusal_reason is not None:
         entry["refusalReason"] = refusal_reason
+    if change_note is not None:
+        entry["changeNote"] = change_note
     return entry
+
+
+def change_note(hitl_request: HITLRequest) -> str | None:
+    """What somebody asked to change, when that is how the request was answered."""
+    if hitl_request.decision != "changes":
+        return None
+    return str((hitl_request.answer or {}).get("note") or "")
 
 
 def build_hitl_resolved_output(hitl_request: HITLRequest) -> dict:
@@ -123,12 +146,14 @@ def build_hitl_resolved_output(hitl_request: HITLRequest) -> dict:
         "editedText",
         "refusalReason",
         "approvedMarkdown",
+        "changeNote",
     ):
         output.pop(key, None)
     decision_map = {
         "accept": "accepted",
         "edit": "edited",
         "refuse": "refused",
+        "changes": "changes_requested",
     }
     resolved_decision = decision_map.get(hitl_request.decision or "", "accepted")
     review_text = hitl_request.original_draft_text
@@ -140,6 +165,9 @@ def build_hitl_resolved_output(hitl_request: HITLRequest) -> dict:
         review_text = hitl_request.refusal_reason or hitl_request.original_draft_text
     else:
         output["text"] = hitl_request.original_draft_text
+    note = change_note(hitl_request)
+    if note is not None:
+        review_text = note
 
     output["decision"] = resolved_decision
     output["summary"] = hitl_request.summary
@@ -150,6 +178,8 @@ def build_hitl_resolved_output(hitl_request: HITLRequest) -> dict:
         output["editedText"] = hitl_request.edited_text
     if hitl_request.decision == "refuse":
         output["refusalReason"] = hitl_request.refusal_reason
+    if note is not None:
+        output["changeNote"] = note
 
     raw_history = output.get("hitlHistory")
     hitl_history = (
@@ -165,12 +195,15 @@ def build_hitl_resolved_output(hitl_request: HITLRequest) -> dict:
         request_id=hitl_request.id,
         edited_text=hitl_request.edited_text if hitl_request.decision == "edit" else None,
         refusal_reason=hitl_request.refusal_reason if hitl_request.decision == "refuse" else None,
+        change_note=note,
     )
     if not any(
         str(entry.get("requestId") or "").strip() == str(hitl_request.id) for entry in hitl_history
     ):
         hitl_history.append(current_entry)
     output["hitlHistory"] = hitl_history
+    if is_approval_step(output):
+        return answered_output(output, hitl_request)
     if isinstance(output.get("_slack"), dict):
         from app.services.slack_service import resolved_slack_output
 
@@ -189,6 +222,7 @@ def _inject_pending_metadata(
     request_id: uuid.UUID,
     review_url: str,
     expires_at: datetime,
+    question: ReviewQuestion,
 ) -> None:
     pending_payload = {
         "decision": None,
@@ -204,6 +238,15 @@ def _inject_pending_metadata(
             execution_result.pending_review.get("summary", ""), review_url
         ),
     }
+    asked = question.asked()
+    if asked is not None:
+        pending_payload["ask"] = asked
+    if _pause_hours(execution_result.pending_review, "remind_hours"):
+        pending_payload["reminder"] = False
+    # A step of the notify branch can send the question to the people who decide.
+    emails = execution_result.pending_review.get("decider_emails")
+    if emails:
+        pending_payload["deciders"] = ", ".join(emails)
     hitl_history = execution_result.pending_review.get("history")
     if isinstance(hitl_history, list) and hitl_history:
         pending_payload["hitlHistory"] = copy.deepcopy(hitl_history)
@@ -217,6 +260,22 @@ def _inject_pending_metadata(
             and node_result.get("status") == "pending"
         ):
             node_result["output"] = copy.deepcopy(pending_payload)
+
+
+def _pause_hours(pending_review: dict, key: str) -> float | None:
+    """A step's own number of hours, or None when it leaves the default."""
+    hours = pending_review.get(key)
+    return float(hours) if isinstance(hours, int | float) and hours > 0 else None
+
+
+def _chat_of(snapshot: dict, trigger_source: str | None) -> uuid.UUID | None:
+    """The conversation a run was started from; its id is the run's model session."""
+    if trigger_source != _CHAT_TRIGGER:
+        return None
+    try:
+        return uuid.UUID(str(snapshot.get("llm_session_id")))
+    except ValueError:
+        return None
 
 
 async def persist_pending_hitl_execution(
@@ -237,7 +296,12 @@ async def persist_pending_hitl_execution(
     if not execution_result.pending_review or not execution_result.resume_snapshot:
         raise ValueError("Pending execution result is missing HITL metadata")
 
-    expires_at = datetime.now(timezone.utc) + timedelta(hours=HITL_TTL_HOURS)
+    asked_at = datetime.now(timezone.utc)
+    expires_at = asked_at + timedelta(
+        hours=_pause_hours(execution_result.pending_review, "close_hours") or HITL_TTL_HOURS
+    )
+    remind_hours = _pause_hours(execution_result.pending_review, "remind_hours")
+    question = question_of_pause(execution_result.pending_review)
     snapshot = copy.deepcopy(execution_result.resume_snapshot)
     snapshot["actor_user_id"] = snapshot.get("actor_user_id") or str(credentials_owner_id)
     snapshot["credentials_owner_id"] = str(credentials_owner_id)
@@ -336,9 +400,19 @@ async def persist_pending_hitl_execution(
         execution_snapshot=snapshot,
         status="pending",
         expires_at=expires_at,
+        kind=question.kind,
+        question=question.stored(),
+        deciders_only=bool(execution_result.pending_review.get("deciders_only")),
+        conversation_id=_chat_of(snapshot, trigger_source),
+        asked_at=asked_at,
+        remind_at=asked_at + timedelta(hours=remind_hours) if remind_hours else None,
     )
     db.add(hitl_request)
     await db.flush()
+    if hitl_request.deciders_only:
+        await name_deciders(
+            db, hitl_request.id, execution_result.pending_review.get("deciders") or []
+        )
 
     review_url = build_review_url(public_base_url, hitl_request.public_token)
     _inject_pending_metadata(
@@ -346,6 +420,7 @@ async def persist_pending_hitl_execution(
         request_id=hitl_request.id,
         review_url=review_url,
         expires_at=expires_at,
+        question=question,
     )
     pending_payload = copy.deepcopy(
         execution_result.outputs.get(execution_result.resume_snapshot["paused_node_label"]) or {}
@@ -367,23 +442,7 @@ async def persist_pending_hitl_execution(
     execution_result.node_results.extend(notification_branch_result.get("node_results") or [])
     updated_snapshot = notification_branch_result.get("resume_snapshot")
     if isinstance(updated_snapshot, dict):
-        merged_snapshot = copy.deepcopy(updated_snapshot)
-        for key in (
-            "credentials_owner_id",
-            "actor_user_id",
-            "trace_user_id",
-            "trigger_source",
-            "public_base_url",
-            "hitl_resume_mode",
-            "hitl_agent_state",
-            "hitl_approved_tool_call",
-            "analytics_bucket_time",
-        ):
-            if key in snapshot:
-                merged_snapshot[key] = copy.deepcopy(snapshot[key])
-            elif key == "analytics_bucket_time":
-                merged_snapshot.pop(key, None)
-        merged_snapshot.pop("analytics_bucket_start", None)
+        merged_snapshot = after_notify(snapshot, updated_snapshot)
         execution_result.resume_snapshot = merged_snapshot
         hitl_request.execution_snapshot = copy.deepcopy(merged_snapshot)
     execution_result.execution_time_ms += float(
@@ -400,19 +459,21 @@ REVIEW_SOURCE_ERROR = "Pick a workflow you can open that waits for a review"
 
 
 def own_reviews_clause(user_id: uuid.UUID) -> ColumnElement[bool]:
-    """The reviews in a user's own queue: those of the workflows they own.
+    """The reviews in a user's own queue: those of the workflows they own, and those that
+    name them. A review of their workflow that names somebody else is not in it.
 
     The unfiltered inbox, an unfiltered HITL widget and the inbox's review link use it.
     """
-    return Workflow.owner_id == user_id
+    return own_queue_clause(user_id)
 
 
 def review_access_clause(user_id: uuid.UUID) -> ColumnElement[bool]:
-    """Workflows whose reviews a user may see and decide when they ask for that workflow.
+    """Workflows whose reviews a user may see when they ask for that workflow.
 
     Every workflow they can open (owned, shared with them or their team, or any as an instance
     administrator), the same reach that lets them run it, since deciding resumes the run. A
-    filtered HITL widget, its review sources and a decision from the inbox use it.
+    filtered HITL widget and its review sources use it. Who may decide is
+    ``review_deciders.decidable_clause``: the same people, unless the step names somebody.
     """
     return workflow_access_clause(user_id)
 
@@ -440,7 +501,7 @@ async def list_pending_hitl_for_owner(
         filters: tuple = (own_reviews_clause(owner_id), *_pending_filters(now))
     else:
         filters = (
-            review_access_clause(owner_id),
+            visible_clause(owner_id),
             HITLRequest.workflow_id == workflow_id,
             *_pending_filters(now),
         )
@@ -484,14 +545,14 @@ async def count_pending_by_step(
 async def count_pending_in_workflows(
     db: AsyncSession, user_id: uuid.UUID, workflow_ids: Iterable[uuid.UUID]
 ) -> dict[tuple[uuid.UUID, str], int]:
-    """Pending reviews of these workflows by ``(workflow_id, node_id)``, those the user can open."""
+    """Pending reviews of these workflows by ``(workflow_id, node_id)``, those the user may decide."""
     wanted = list(set(workflow_ids))
     if not wanted:
         return {}
     now = datetime.now(timezone.utc)
     return await _count_by_step(
         db,
-        review_access_clause(user_id),
+        decidable_clause(user_id),
         HITLRequest.workflow_id.in_(wanted),
         *_pending_filters(now),
     )
@@ -506,6 +567,7 @@ def _review_source_candidates(user_id: uuid.UUID) -> tuple:
         or_(
             cast(Workflow.nodes, Text).like('%"hitlEnabled"%'),
             cast(Workflow.nodes, Text).like('%"slackOperation"%'),
+            cast(Workflow.nodes, Text).like(f'%"{APPROVAL_STEP}"%'),
         ),
     )
 
@@ -530,16 +592,22 @@ async def list_review_sources(db: AsyncSession, user_id: uuid.UUID) -> list[Revi
 async def reachable_review_workflows(
     db: AsyncSession, user_id: uuid.UUID, workflow_ids: Iterable[uuid.UUID]
 ) -> set[uuid.UUID]:
-    """The ids among ``workflow_ids`` whose reviews ``user_id`` may see.
+    """The ids among ``workflow_ids`` with reviews ``user_id`` may see.
 
-    Every read of a filtered HITL widget asks this. The filter is stored data anyone with
-    write access to the widget can set, so it never stands in for access.
+    Those they can open, and those with a request that named them: of these they see only the
+    requests that name them. Every read of a filtered HITL widget asks this. The filter is stored
+    data anyone with write access to the widget can set, so it never stands in for access.
     """
     wanted = list(set(workflow_ids))
     if not wanted:
         return set()
+    naming = select(HITLRequest.workflow_id).where(
+        HITLRequest.workflow_id.in_(wanted), is_named_clause(user_id)
+    )
     result = await db.execute(
-        select(Workflow.id).where(Workflow.id.in_(wanted), review_access_clause(user_id))
+        select(Workflow.id).where(
+            Workflow.id.in_(wanted), or_(review_access_clause(user_id), Workflow.id.in_(naming))
+        )
     )
     return set(result.scalars().all())
 
@@ -596,24 +664,19 @@ async def get_owned_hitl_request(
 async def get_decidable_hitl_request(
     db: AsyncSession, request_id: uuid.UUID, user_id: uuid.UUID
 ) -> HITLRequest:
-    """Load a review the caller may decide: one of a workflow they can open.
+    """Load a review the caller may decide: one of a workflow they can open, or that names them.
 
-    A missing row and one of a workflow they cannot open both 404.
+    A missing row and one they cannot see both 404. A review that names other people is a 403
+    that says who decides.
     """
-    return await _hitl_request_where(db, request_id, review_access_clause(user_id))
+    hitl_request = await _hitl_request_where(db, request_id, visible_clause(user_id))
+    await ensure_may_decide(db, hitl_request, user_id)
+    return hitl_request
 
 
 async def get_hitl_request_by_token(db: AsyncSession, token: str) -> HITLRequest | None:
     result = await db.execute(select(HITLRequest).where(HITLRequest.public_token == token))
-    hitl_request = result.scalar_one_or_none()
-    if hitl_request is None:
-        return None
-
-    if hitl_request.status == "pending" and hitl_request.expires_at < datetime.now(timezone.utc):
-        hitl_request.status = "expired"
-        await db.flush()
-
-    return hitl_request
+    return result.scalar_one_or_none()
 
 
 def _hitl_agent_node(workflow: Workflow) -> tuple[str, str]:
@@ -717,7 +780,9 @@ async def seed_pending_workflow_review(
             "paused_node_label": label,
         },
         status="pending",
+        asked_at=now,
         expires_at=expires_at,
+        question=SEEDED_QUESTION.stored(),
     )
     db.add(hitl_request)
     await db.flush()
@@ -1019,13 +1084,15 @@ async def claim_hitl_request_for_decision(
     edited_text: str | None,
     refusal_reason: str | None,
     original_agent_output: dict | None = None,
+    record: dict | None = None,
 ) -> bool:
     """Atomically claim a pending request for this decision.
 
     The status/expiry predicates live in the UPDATE itself, so exactly one
     concurrent caller can win; the loser sees rowcount 0 instead of silently
     overwriting the winner and scheduling a second resume. `original_agent_output`
-    replaces the stored output in the same statement (a Slack answer rides on it).
+    replaces the stored output in the same statement (a Slack answer rides on it), and
+    `record` is who answered, where and with what.
     """
     now = datetime.now(timezone.utc)
     values: dict = {
@@ -1035,6 +1102,7 @@ async def claim_hitl_request_for_decision(
         "status": "resolved",
         "resolved_at": now,
         "resume_error": None,
+        **(record or {}),
     }
     if original_agent_output is not None:
         values["original_agent_output"] = original_agent_output

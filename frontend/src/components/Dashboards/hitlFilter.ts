@@ -24,9 +24,11 @@ function findSource(sources: HitlSource[], workflowId: string): HitlSource | und
   return sources.find((source) => source.workflow_id === workflowId);
 }
 
-/** A step's name in the select; Slack steps say so, since they are not agents. */
+const STEP_KINDS = { agent: "", slack: " (Slack)", approval: " (Approval)" };
+
+/** A step's name in the select; one that is no agent says what it is. */
 export function stepLabel(step: HitlSourceStep): string {
-  return step.kind === "slack" ? `${step.label} (Slack)` : step.label;
+  return step.label + STEP_KINDS[step.kind];
 }
 
 /** Every workflow with a review step, and a stored one the editor cannot see, so it can be changed. */

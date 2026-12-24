@@ -734,7 +734,7 @@ function handleNodeDoubleClick(event: {
   let fieldToFocus: string | undefined;
   if (nodeType === "llm") {
     fieldToFocus = "userMessage";
-  } else if (nodeType === "slack") {
+  } else if (nodeType === "slack" || nodeType === "approval") {
     fieldToFocus = "message";
   } else if (nodeType === "discord") {
     fieldToFocus = "message";
@@ -1154,6 +1154,15 @@ function getDefaultNodeData(type: NodeType): WorkflowNode["data"] {
     },
     telegramTrigger: { label: "telegramTrigger", credentialId: "" },
     slack: { label: "slack", credentialId: "", message: "$input.text" },
+    approval: {
+      label: "approval",
+      approvalKind: "approval",
+      message: "Go on with this?",
+      approvalDraft: "$input.text",
+      approvalDeciders: "",
+      approvalRemindHours: 48,
+      approvalCloseHours: 168,
+    },
     discord: { label: "discord", credentialId: "", message: "$input.text", username: "", avatarUrl: "" },
     telegram: { label: "telegram", credentialId: "", chatId: "", message: "$input.text" },
     sendEmail: { label: "sendEmail", credentialId: "", to: "", subject: "", emailBody: "$input.text" },
@@ -1341,6 +1350,7 @@ function tidyUp(): void {
         if (handle === "batchStatus") return 1;
         if (handle === "true") return 0;
         if (handle === "false") return 1;
+        if (handle === "rejected") return 1;
         if (handle === "hitl" || handle === "question") return 1;
         if (handle === "error") return 2;
         if (handle === "loop") return 0;

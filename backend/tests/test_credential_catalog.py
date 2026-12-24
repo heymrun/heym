@@ -218,6 +218,11 @@ class NodeCredentialFieldTests(unittest.TestCase):
         self.assertEqual(reranker.name, "rerankerCredentialId")
         self.assertFalse(reranker.required)
 
+    def test_an_approval_asks_without_slack_too(self) -> None:
+        (slack,) = NODE_CREDENTIAL_FIELDS["approval"]
+        self.assertEqual(slack.types, frozenset({CredentialType.slack_bot}))
+        self.assertFalse(slack.required)
+
     def test_llm_nodes_are_left_to_the_selected_model_credential(self) -> None:
         self.assertNotIn("llm", NODE_CREDENTIAL_FIELDS)
         self.assertNotIn("agent", NODE_CREDENTIAL_FIELDS)

@@ -3,10 +3,19 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, JsonValue, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StringConstraints,
+    model_validator,
+)
 
 from app.models.schemas import HighlightPayloadSchema
 from app.services.diagram_payload import Entity, EntityRelation, GanttTask
+from app.services.hitl_widget_filter import MAX_WIDGET_SOURCES
 from app.services.page_params import MAX_RECORD_LENGTH, RecordFormat
 
 SharePermission = Literal["read", "write"]
@@ -37,8 +46,26 @@ class WidgetLayout(BaseModel):
 class HitlWidgetFilterModel(BaseModel):
     """Which reviews a HITL widget shows: one workflow's, or one step's of it."""
 
+    model_config = ConfigDict(from_attributes=True)
+
     workflow_id: uuid.UUID
     node_id: str | None = Field(default=None, max_length=64)
+
+
+HitlWidgetSources = Annotated[
+    list[HitlWidgetFilterModel],
+    Field(
+        max_length=MAX_WIDGET_SOURCES,
+        description=(
+            "HITL widgets only: the workflows, or steps of them, whose reviews it shows. "
+            "An empty list shows every review."
+        ),
+    ),
+]
+HitlWidgetLayout = Annotated[
+    Literal["cards", "list", "details"],
+    Field(description="HITL widgets only: how the reviews are drawn."),
+]
 
 
 class DashboardWidgetResponse(BaseModel):
@@ -57,7 +84,10 @@ class DashboardWidgetResponse(BaseModel):
     # Whether the caller can open the linked dashboard; rows are clickable only then.
     link_accessible: bool = False
     # HITL widgets: the workflow (and step) whose reviews it shows; null shows every review.
+    # With several sources, the first of them.
     hitl_filter: HitlWidgetFilterModel | None = None
+    hitl_sources: list[HitlWidgetFilterModel] = Field(default_factory=list)
+    hitl_layout: str | None = None
     # Set only on the answer to an AI fine-tune: the Edit History snapshot of the workflow as it
     # was before, which the revert endpoint takes.
     previous_version_number: int | None = None
@@ -136,6 +166,8 @@ class WidgetCreateRequest(BaseModel):
         max_length=50,
         description="With data_table_id: the columns the table shows, in order.",
     )
+    hitl_sources: HitlWidgetSources = Field(default_factory=list)
+    hitl_layout: HitlWidgetLayout | None = None
     page_record_column: (
         Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)] | None
     ) = Field(
@@ -181,6 +213,8 @@ class WidgetUpdateRequest(BaseModel):
             "Send null to show every review; leave it out to keep the current choice."
         ),
     )
+    hitl_sources: HitlWidgetSources | None = None
+    hitl_layout: HitlWidgetLayout | None = None
 
 
 class FileRunSlotResponse(BaseModel):

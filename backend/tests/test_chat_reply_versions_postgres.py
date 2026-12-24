@@ -137,6 +137,7 @@ class ReplyVersionsPostgresTests(unittest.IsolatedAsyncioTestCase):
         files = MagicMock()
         files.instructions.return_value = ""
         files.workspace_block.return_value = ""
+        files.restored_block.return_value = ""
         with (
             patch.object(chats, "_assemble_system_prompt_parts", AsyncMock(return_value=parts)),
             patch.object(chats, "ChatFileTools", MagicMock(return_value=files)),

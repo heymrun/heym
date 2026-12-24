@@ -360,7 +360,7 @@ class _Images:
 # HTML and PDF
 
 
-_CSS = """
+PAGE_CSS = """
 @page { size: A4; margin: 20mm 18mm; }
 body { font-family: "Liberation Sans", "DejaVu Sans", "Noto Sans", Arial, sans-serif;
   font-size: 11pt; line-height: 1.45; color: #1f2328; }
@@ -484,7 +484,7 @@ def render_html(
     heading = html.escape(title or "Document")
     return (
         '<!DOCTYPE html><html><head><meta charset="utf-8">'
-        f"<title>{heading}</title><style>{_CSS}</style></head>"
+        f"<title>{heading}</title><style>{PAGE_CSS}</style></head>"
         f"<body>{''.join(parts)}</body></html>"
     )
 

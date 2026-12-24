@@ -3,21 +3,26 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-vue-next";
 
 import type { HitlFilter, HitlWidgetItem } from "@/types/dashboard";
-import { sameFilter } from "@/components/Dashboards/hitlFilter";
+import type { HITLDecisionPayload } from "@/types/workflow";
 import { setHitlHistoryTargetKey } from "@/components/Dashboards/hitlHistory";
-import HitlReviewActions from "@/components/Dashboards/HitlReviewActions.vue";
+import ReviewAnswerForm from "@/components/Reviews/ReviewAnswerForm.vue";
 import Button from "@/components/ui/Button.vue";
-import Textarea from "@/components/ui/Textarea.vue";
 import { renderChartMarkdown } from "@/lib/markdown";
 import { responseDetail } from "@/lib/responseDetail";
+import { DRAFT_QUESTION, decidersText, reviewLead } from "@/lib/reviewQuestion";
 import { hitlPortKey, usePort } from "@/ports";
 
-const props = defineProps<{
-  seedItems?: HitlWidgetItem[];
-  seedTotal?: number;
-  /** Only reviews from this workflow (and step); null shows every review. */
-  filter?: HitlFilter | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    seedItems?: HitlWidgetItem[];
+    seedTotal?: number;
+    /** Only reviews from these workflows and steps; none shows every review. */
+    sources?: readonly HitlFilter[];
+  }>(),
+  { seedItems: undefined, seedTotal: undefined, sources: () => [] },
+);
+
+const CONTROLS = "button, textarea, input, select, label";
 
 const hitl = usePort(hitlPortKey);
 const reportHistoryTarget = inject(setHitlHistoryTargetKey, null);
@@ -29,10 +34,13 @@ const loading = ref(false);
 const loadError = ref("");
 const actionError = ref("");
 const submitting = ref(false);
-const editing = ref(false);
-const editText = ref("");
+const correcting = ref(false);
 const dragStartX = ref<number | null>(null);
 const current = computed(() => items.value[index.value] ?? null);
+const question = computed(() => current.value?.question ?? DRAFT_QUESTION);
+const lead = computed(() =>
+  current.value ? reviewLead(question.value, current.value.summary, current.value.text) : "",
+);
 const atStart = computed(() => index.value <= 0);
 const atEnd = computed(() => items.value.length === 0 || index.value >= items.value.length - 1);
 const positionLabel = computed(() => {
@@ -54,13 +62,10 @@ function step(delta: number): void {
   const next = index.value + delta;
   if (next < 0 || next >= items.value.length) return;
   index.value = next;
-  editing.value = false;
-  actionError.value = "";
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  const tag = (event.target as HTMLElement | null)?.tagName;
-  if (tag === "TEXTAREA" || tag === "INPUT") return;
+  if ((event.target as HTMLElement | null)?.closest("textarea, input, select")) return;
   if (event.key === "ArrowLeft") {
     event.preventDefault();
     step(-1);
@@ -72,7 +77,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 function onPointerDown(event: PointerEvent): void {
   const target = event.target as HTMLElement | null;
-  if (target?.closest("button, textarea, input")) {
+  if (target?.closest(CONTROLS)) {
     dragStartX.value = null;
     return;
   }
@@ -96,7 +101,7 @@ async function loadInbox(): Promise<void> {
   loading.value = true;
   loadError.value = "";
   try {
-    const inbox = await hitl.inbox(props.filter ?? null);
+    const inbox = await hitl.inbox(props.sources);
     items.value = inbox.items;
     pendingTotal.value = inbox.pending_total;
     if (index.value >= items.value.length) index.value = 0;
@@ -107,22 +112,9 @@ async function loadInbox(): Promise<void> {
   }
 }
 
-function openEdit(): void {
-  if (!current.value || preview.value) return;
-  editText.value = current.value.text;
-  editing.value = true;
-  actionError.value = "";
-}
-
-function cancelEdit(): void {
-  editing.value = false;
-  actionError.value = "";
-}
-function dropCurrent(): void {
-  const itemIndex = index.value;
-  items.value = items.value.filter((_, i) => i !== itemIndex);
+function drop(id: string): void {
+  items.value = items.value.filter((item) => item.id !== id);
   pendingTotal.value = Math.max(0, pendingTotal.value - 1);
-  editing.value = false;
   if (index.value >= items.value.length) index.value = Math.max(0, items.value.length - 1);
 }
 function openRun(): void {
@@ -143,34 +135,32 @@ function publishHistoryTarget(): void {
   reportHistoryTarget({ workflowId: item.workflow_id, executionId: item.execution_history_id });
 }
 watch(current, publishHistoryTarget);
+watch(
+  () => current.value?.id,
+  () => {
+    correcting.value = false;
+    actionError.value = "";
+  },
+);
 onBeforeUnmount(() => reportHistoryTarget?.(null));
-async function decide(action: "accept" | "edit" | "refuse"): Promise<void> {
-  if (!current.value || preview.value || submitting.value) return;
-  const text = editText.value.trim();
-  if (action === "edit" && !text) {
-    actionError.value = "Edited text is required.";
-    return;
-  }
+async function decide(decision: HITLDecisionPayload): Promise<void> {
+  const id = current.value?.id;
+  if (!id || preview.value || submitting.value) return;
   submitting.value = true;
   actionError.value = "";
   try {
-    await hitl.inboxDecide(current.value.id, {
-      action,
-      edited_text: action === "edit" ? text : undefined,
-    });
-    dropCurrent();
+    await hitl.inboxDecide(id, decision);
+    drop(id);
   } catch (error: unknown) {
-    actionError.value = inboxError(error, "Failed to submit the review.");
+    if (current.value?.id === id) actionError.value = inboxError(error, "Failed to submit the review.");
   } finally {
     submitting.value = false;
   }
 }
 watch(
-  () => props.filter ?? null,
-  (next, previous) => {
-    if (sameFilter(next, previous)) return;
+  () => JSON.stringify(props.sources),
+  () => {
     index.value = 0;
-    editing.value = false;
     void loadInbox();
   },
 );
@@ -243,11 +233,11 @@ onMounted(() => {
 
     <div
       v-else
-      class="flex min-h-0 flex-1 flex-col"
+      class="flex min-h-0 flex-1 flex-col overflow-y-auto p-0.5"
     >
       <button
         type="button"
-        class="mb-1 flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-foreground hover:text-primary disabled:pointer-events-none disabled:opacity-50"
+        class="mb-1 flex min-w-0 shrink-0 items-center gap-1.5 text-left text-sm font-medium text-foreground hover:text-primary disabled:pointer-events-none disabled:opacity-50"
         :disabled="preview || !current.workflow_id"
         @click="openRun"
       >
@@ -257,43 +247,42 @@ onMounted(() => {
           <span class="font-normal text-muted-foreground">· {{ current.agent_label }}</span>
         </span>
       </button>
-      <p
-        v-if="current.summary"
-        class="mt-1 line-clamp-2 text-xs text-muted-foreground"
-      >
-        {{ current.summary }}
-      </p>
-
-      <Textarea
-        v-if="editing"
-        v-model="editText"
-        class="mt-2 min-h-0 flex-1"
-        :rows="4"
-      />
-      <!-- eslint-disable vue/no-v-html -->
       <div
-        v-else
-        class="mt-2 min-h-0 flex-1 overflow-auto text-sm text-foreground [&_a]:underline [&_p]:mb-2 [&_pre]:overflow-x-auto"
-        v-html="currentHtml"
-      />
-      <!-- eslint-enable vue/no-v-html -->
-
-      <p
-        v-if="actionError"
-        class="mt-2 text-xs text-destructive"
+        v-if="!correcting"
+        class="mt-1 text-sm text-foreground"
+        :class="question.kind === 'form' ? 'shrink-0' : 'min-h-0 flex-1 overflow-auto'"
       >
-        {{ actionError }}
+        <p
+          v-if="lead"
+          class="mb-2 whitespace-pre-wrap break-words font-medium"
+        >
+          {{ lead }}
+        </p>
+        <!-- eslint-disable vue/no-v-html -->
+        <div
+          class="[&_:is(h1,h2,h3)]:text-base [&_:is(p,ul,ol)]:mb-2 [&_:is(ul,ol)]:pl-5 [&_a]:underline [&_ol]:list-decimal [&_pre]:overflow-x-auto [&_ul]:list-disc"
+          v-html="currentHtml"
+        />
+        <!-- eslint-enable vue/no-v-html -->
+      </div>
+      <p
+        v-if="current.can_decide === false"
+        class="mt-2 shrink-0 text-xs text-muted-foreground"
+      >
+        {{ decidersText(current.deciders ?? []) }}
       </p>
-
-      <HitlReviewActions
-        :editing="editing"
-        :submitting="submitting"
+      <ReviewAnswerForm
+        v-else
+        :key="current.id"
+        class="mt-2"
+        :class="correcting ? 'flex-1' : 'shrink-0'"
+        :question="question"
+        :draft="current.text"
+        :sending="submitting"
         :preview="preview"
-        @cancel="cancelEdit"
-        @save="decide('edit')"
-        @edit="openEdit"
-        @accept="decide('accept')"
-        @refuse="decide('refuse')"
+        :error="actionError"
+        @answer="decide"
+        @correcting="correcting = $event !== null"
       />
     </div>
   </div>

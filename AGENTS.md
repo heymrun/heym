@@ -93,6 +93,7 @@ A capability secret is any value that grants access on its own: API keys, sessio
 - **Owner-only secrets stay owner-only for reads and writes.** Mask them for collaborators in the response schema and reject collaborator writes. Masking the read without guarding the write lets a masked, empty editor field autosave over the owner's value.
 - **Redact at every persistence boundary, not just the obvious one.** A request-derived secret usually reaches more than one structure: run inputs, node outputs, `node_results`, and sub-workflow history are separate columns. Redacting one moves the secret rather than removing it. Use one recursive redactor per run and apply it at each write.
 - **A run that goes through the queue is written by the dispatcher, the queue and the worker, not by its trigger.** Redacting in the trigger route only covers a run that executes there. A trigger whose inputs carry a secret the workflow still needs passes its location as `dispatch_workflow(secret_input_paths=...)`: `backend/app/services/cluster/run_secrets.py` seals it in the queue row and the worker redacts every row it writes. `tests/test_advisory_discord_token_queue.py` is the pattern.
+- **An ended sign-in is noted, never guessed.** A service that refreshes an OAuth token passes the provider's answer to `note_token_answer` (`backend/app/services/credential_sign_in.py`) before it raises. The credential keeps only the hash of the refused token, and `sign_in_ended` compares it with the token the credential holds now, so a new sign-in needs no cleanup.
 - **When touching any of the above:** add focused tests under `backend/tests/test_advisory_*.py`, including the negative case that the stored representation does not authenticate.
 
 ### OpenCode session headers (required for future LLM integrations)
@@ -151,6 +152,11 @@ A dashboard chat turn that carries `allow_build` (Heym's Chat tab, Heym Work's C
 - Files reach the model through `AssistantFileTools` (`backend/app/api/chat_files.py`): Chat's sandbox with `inspect_file` and `run_python` only, a `RunFileScope` of the attached ids, and `save_outputs=False`. Do not add a tool that writes or that opens other Drive files.
 - A turn whose conversation has files runs in the tool loop of `assistant_yolo.py` in every mode. `run_workflow` is None outside YOLO mode, so only YOLO can run workflows. A turn without files keeps `stream_llm_response`; Heym Work's assistant panel uses that path in ask mode.
 - The rules in `file_sandbox/instructions.py` are shared by Chat, the Agent node and the assistant. Change a rule in its shared block, not in one copy.
+
+### Drive files: earlier version and conversion
+- `replace_file_sync` keeps one earlier version beside the file (`previous_file_path`, described in `metadata_json["previous"]`). Delete a file's bytes only through `remove_stored_file`, or the earlier version stays on disk.
+- The earlier version belongs to the owner alone. No share, list, sandbox mount or node output may show it; `tests/test_advisory_file_previous_version.py` guards that.
+- Run pandoc and WeasyPrint only through `backend/app/services/pandoc_runner.py`: a document is converted from its own content and linked public pictures. `tests/test_converter_document_content.py` guards that. Skills run their own pandoc inside the sandbox.
 
 ### Credentials over MCP (URL elicitation)
 MCP `heym_chat` turns run with `CredentialPromptMode.ASK_AND_LINK`: credential questions travel as text, and credentials are created or updated only through `request_credential_form` (`backend/app/services/credential_setup.py`), which opens Heym's form at `/credentials/setup/<id>`. Chat tab, Chat with Heym and Heym Work turns keep `ASK_AND_CREATE` and the in-chat dialog.

@@ -92,6 +92,10 @@ function onMarkdownTaskUpdate(payload: { lineIndex: number; text: string }): voi
 const numericValue = computed((): string => formatNumericValue(chartPayload.value));
 const apexType = computed(() => toApexType(chartPayload.value));
 const apexSeries = computed(() => toApexSeries(chartPayload.value));
+const reviewSources = computed(() => {
+  const { filter, filters } = chartPayload.value ?? {};
+  return filters ?? (filter ? [filter] : []);
+});
 const apexOptions = computed(() =>
   buildApexOptions(chartPayload.value, { dark: props.dark, radialHeight: radialHeight.value }),
 );
@@ -124,7 +128,7 @@ const apexOptions = computed(() =>
       v-else-if="chartPayload && chartPayload.type === 'hitl'"
       :seed-items="chartPayload.items"
       :seed-total="chartPayload.pending_total"
-      :filter="chartPayload.filter ?? null"
+      :sources="reviewSources"
     />
 
     <div

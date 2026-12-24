@@ -5,6 +5,7 @@ import axios from "axios";
 import { buildLegacyWebhookBody, getHistoryWebhookBody, parseWebhookJson, stringifyWebhookJson } from "@/lib/webhookBody";
 import { getLatestNodeResultForNode } from "@/lib/executionLog";
 import { hasFailedHistoryNodes } from "@/lib/historyRerunPins";
+import { approvalStepProblems } from "@/lib/approvalStep";
 import { googleTriggerProblems } from "@/lib/googleTriggerConfig";
 import { gmailTriggerProblems } from "@/lib/gmailTriggerConfig";
 import { outlookTriggerProblems } from "@/lib/outlookTriggerConfig";
@@ -3074,6 +3075,17 @@ export const useWorkflowStore = defineStore("workflow", () => {
             nodeLabel: node.data.label,
             nodeType: "Slack",
             message: "Credential is not selected",
+          });
+        }
+      }
+
+      if (node.type === "approval") {
+        for (const message of approvalStepProblems(node.data)) {
+          errors.push({
+            nodeId: node.id,
+            nodeLabel: node.data.label,
+            nodeType: "Approval",
+            message,
           });
         }
       }

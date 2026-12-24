@@ -1,14 +1,21 @@
 import uuid
-from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_current_user_optional
 from app.db.models import DashboardWidget, HITLRequest, User, Workflow
 from app.db.session import get_db
+from app.models.review_schemas import (
+    ApprovalCountResponse,
+    ApprovalItem,
+    ApprovalListResponse,
+    BrowserFormField,
+    ReviewQuestionItem,
+    WaitingBrowserForm,
+)
 from app.models.schemas import (
     HITLDashboardCountsResponse,
     HITLDecisionRequest,
@@ -24,9 +31,7 @@ from app.models.schemas import (
 from app.services.dashboard_access import reachable_dashboard_ids
 from app.services.hitl_service import (
     build_default_public_base_url,
-    build_hitl_resolved_output,
     build_review_url,
-    claim_hitl_request_for_decision,
     count_pending_by_step,
     count_pending_in_workflows,
     ensure_hitl_request_is_actionable,
@@ -42,11 +47,30 @@ from app.services.hitl_service import (
 )
 from app.services.hitl_widget_filter import (
     HITL_FILTER_ACCESS_ERROR,
+    MAX_WIDGET_SOURCES,
     HitlWidgetFilter,
-    hitl_widget_filter,
+    hitl_widget_filters,
     pending_for_widgets,
 )
-from app.services.slack_interactions import sync_message_after_heym_decision
+from app.services.review_deadlines import announce_again, ask_again
+from app.services.review_deciders import deciders_of, ensure_may_decide
+from app.services.review_decisions import (
+    BY_LINK,
+    DecidedBy,
+    DecidedIn,
+    decision_from_heym,
+    question_of,
+    store_decision,
+)
+from app.services.review_list import (
+    WaitingForm,
+    count_waiting,
+    decided_reviews,
+    one_review,
+    waiting_forms,
+    waiting_reviews,
+)
+from app.services.slack_interactions import close_slack_message
 
 router = APIRouter()
 
@@ -56,42 +80,55 @@ async def _complete_hitl_decision(
     payload: HITLDecisionRequest,
     background_tasks: BackgroundTasks,
     db: AsyncSession,
+    *,
+    by: DecidedBy,
+    place: DecidedIn,
 ) -> HITLDecisionResponse:
     """Claim one pending review and schedule its resume. Shared by the public link and the inbox."""
     ensure_hitl_request_is_actionable(hitl_request)
-
-    if payload.action == "edit" and not (payload.edited_text or "").strip():
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="edited_text is required for edit action",
-        )
-
-    edited_text = (payload.edited_text or "").strip() or None
-    refusal_reason = (payload.refusal_reason or "").strip() or None
-
-    claimed = await claim_hitl_request_for_decision(
-        db,
+    decision = decision_from_heym(
         hitl_request,
-        decision=payload.action,
-        edited_text=edited_text,
-        refusal_reason=refusal_reason,
+        payload.action,
+        edited_text=payload.edited_text,
+        refusal_reason=payload.refusal_reason,
+        note=payload.note,
+        choice=payload.choice,
+        values=payload.values,
+        by_name=by.name,
     )
-    if not claimed:
+    if not await store_decision(db, hitl_request, decision, by=by, place=place):
         raise await refresh_hitl_request_after_lost_claim(db, hitl_request)
-
-    hitl_request.decision = payload.action
-    hitl_request.edited_text = edited_text
-    hitl_request.refusal_reason = refusal_reason
-    hitl_request.status = "resolved"
-    hitl_request.resolved_at = datetime.now(timezone.utc)
-    hitl_request.resume_error = None
-    hitl_request.resolved_output = build_hitl_resolved_output(hitl_request)
-    await db.commit()
 
     background_tasks.add_task(resume_hitl_request_in_background, hitl_request.id)
     if isinstance((hitl_request.original_agent_output or {}).get("_slack"), dict):
-        background_tasks.add_task(sync_message_after_heym_decision, hitl_request.id)
+        background_tasks.add_task(close_slack_message, hitl_request.id)
     return HITLDecisionResponse(request_id=hitl_request.id, status=hitl_request.status)
+
+
+async def _inbox_items(
+    db: AsyncSession, rows: list[HITLRequest], user_id: uuid.UUID
+) -> list[HITLInboxItem]:
+    named = await deciders_of(db, [row.id for row in rows if row.deciders_only])
+    items: list[HITLInboxItem] = []
+    for row in rows:
+        people = named.get(row.id, [])
+        items.append(
+            HITLInboxItem(
+                id=row.id,
+                workflow_id=row.workflow_id,
+                execution_history_id=row.execution_history_id,
+                workflow_name=row.workflow_name,
+                agent_label=row.agent_label,
+                summary=row.summary,
+                text=row.original_draft_text,
+                created_at=row.created_at,
+                expires_at=row.expires_at,
+                question=ReviewQuestionItem.model_validate(question_of(row)),
+                can_decide=not row.deciders_only or any(p.id == user_id for p in people),
+                deciders=[person.name for person in people],
+            )
+        )
+    return items
 
 
 MAX_COUNTED_DASHBOARDS = 100
@@ -129,20 +166,7 @@ async def list_hitl_inbox(
         db, current_user.id, workflow_id=workflow_id, node_id=node_id
     )
     return HITLInboxResponse(
-        pending_total=total,
-        items=[
-            HITLInboxItem(
-                id=row.id,
-                workflow_id=row.workflow_id,
-                execution_history_id=row.execution_history_id,
-                workflow_name=row.workflow_name,
-                agent_label=row.agent_label,
-                summary=row.summary,
-                text=row.original_draft_text,
-                created_at=row.created_at,
-            )
-            for row in rows
-        ],
+        pending_total=total, items=await _inbox_items(db, rows, current_user.id)
     )
 
 
@@ -198,23 +222,24 @@ async def count_hitl_dashboard_reviews(
         .join(Workflow, Workflow.id == DashboardWidget.workflow_id)
         .where(DashboardWidget.dashboard_id.in_(reachable), DashboardWidget.chart_type == "hitl")
     )
-    filters_by_dashboard: dict[uuid.UUID, list[HitlWidgetFilter | None]] = {}
+    widgets_by_dashboard: dict[uuid.UUID, list[tuple[HitlWidgetFilter, ...]]] = {}
     for row in rows.all():
-        filters_by_dashboard.setdefault(row.dashboard_id, []).append(hitl_widget_filter(row.nodes))
-    if not filters_by_dashboard:
+        filters = hitl_widget_filters(row.nodes)
+        widgets_by_dashboard.setdefault(row.dashboard_id, []).append(filters)
+    if not widgets_by_dashboard:
         return HITLDashboardCountsResponse(counts={})
     chosen_ids = {
         value.workflow_id
-        for filters in filters_by_dashboard.values()
+        for widgets in widgets_by_dashboard.values()
+        for filters in widgets
         for value in filters
-        if value is not None
     }
     own = await count_pending_by_step(db, current_user.id)
     chosen = await count_pending_in_workflows(db, current_user.id, chosen_ids)
     return HITLDashboardCountsResponse(
         counts={
-            str(dashboard): pending_for_widgets(own, chosen, filters)
-            for dashboard, filters in filters_by_dashboard.items()
+            str(dashboard): pending_for_widgets(own, chosen, widgets)
+            for dashboard, widgets in widgets_by_dashboard.items()
         }
     )
 
@@ -244,24 +269,172 @@ async def submit_owned_hitl_decision(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> HITLDecisionResponse:
-    """Accept, edit, or refuse a pending review of a workflow the caller can open.
+    """Answer a pending review of a workflow the caller can open, or one that names them.
 
-    Deciding resumes the run, which anyone who can open the workflow may run.
+    Deciding resumes the run, which anyone who can open the workflow may run. A review that
+    names other people is a 403.
     """
     hitl_request = await get_decidable_hitl_request(db, request_id, current_user.id)
-    return await _complete_hitl_decision(hitl_request, payload, background_tasks, db)
+    place = payload.place
+    return await _complete_hitl_decision(
+        hitl_request,
+        payload,
+        background_tasks,
+        db,
+        by=DecidedBy(current_user.id, current_user.name),
+        place=DecidedIn(place.kind, place.id or "") if place is not None else DecidedIn("heym"),
+    )
+
+
+def _sources(raw: list[str]) -> list[HitlWidgetFilter]:
+    """The workflows and steps of ``source`` parameters: ``<workflow id>`` or ``<id>:<step id>``."""
+    sources: list[HitlWidgetFilter] = []
+    for value in raw:
+        workflow_id, _, step_id = value.partition(":")
+        try:
+            sources.append(HitlWidgetFilter(uuid.UUID(workflow_id), step_id.strip() or None))
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="source is a workflow id, or a workflow id and a step id with a colon",
+            ) from None
+    return sources
+
+
+def _browser_form(form: WaitingForm) -> WaitingBrowserForm:
+    question = form.question
+    return WaitingBrowserForm(
+        question_id=question.question_id,
+        conversation_id=question.conversation_id,
+        conversation_title=form.conversation.name,
+        run_id=question.run_id,
+        url=question.request.url,
+        button=question.request.button,
+        fields=[BrowserFormField.model_validate(field) for field in question.request.fields],
+        created_at=question.asked_at,
+        expires_at=question.expires_at,
+    )
+
+
+@router.get("/approvals", response_model=ApprovalListResponse)
+async def list_approvals(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    state: Annotated[
+        Literal["waiting", "decided"],
+        Query(alias="status", description="What still waits, or what is closed."),
+    ] = "waiting",
+    source: Annotated[
+        list[str] | None,
+        Query(
+            max_length=MAX_WIDGET_SOURCES,
+            description="Only requests of this workflow, or of one step: `<workflow id>:<step id>`.",
+        ),
+    ] = None,
+    include_others: Annotated[
+        bool,
+        Query(
+            description="With `waiting`: also the requests that name somebody else, "
+            "with `can_decide` false."
+        ),
+    ] = False,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ApprovalListResponse:
+    """What waits for the caller, or what was decided, from every workflow they can answer for.
+
+    Waiting requests come with the next deadline first, closed ones latest first. An
+    administrator gets their own list, not the whole instance. Forms the caller's browser runs
+    wait with are in `browser_forms`, unless `source` asks for workflows.
+    """
+    sources = _sources(source or [])
+    if state == "decided":
+        total, reviews = await decided_reviews(
+            db, current_user.id, sources=sources, limit=limit, offset=offset
+        )
+        forms: list[WaitingForm] = []
+    else:
+        total, reviews = await waiting_reviews(
+            db,
+            current_user.id,
+            sources=sources,
+            include_others=include_others,
+            limit=limit,
+            offset=offset,
+        )
+        forms = await waiting_forms(db, current_user.id) if not sources and offset == 0 else []
+    return ApprovalListResponse(
+        total=total,
+        items=[ApprovalItem.model_validate(review) for review in reviews],
+        browser_forms=[_browser_form(form) for form in forms],
+    )
+
+
+@router.get("/approvals/count", response_model=ApprovalCountResponse)
+async def count_approvals(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ApprovalCountResponse:
+    """How much waits for the caller: the number of the list above, browser forms included."""
+    return ApprovalCountResponse.model_validate(await count_waiting(db, current_user.id))
+
+
+@router.get("/approvals/{request_id}", response_model=ApprovalItem)
+async def get_approval(
+    request_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ApprovalItem:
+    """One request the caller may read, also after it closed: who decided, where, and what."""
+    review = await one_review(db, current_user.id, request_id)
+    if review is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Review request not found"
+        )
+    return ApprovalItem.model_validate(review)
+
+
+@router.post(
+    "/approvals/{request_id}/ask-again",
+    response_model=ApprovalItem,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def ask_approval_again(
+    request_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ApprovalItem:
+    """Ask once more what nobody answered in time; the run waits as long as the first time.
+
+    For people who can open the workflow. The run of a board card is started from its card.
+    """
+    review = await one_review(db, current_user.id, request_id)
+    if review is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Review request not found"
+        )
+    if not review.can_ask_again or not await ask_again(db, request_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="This request cannot be asked again"
+        )
+    background_tasks.add_task(announce_again, request_id)
+    return ApprovalItem.model_validate(await one_review(db, current_user.id, request_id))
 
 
 @router.get("/{token}", response_model=HITLPublicResponse)
 async def get_hitl_request(
     token: str,
     db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(get_current_user_optional),
 ) -> HITLPublicResponse:
+    """What a review link asks. A request that names people needs one of them signed in."""
     hitl_request = await get_hitl_request_by_token(db, token)
     if hitl_request is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Review request not found"
         )
+    await ensure_may_decide(db, hitl_request, current_user.id if current_user else None)
     ensure_hitl_request_is_viewable(hitl_request)
 
     return HITLPublicResponse(
@@ -277,6 +450,7 @@ async def get_hitl_request(
         resolved_output=hitl_request.resolved_output or {},
         expires_at=hitl_request.expires_at,
         resolved_at=hitl_request.resolved_at,
+        question=ReviewQuestionItem.model_validate(question_of(hitl_request)),
     )
 
 
@@ -290,11 +464,21 @@ async def submit_hitl_decision(
     payload: HITLDecisionRequest,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(get_current_user_optional),
 ) -> HITLDecisionResponse:
+    """Answer through a review link. The link alone is not enough when the request names people."""
     hitl_request = await get_hitl_request_by_token(db, token)
     if hitl_request is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Review request not found"
         )
 
-    return await _complete_hitl_decision(hitl_request, payload, background_tasks, db)
+    await ensure_may_decide(db, hitl_request, current_user.id if current_user else None)
+    return await _complete_hitl_decision(
+        hitl_request,
+        payload,
+        background_tasks,
+        db,
+        by=DecidedBy(current_user.id, current_user.name) if current_user else DecidedBy(),
+        place=DecidedIn(BY_LINK),
+    )

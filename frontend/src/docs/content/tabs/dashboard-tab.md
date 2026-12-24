@@ -31,7 +31,7 @@ A widget is a single chart on the grid. Supported chart types:
 - **Bar gauge** (one horizontal gauge per row with a red→green gradient and a value, e.g. free disk space)
 - **Text** (a markdown message, e.g. a status note like "Last execution at 19:47"; supports [interactive checkboxes](../nodes/chart-output-node.md#interactive-task-lists) when the markdown is static, and [explicit numbered lists](../nodes/chart-output-node.md#numbered-lists) for custom or descending numbering)
 - **HTML** (your own HTML, CSS and JavaScript in a sandboxed frame. Use the [Action output](../nodes/chart-output-node.md#action-output) to send a button click and JSON data to the workflow and update the card with the result.)
-- **HITL** (your pending human reviews. The header shows `1/n pending`. The workflow name opens that run on the canvas. **Approve**, **Request changes**, and **Reject** resolve it. The history icon beside the widget title opens that run in the history dialog on this page. The widget does not use upstream rows, and each person sees their own queue. It can show one workflow's reviews instead, for everyone who can open that workflow; see [HITL widgets](#hitl-widgets))
+- **HITL** (your pending human reviews. The header shows `1/n pending`. The workflow name opens that run on the canvas. **Approve**, **Request changes**, **Edit** and **Reject** decide it; a question with answers or fields shows those instead. The history icon beside the widget title opens that run in the history dialog on this page. The widget does not use upstream rows, and each person sees their own queue. It can show one workflow's reviews instead, for everyone who can open that workflow; see [HITL widgets](#hitl-widgets))
 
 Besides charts, a **Run a workflow** widget runs one of your workflows from the dashboard: on a dropped file, with its input fields, or with a Run button; see [Run widgets](#run-widgets).
 
@@ -54,13 +54,14 @@ placed below the original and labeled with **(Copy)** so you can edit it indepen
 
 A new HITL widget shows every review waiting in your own queue. To show only one workflow's, open the widget's **Settings**:
 
-1. Under **Workflow**, pick the workflow. The list holds the workflows you can open, yours or shared with you or your team, that have a step waiting for a person: an Agent with human review, or a Slack approval, buttons or form step. The icon beside it opens that workflow in a new tab.
-2. If the workflow has one such step, it is picked with it. If it has several, **Select agent** lists them by node name, with **All agents** first; Slack steps are marked **(Slack)**.
+1. Under **Workflow**, pick the workflow. The list holds the workflows you can open, yours or shared with you or your team, that have a step waiting for a person: an Agent with human review, an [Approval](../nodes/approval-node.md) node, or a Slack approval, buttons or form step. The icon beside it opens that workflow in a new tab.
+2. If the workflow has one such step, it is picked with it. If it has several, **Select agent** lists them by node name, with **All agents** first; Approval and Slack steps are marked **(Approval)** and **(Slack)**.
 3. Save. The header's `1/n pending` counts only those reviews. Pick **All workflows** to show your own queue again.
 
-The same choice is on the canvas, in the Chart Output node's properties. **Fine-tune with AI** can make it ("show only the invoice approvals"), and so can describing a new widget that names the workflow. Every change is a workflow edit, so it appears in Edit History.
+The same choice is on the canvas, in the Chart Output node's properties. **Fine-tune with AI** can make it ("show only the invoice approvals"), also for several workflows or steps at once, and so can describing a new widget that names the workflow. Every change is a workflow edit, so it appears in Edit History.
 
-- **Who sees the reviews.** A widget filtered on a workflow shows that workflow's reviews to everyone who can open the workflow, and they can approve, request changes or reject from it, as they could run the workflow. An unfiltered widget shows each person their own queue.
+- **Who sees the reviews.** A widget filtered on a workflow shows that workflow's reviews to everyone who can open the workflow, and they can approve, request changes or reject from it, as they could run the workflow. When a step names who decides, everybody else sees these names instead of the buttons. An unfiltered widget shows each person their own queue.
+- **What the buttons do.** **Request changes** sends the text back with a note: the agent or the AI node writes it again, and the new version waits here. **Edit** lets you correct the text yourself and approve your own version.
 - **Who sees the widget.** Someone who cannot open the chosen workflow does not see the widget at all, even on a dashboard shared with them. When the dashboard's owner loses access to it, or it is deleted, the owner sees "You no longer have access to the workflow this widget shows" and can pick another one in **Settings**.
 - **Only reachable choices.** A workflow you cannot open is refused when the widget is saved, whether from Settings, the canvas or the AI.
 

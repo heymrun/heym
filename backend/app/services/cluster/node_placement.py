@@ -24,6 +24,7 @@ _ANY = Placement.ANYWHERE
 # in tests/test_cluster_node_placement.py fails the build if one is missing.
 NODE_PLACEMENT: dict[str, Placement] = {
     "agent": _ANY,  # narrowed to MAIN_ONLY by _agent_placement when skills are attached
+    "approval": _ANY,  # reads file names from the database, never a file
     "bigquery": _ANY,
     "chartOutput": _ANY,
     "clickhouse": _ANY,

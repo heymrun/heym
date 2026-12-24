@@ -1,4 +1,4 @@
-import { computed, ref, type ComputedRef, type Ref } from "vue";
+import { computed, ref, watch, type ComputedRef, type Ref } from "vue";
 
 import type {
   DashboardSummary,
@@ -61,6 +61,13 @@ export function useWidgetSettingsForm(
   const isTable = computed<boolean>(() => options.widget.chart_type === "table");
   const isHitl = computed<boolean>(() => options.widget.chart_type === "hitl");
   const hitlFilter = ref<HitlFilter | null>(options.widget.hitl_filter ?? null);
+  // Of several sources the form shows the first; a pick replaces them all, that one included.
+  let replacesSources = false;
+  if ((options.widget.hitl_sources?.length ?? 0) > 1) {
+    watch(hitlFilter, () => {
+      replacesSources = true;
+    });
+  }
   const saving = ref(false);
   const saveError = ref<string | null>(null);
   const linkDashboardId = ref<string | undefined>(options.widget.link_dashboard_id ?? undefined);
@@ -106,7 +113,8 @@ export function useWidgetSettingsForm(
 
   // Sent only when it changed, so an editor who cannot see the chosen workflow can save the rest.
   function hitlUpdate(): WidgetUpdateRequest {
-    if (!isHitl.value || sameFilter(hitlFilter.value, options.widget.hitl_filter ?? null)) return {};
+    const isSame = sameFilter(hitlFilter.value, options.widget.hitl_filter ?? null);
+    if (!isHitl.value || (isSame && !replacesSources)) return {};
     return { hitl_filter: hitlFilter.value };
   }
 

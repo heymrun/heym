@@ -18,7 +18,11 @@ import Select from "@/components/ui/Select.vue";
 import { responseDetail } from "@/lib/responseDetail";
 import { hitlApi } from "@/services/api";
 
-const props = defineProps<{ modelValue: HitlFilter | null }>();
+const props = defineProps<{
+  /** The chosen source; the first one when the widget shows several. */
+  modelValue: HitlFilter | null;
+  sourceCount?: number;
+}>();
 
 const emit = defineEmits<{
   (e: "update:modelValue", value: HitlFilter | null): void;
@@ -98,6 +102,14 @@ onMounted(async () => {
       class="text-xs text-destructive"
     >
       {{ loadError }}
+    </p>
+    <p
+      v-if="sourceCount && sourceCount > 1"
+      class="text-xs text-muted-foreground"
+      data-testid="hitl-filter-several"
+    >
+      This widget shows reviews from {{ sourceCount }} sources; the first one is above. Another
+      choice here replaces all of them.
     </p>
     <p class="text-xs text-muted-foreground">
       Show reviews from every workflow, or only one. Lists the workflows you can open, yours or

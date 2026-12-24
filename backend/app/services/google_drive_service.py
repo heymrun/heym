@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from app.services.credential_sign_in import note_token_answer
 from app.services.encryption import encrypt_config
 
 _TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -15,6 +16,9 @@ _DRIVE_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
 
 FOLDER_MIME = "application/vnd.google-apps.folder"
 _NATIVE_MIME_PREFIX = "application/vnd.google-apps."
+
+# Large files take a while to reach Google; the other calls keep httpx's default.
+_UPLOAD_TIMEOUT_SECONDS = 180.0
 
 # Drive caps pageSize at 1000.
 _MAX_PAGE_SIZE = 1000
@@ -113,6 +117,7 @@ class GoogleDriveService:
                 "client_secret": self._config["client_secret"],
             },
         )
+        note_token_answer(self._credential_id, self._config["refresh_token"], resp)
         resp.raise_for_status()
         data = resp.json()
         self._config["access_token"] = data["access_token"]
@@ -398,6 +403,35 @@ class GoogleDriveService:
             "operation": "downloadFile",
             **result,
             "content_base64": base64.b64encode(content).decode("ascii"),
+        }
+
+    def upload_file(
+        self, *, name: str, content: bytes, mime_type: str, convert_to: str = ""
+    ) -> dict[str, str]:
+        """Add a file to My Drive; ``convert_to`` turns it into that Google-native type."""
+        started = httpx.post(
+            f"{_DRIVE_UPLOAD_BASE}/files",
+            headers={**self._auth_headers(), "X-Upload-Content-Type": mime_type},
+            params={"uploadType": "resumable", "fields": "id, name, mimeType, webViewLink"},
+            json={"name": name, "mimeType": convert_to or mime_type},
+        )
+        self._raise_for_drive_error(started, name)
+        session_url = started.headers.get("location", "")
+        if not session_url.startswith("https://www.googleapis.com/"):
+            raise ValueError("Google Drive node: Drive did not accept the upload")
+        done = httpx.put(
+            session_url,
+            headers={"Content-Type": mime_type},
+            content=content,
+            timeout=_UPLOAD_TIMEOUT_SECONDS,
+        )
+        self._raise_for_drive_error(done, name)
+        created = done.json()
+        return {
+            "id": str(created.get("id", "")),
+            "name": str(created.get("name", name)),
+            "mime_type": str(created.get("mimeType", "")),
+            "url": str(created.get("webViewLink", "")),
         }
 
     def update_file(

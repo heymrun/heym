@@ -14,6 +14,7 @@ import {
 import type { NodeData, NodeType } from "@/types/workflow";
 
 import PluginIcon from "@/components/Panels/PluginIcon.vue";
+import { APPROVAL_REJECTED_HANDLE } from "@/lib/approvalStep";
 import { hasHeymQuestionOutput } from "@/lib/heymOperations";
 import { isTileFillingIcon, nodeIconColorClass, nodeIcons } from "@/lib/nodeIcons";
 import { cn } from "@/lib/utils";
@@ -61,6 +62,7 @@ const nodeColorMap = {
   telegram: "node-telegram",
   slack: "node-slack",
   slackTrigger: "node-slack",
+  approval: "node-approval",
   discord: "node-discord",
   discordTrigger: "node-discord",
   imapTrigger: "node-email",
@@ -168,8 +170,13 @@ watch(hasChartAction, () => updateNodeInternals([props.id]), { flush: "post" });
 const hasSecondOutput = computed(() => props.type === "condition");
 const hasLoopOutput = computed(() => props.type === "loop");
 const hasMultiOutput = computed(() => props.type === "switch");
+const isApprovalStep = computed(() => !isToolNode.value && props.type === "approval");
 const hasHitlOutput = computed(
-  () => !isToolNode.value && !isSubAgentNode.value && props.type === "agent" && props.data.hitlEnabled === true
+  () => isApprovalStep.value
+    || (!isToolNode.value && !isSubAgentNode.value && props.type === "agent" && props.data.hitlEnabled === true)
+);
+const hitlBadgeClass = computed((): string =>
+  isApprovalStep.value ? "text-node-approval bg-node-approval/12" : "text-node-agent bg-node-agent/12",
 );
 const hasCodexQuestionOutput = computed(
   () => !isToolNode.value && !isSubAgentNode.value && props.type === "codex"
@@ -202,7 +209,7 @@ const hasErrorOutput = computed(() => {
   return props.data.onErrorEnabled === true;
 });
 const specialOutputCount = computed(
-  () => Number(hasHitlOutput.value) + Number(hasQuestionOutput.value) + Number(hasBatchStatusOutput.value) + Number(hasErrorOutput.value),
+  () => Number(isApprovalStep.value) + Number(hasHitlOutput.value) + Number(hasQuestionOutput.value) + Number(hasBatchStatusOutput.value) + Number(hasErrorOutput.value),
 );
 const outputStackPaddingClass = computed(() => {
   if (specialOutputCount.value >= 3) return "pr-32";
@@ -255,6 +262,7 @@ const nodeHeight = computed(() => {
     const extraHeight = Math.max(0, count - 2) * 24;
     return `${baseHeight + extraHeight}px`;
   }
+  if (isApprovalStep.value) return hasErrorOutput.value ? "112px" : "86px";
   return undefined;
 });
 const isRunning = computed(() => props.data.status === "running");
@@ -747,6 +755,18 @@ const hasThrowErrorWarning = computed(() => {
         />
       </div>
       <div
+        v-if="isApprovalStep"
+        class="flex items-center"
+      >
+        <span class="text-[9px] uppercase tracking-[0.16em] text-destructive font-semibold mr-1.5 px-1.5 py-0.5 rounded bg-destructive/10">REJECTED</span>
+        <Handle
+          :id="APPROVAL_REJECTED_HANDLE"
+          type="source"
+          :position="Position.Right"
+          class="!w-3.5 !h-3.5 !relative !transform-none !top-0 !right-0"
+        />
+      </div>
+      <div
         v-if="hasBatchStatusOutput"
         class="flex items-center"
       >
@@ -762,7 +782,10 @@ const hasThrowErrorWarning = computed(() => {
         v-if="hasHitlOutput"
         class="flex items-center"
       >
-        <span class="text-[9px] uppercase tracking-[0.16em] text-node-agent font-semibold mr-1.5 px-1.5 py-0.5 rounded bg-node-agent/12">HITL</span>
+        <span
+          class="text-[9px] uppercase tracking-[0.16em] font-semibold mr-1.5 px-1.5 py-0.5 rounded"
+          :class="hitlBadgeClass"
+        >HITL</span>
         <Handle
           id="hitl"
           type="source"

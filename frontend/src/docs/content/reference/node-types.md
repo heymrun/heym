@@ -44,6 +44,7 @@ See [Triggers](./triggers.md) for all entry points.
 | [Switch](../nodes/switch-node.md) | Route by matching a value to cases | 1 | n |
 | [Merge](../nodes/merge-node.md) | Wait for multiple inputs and merge | n | 1 |
 | [Loop](../nodes/loop-node.md) | Iterate over an array | 1 | 2 (loop/done) |
+| [Approval](../nodes/approval-node.md) | Ask a person to approve, pick an answer or fill in a form, and wait | 1 | 3 (output/rejected/hitl) |
 
 ## Data Nodes
 
@@ -125,7 +126,7 @@ it maps to one of these two node types.
 - [Agent Node](../nodes/agent-node.md) – Detailed reference for the AI Agent node
 - [Agent Architecture](./agent-architecture.md) – Sub-agents, orchestrator, skills, MCP, tool calling
 - [Agent Persistent Memory](./agent-persistent-memory.md) – Per-node knowledge graph, sharing, and background extraction
-- [Human-in-the-Loop](./human-in-the-loop.md) – Pause agent output for human approval
+- [Human-in-the-Loop](./human-in-the-loop.md) – Pause a run until a person decides
 - [Expression DSL](./expression-dsl.md) – Referencing data in node config
 - [Expression Evaluation Dialog](./expression-evaluation-dialog.md) – Expandable editor with live backend preview
 - [File Upload Trigger](../nodes/file-upload-trigger-node.md) – Accept large multipart uploads through single-use links

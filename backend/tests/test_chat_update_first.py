@@ -253,7 +253,9 @@ class SameNameFileTests(unittest.TestCase):
             self.assertGreater(row.created_at, saved_at)
             self.assertEqual([t.token for t in row.access_tokens], [token])
             folder = (self.root / row.storage_path).parent
-        self.assertEqual([path.name for path in folder.iterdir()], ["report.pdf"])
+        self.assertEqual(
+            {path.name for path in folder.iterdir()}, {"report.pdf", f".{first['id']}.previous"}
+        )
 
     def test_only_this_conversations_own_files_are_replaced(self) -> None:
         first = self._store(b"one")[0]

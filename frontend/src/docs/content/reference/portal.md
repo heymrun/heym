@@ -38,7 +38,7 @@ When the workflow has a [concurrency limit](./webhooks.md#concurrency-limit-and-
 
 ## HITL in Portal Runs
 
-If a portal workflow reaches an [Agent Node](../nodes/agent-node.md) with [Human-in-the-Loop](./human-in-the-loop.md) enabled, the portal response shows a review link instead of appearing empty.
+If a portal workflow reaches an [Approval](../nodes/approval-node.md) node or an [Agent Node](../nodes/agent-node.md) with [Human-in-the-Loop](./human-in-the-loop.md) enabled, the portal response shows a review link instead of appearing empty.
 
 - The workflow execution status becomes `pending`
 - The portal chat displays the review URL

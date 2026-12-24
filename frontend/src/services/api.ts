@@ -84,7 +84,6 @@ import type {
   FolderTree,
   FolderWithContents,
   HITLDecisionPayload,
-  HITLInbox,
   HITLReview,
   HistoryListResponse,
   InputField,
@@ -174,6 +173,7 @@ import type {
   DashboardWidget,
   FileRunSlot,
   HitlFilter,
+  HitlQueue,
   HitlSource,
   RecordFormat,
   WidgetRunResult,
@@ -184,6 +184,7 @@ import type {
 } from "@/types/dashboard";
 import type { FileRunResult } from "@/types/quickDrawer";
 import type { RagIngestJobList } from "@/types/ragIngest";
+import type { ApprovalItem } from "@/types/review";
 import type {
   BoardCard,
   BoardColumn,
@@ -224,6 +225,7 @@ import type {
 import { decisionBody, parseBrowserEvent } from "@/lib/chatBrowser";
 import { parseChatWidgetChange } from "@/lib/chatWidgetChange";
 import { parseEvalSuiteSaved } from "@/lib/evalSuitePreview";
+import { widgetItem } from "@/lib/reviewQuestion";
 import { postResultStream } from "@/services/resultStream";
 
 const API_URL = import.meta.env.VITE_API_URL || "";
@@ -3455,10 +3457,22 @@ export const hitlApi = {
     return response.data;
   },
 
-  inbox: async (filter?: HitlFilter | null): Promise<HITLInbox> => {
+  /** What waits: the user's own queue without `sources`, else the reviews of those. */
+  inbox: async (sources: readonly HitlFilter[]): Promise<HitlQueue> => {
+    if (sources.length > 1) {
+      const params = new URLSearchParams({ include_others: "true" });
+      for (const { workflow_id, node_id } of sources) {
+        params.append("source", node_id ? `${workflow_id}:${node_id}` : workflow_id);
+      }
+      const response = await api.get<{ total: number; items: ApprovalItem[] }>("/hitl/approvals", {
+        params,
+      });
+      return { pending_total: response.data.total, items: response.data.items.map(widgetItem) };
+    }
+    const [only] = sources;
     // axios leaves out undefined params, so an unfiltered inbox sends none.
-    const params = { workflow_id: filter?.workflow_id, node_id: filter?.node_id ?? undefined };
-    const response = await api.get<HITLInbox>("/hitl/inbox", { params });
+    const params = { workflow_id: only?.workflow_id, node_id: only?.node_id ?? undefined };
+    const response = await api.get<HitlQueue>("/hitl/inbox", { params });
     return response.data;
   },
 

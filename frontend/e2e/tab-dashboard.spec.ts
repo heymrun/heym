@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { heymClientHeaders } from "../src/constants/httpIdentity";
+import { E2E_ADMIN } from "./auth-fixtures";
 import {
   clearDashboardWidgets,
   createDashboardWidget,
@@ -8,6 +10,7 @@ import {
   deleteWorkflow,
   expectOk,
   prepareAuthenticatedPage,
+  waitForHistoryEntry,
 } from "./support";
 
 // These tests share one account's dashboard and assert on its global empty
@@ -160,6 +163,64 @@ test("narrows a HITL widget to one workflow's reviews from Settings", async ({ p
     }
     await deleteWorkflow(page, invoices.id);
     await deleteWorkflow(page, hiring.id);
+  }
+});
+
+test("answers one of two steps' questions in a HITL widget and leaves the other to its person", async ({ page }) => {
+  await clearDashboardWidgets(page);
+  const stamp = Date.now();
+  const asking = (data: Record<string, unknown>): Record<string, unknown>[] => [
+    { id: "ask", type: "approval", position: { x: 0, y: 0 }, data: { label: "ask", ...data } },
+  ];
+  const supplier = await createWorkflow(page, `E2E Supplier ${stamp}`, asking({
+    message: "Who delivers order 42?",
+    approvalKind: "choice",
+    approvalOptions: [{ label: "Northwind", value: "north" }, { label: "Contoso", value: "contoso" }],
+  }));
+  const refund = await createWorkflow(page, `E2E Refund ${stamp}`, asking({
+    message: "Refund 640 EUR?",
+    approvalDeciders: E2E_ADMIN.email,
+  }));
+  const widget = await createDashboardWidget(page, `E2E Questions ${stamp}`, "hitl");
+
+  try {
+    await expectOk(await page.request.patch(`/api/dashboards/widgets/${widget.id}`, {
+      data: { hitl_sources: [{ workflow_id: supplier.id }, { workflow_id: refund.id }] },
+    }));
+    for (const workflow of [supplier, refund]) {
+      await expectOk(await page.request.post(`/api/workflows/${workflow.id}/execute`, {
+        data: {},
+        headers: heymClientHeaders,
+      }));
+    }
+
+    await page.goto("/?tab=dashboard");
+    await expect(page.getByText("1/2 pending")).toBeVisible();
+    await expect(page.getByText("Who delivers order 42?")).toBeVisible();
+    await page.getByRole("button", { name: "Contoso" }).click();
+
+    await expect(page.getByText("1/1 pending")).toBeVisible();
+    await expect(page.getByText("Refund 640 EUR?")).toBeVisible();
+    await expect(page.getByText("Instance Admin decides this.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
+
+    const runId = await waitForHistoryEntry(page, supplier.id);
+    await expect.poll(async () => {
+      const run = await page.request.get(`/api/workflows/${supplier.id}/history/${runId}`);
+      return ((await run.json()) as { outputs: { ask?: { choice?: unknown } } }).outputs.ask?.choice;
+    }).toEqual({ label: "Contoso", value: "contoso" });
+
+    // Settings say that the widget has more sources than the form can show.
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page.getByTestId("hitl-filter-several")).toBeVisible();
+    const waiting = await waitForHistoryEntry(page, refund.id);
+    await expectOk(
+      await page.request.post(`/api/workflows/${refund.id}/executions/${waiting}/cancel`),
+    );
+  } finally {
+    await deleteDashboardWidget(page, widget.id);
+    await deleteWorkflow(page, supplier.id);
+    await deleteWorkflow(page, refund.id);
   }
 });
 

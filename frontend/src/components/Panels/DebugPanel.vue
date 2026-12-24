@@ -2,11 +2,10 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useMediaQuery } from "@vueuse/core";
 import { useVueFlow } from "@vue-flow/core";
-import axios from "axios";
 import DOMPurify from "dompurify";
 import { jsonrepair } from "jsonrepair";
 import { marked } from "marked";
-import { AlertCircle, Bot, CheckCircle2, ChevronDown, ChevronUp, ChevronsUp, Clock, Copy, Download, ExternalLink, GripHorizontal, LayoutGrid, Loader2, LocateFixed, Maximize2, Mic, MicOff, Minimize2, Paperclip, Pencil, RefreshCcw, RotateCcw, Send, Sparkles, Square, Terminal, Timer, Trash2, Upload, X } from "lucide-vue-next";
+import { AlertCircle, Bot, CheckCircle2, ChevronDown, ChevronUp, ChevronsUp, Clock, Copy, Download, ExternalLink, GripHorizontal, LayoutGrid, Loader2, LocateFixed, Maximize2, Mic, MicOff, Minimize2, Paperclip, RefreshCcw, RotateCcw, Send, Sparkles, Square, Terminal, Timer, Trash2, Upload, X } from "lucide-vue-next";
 
 import type { FileAttachmentPayload } from "@/types/chat";
 import type { CredentialListItem, LLMModel } from "@/types/credential";
@@ -44,6 +43,8 @@ import {
   stripClarifyBlock,
 } from "@/utils/parseClarify";
 import ExecutionTimeline from "@/components/Panels/ExecutionTimeline.vue";
+import PendingReviewCard from "@/components/Panels/PendingReviewCard.vue";
+import ReviewHistoryList from "@/components/Reviews/ReviewHistoryList.vue";
 import NodeEditFocusCard from "@/features/assistant-node-edit/components/NodeEditFocusCard.vue";
 import { followedSignals, localFollowSignals } from "@/features/collab/followSignals";
 import { useAssistantMirror } from "@/features/collab/useAssistantMirror";
@@ -92,11 +93,12 @@ import {
 } from "@/lib/executionImages";
 import { looksLikeMarkdown } from "@/lib/markdown";
 import { convertMarkdownTables } from "@/lib/markdownTables";
+import { pendingReviewOf, reviewHistoryOf } from "@/lib/reviewHistory";
 import { NODE_DOC_SLUGS } from "@/lib/nodeDocSlugs";
 import { cn, formatFileSize } from "@/lib/utils";
 import { buildMeasuredNodeSizeMap, getWorkflowNodeLayoutSize } from "@/lib/workflowLayout";
 import { normalizeWorkflowEdges } from "@/lib/workflowEdges";
-import { aiApi, codexFollowupApi, credentialsApi, dataTablesApi, hitlApi, workflowApi } from "@/services/api";
+import { aiApi, codexFollowupApi, credentialsApi, dataTablesApi, workflowApi } from "@/services/api";
 import { onDismissOverlays } from "@/composables/useOverlayBackHandler";
 import { useAiAssistantPanelFrame } from "@/composables/useAiAssistantPanelFrame";
 import { useAssistantInputResize } from "@/composables/useAssistantInputResize";
@@ -423,10 +425,10 @@ const displayResults = computed(() => {
       const occurrence = (seenCounts.get(r.node_id) || 0) + 1;
       seenCounts.set(r.node_id, occurrence);
       const rawOutput = r.output;
-      const pendingPayload = getHitlPendingPayload(rawOutput);
-      const resolvedPayload = getHitlResolvedPayload(rawOutput);
+      const pendingReview = pendingReviewOf(rawOutput);
+      const reviewHistory = pendingReview ? [] : reviewHistoryOf(rawOutput);
       const requestId =
-        pendingPayload?.requestId ||
+        pendingReview?.requestId ||
         (typeof (rawOutput as Record<string, unknown> | undefined)?.requestId === "string"
           ? String((rawOutput as Record<string, unknown>).requestId)
           : undefined);
@@ -434,10 +436,11 @@ const displayResults = computed(() => {
         ...r,
         output: maskImageDataForDisplay(r.output),
         rawOutput,
+        pendingReview,
+        reviewHistory,
         occurrence,
         displayKey:
-          requestId ||
-          `${r.node_id}-${r.status}-${r.execution_time_ms}-${resolvedPayload?.decision || "none"}-${index}`,
+          requestId || `${r.node_id}-${r.status}-${r.execution_time_ms}-${reviewHistory.length}-${index}`,
       };
     });
 });
@@ -849,85 +852,6 @@ function renderExecutionMarkdown(content: string): string {
   return DOMPurify.sanitize(html);
 }
 
-interface HITLPendingPayload {
-  summary: string;
-  draftText: string;
-  reviewUrl: string;
-  requestId: string;
-  shareText?: string;
-  shareMarkdown?: string;
-  hitlHistory?: HITLResolvedPayload[];
-}
-
-function getHitlPendingPayload(output: unknown): HITLPendingPayload | null {
-  const o = output as Record<string, unknown> | undefined;
-  if (!o || o.decision !== null) return null;
-  if (
-    typeof o.summary !== "string" ||
-    typeof o.draftText !== "string" ||
-    typeof o.reviewUrl !== "string" ||
-    typeof o.requestId !== "string"
-  ) {
-    return null;
-  }
-  return {
-    summary: o.summary,
-    draftText: o.draftText,
-    reviewUrl: o.reviewUrl,
-    requestId: o.requestId,
-    shareText: typeof o.shareText === "string" ? o.shareText : undefined,
-    shareMarkdown: typeof o.shareMarkdown === "string" ? o.shareMarkdown : undefined,
-    hitlHistory: getHitlHistory(o),
-  };
-}
-
-function trimDuplicatedPrefix(value: string, prefix: string): string {
-  let text = value.trimStart();
-  const duplicatePrefix = prefix.trim();
-  if (!text || !duplicatePrefix) return text;
-
-  while (text.startsWith(duplicatePrefix)) {
-    text = text.slice(duplicatePrefix.length).replace(/^[\s:.-]+/, "").trimStart();
-  }
-
-  return text;
-}
-
-function normalizeDuplicateLineKey(value: string): string {
-  return value
-    .trim()
-    .replace(/[.!?。！？]+$/g, "")
-    .replace(/\s+/g, " ")
-    .toLocaleLowerCase();
-}
-
-function removeConsecutiveDuplicateLines(value: string): string {
-  const lines = value.split(/\r?\n/);
-  const dedupedLines: string[] = [];
-  let previousNonEmptyKey = "";
-
-  for (const line of lines) {
-    const key = normalizeDuplicateLineKey(line);
-    if (key && key === previousNonEmptyKey) {
-      continue;
-    }
-    dedupedLines.push(line);
-    if (key) {
-      previousNonEmptyKey = key;
-    }
-  }
-
-  return dedupedLines.join("\n").trim();
-}
-
-function getDedupedReviewText(value: string, summary?: string): string {
-  return removeConsecutiveDuplicateLines(trimDuplicatedPrefix(value, summary || ""));
-}
-
-function getHitlDisplayDraftText(payload: HITLPendingPayload): string {
-  return getDedupedReviewText(payload.draftText, payload.summary);
-}
-
 interface CodexPendingPayload {
   summary: string;
   question: string;
@@ -1006,13 +930,6 @@ async function submitCodexAnswer(payload: CodexPendingPayload): Promise<void> {
   }
 }
 
-function shouldShowGenericResultOutput(rawOutput: unknown): boolean {
-  return (
-    !getHitlPendingPayload(rawOutput) &&
-    getHitlHistory(rawOutput).length === 0 &&
-    !getCodexPendingPayload(rawOutput)
-  );
-}
 
 const resultViewModes = ref<Record<string, "markdown" | "tree" | "plain">>({});
 
@@ -1086,158 +1003,6 @@ function setResultViewMode(displayKey: string, mode: ResultViewMode): void {
   resultViewModes.value = { ...resultViewModes.value, [displayKey]: mode };
 }
 
-interface HITLResolvedPayload {
-  decision: "accepted" | "edited" | "refused";
-  summary?: string;
-  reviewText?: string;
-  originalDraft?: string;
-  editedText?: string;
-  refusalReason?: string;
-  approvedMarkdown?: string;
-  requestId?: string;
-}
-
-function normalizeHitlResolvedPayload(output: unknown): HITLResolvedPayload | null {
-  const o = output as Record<string, unknown> | undefined;
-  if (!o || typeof o.decision !== "string") return null;
-  if (!["accepted", "edited", "refused"].includes(o.decision)) return null;
-  return {
-    decision: o.decision as HITLResolvedPayload["decision"],
-    summary: typeof o.summary === "string" ? o.summary : undefined,
-    reviewText: typeof o.reviewText === "string" ? o.reviewText : undefined,
-    originalDraft: typeof o.originalDraft === "string" ? o.originalDraft : undefined,
-    editedText: typeof o.editedText === "string" ? o.editedText : undefined,
-    refusalReason: typeof o.refusalReason === "string" ? o.refusalReason : undefined,
-    approvedMarkdown:
-      typeof o.approvedMarkdown === "string" ? o.approvedMarkdown : undefined,
-    requestId: typeof o.requestId === "string" ? o.requestId : undefined,
-  };
-}
-
-function getHitlResolvedPayload(output: unknown): HITLResolvedPayload | null {
-  return normalizeHitlResolvedPayload(output);
-}
-
-function getHitlHistory(output: unknown): HITLResolvedPayload[] {
-  const o = output as Record<string, unknown> | undefined;
-  const rawHistory = o?.hitlHistory;
-  if (Array.isArray(rawHistory)) {
-    return rawHistory
-      .map(entry => normalizeHitlResolvedPayload(entry))
-      .filter((entry): entry is HITLResolvedPayload => entry !== null);
-  }
-  const single = normalizeHitlResolvedPayload(output);
-  return single ? [single] : [];
-}
-
-function getHitlDecisionLabel(decision: HITLResolvedPayload["decision"]): string {
-  switch (decision) {
-    case "accepted":
-      return "Accepted";
-    case "edited":
-      return "Edited";
-    case "refused":
-      return "Refused";
-  }
-}
-
-function getHitlDecisionText(payload: HITLResolvedPayload): string | null {
-  let text: string | null = null;
-  if (payload.decision === "edited") {
-    text = payload.editedText || payload.reviewText || payload.approvedMarkdown || null;
-  } else if (payload.decision === "accepted") {
-    text = payload.reviewText || payload.approvedMarkdown || payload.originalDraft || null;
-  } else {
-    text = payload.refusalReason || payload.reviewText || null;
-  }
-
-  const dedupedText = getDedupedReviewText(text || "", payload.summary);
-  return dedupedText || null;
-}
-
-const hitlSubmittingRequestId = ref<string | null>(null);
-const hitlSubmittingAction = ref<"accept" | "edit" | "refuse" | null>(null);
-const hitlSubmittedRequestIds = ref<Set<string>>(new Set());
-const hitlEditRequestId = ref<string | null>(null);
-const hitlEditTextByRequestId = ref<Record<string, string>>({});
-const hitlErrorByRequestId = ref<Record<string, string>>({});
-
-function getHitlReviewToken(reviewUrl: string): string | null {
-  try {
-    const url = new URL(reviewUrl, window.location.origin);
-    const parts = url.pathname.split("/").filter(Boolean);
-    const reviewIndex = parts.indexOf("review");
-    if (reviewIndex < 0 || reviewIndex + 1 >= parts.length) {
-      return null;
-    }
-    return parts[reviewIndex + 1] || null;
-  } catch {
-    return null;
-  }
-}
-
-function setHitlError(requestId: string, message: string | null): void {
-  const next = { ...hitlErrorByRequestId.value };
-  if (message) {
-    next[requestId] = message;
-  } else {
-    delete next[requestId];
-  }
-  hitlErrorByRequestId.value = next;
-}
-
-function getHitlError(requestId: string): string | null {
-  return hitlErrorByRequestId.value[requestId] || null;
-}
-
-function isHitlSubmitting(requestId: string): boolean {
-  return hitlSubmittingRequestId.value === requestId;
-}
-
-function isHitlSubmittingAction(
-  requestId: string,
-  action: "accept" | "edit" | "refuse",
-): boolean {
-  return hitlSubmittingRequestId.value === requestId && hitlSubmittingAction.value === action;
-}
-
-function isHitlSubmitted(requestId: string): boolean {
-  return hitlSubmittedRequestIds.value.has(requestId);
-}
-
-function openHitlEdit(payload: HITLPendingPayload): void {
-  setHitlError(payload.requestId, null);
-  hitlEditTextByRequestId.value = {
-    ...hitlEditTextByRequestId.value,
-    [payload.requestId]:
-      hitlEditTextByRequestId.value[payload.requestId] ?? payload.draftText,
-  };
-  hitlEditRequestId.value = payload.requestId;
-}
-
-function cancelHitlEdit(requestId: string): void {
-  if (hitlEditRequestId.value === requestId) {
-    hitlEditRequestId.value = null;
-  }
-}
-
-function getHitlEditText(requestId: string, fallback: string): string {
-  return hitlEditTextByRequestId.value[requestId] ?? fallback;
-}
-
-function setHitlEditText(requestId: string, value: string): void {
-  hitlEditTextByRequestId.value = {
-    ...hitlEditTextByRequestId.value,
-    [requestId]: value,
-  };
-}
-
-function addSubmittedHitlRequest(requestId: string): void {
-  const next = new Set(hitlSubmittedRequestIds.value);
-  next.add(requestId);
-  hitlSubmittedRequestIds.value = next;
-}
-
 async function refreshCurrentExecutionHistory(): Promise<void> {
   const historyId = executionResult.value?.execution_history_id;
   if (!historyId) return;
@@ -1245,60 +1010,6 @@ async function refreshCurrentExecutionHistory(): Promise<void> {
   const entry = await workflowStore.fetchExecutionHistoryEntry(historyId, true);
   if (entry) {
     workflowStore.applyExecutionHistoryEntry(entry);
-  }
-}
-
-function getHitlSubmitError(error: unknown): string {
-  if (axios.isAxiosError<{ detail?: string }>(error)) {
-    return error.response?.data?.detail || "Failed to submit human review decision.";
-  }
-  return "Failed to submit human review decision.";
-}
-
-async function submitHitlDecision(
-  payload: HITLPendingPayload,
-  action: "accept" | "edit" | "refuse",
-): Promise<void> {
-  if (hitlSubmittingRequestId.value || isHitlSubmitted(payload.requestId)) return;
-
-  const token = getHitlReviewToken(payload.reviewUrl);
-  if (!token) {
-    setHitlError(payload.requestId, "Review link is not available yet.");
-    return;
-  }
-
-  const editedText = getHitlEditText(payload.requestId, payload.draftText).trim();
-  if (action === "edit" && !editedText) {
-    setHitlError(payload.requestId, "Edited text is required.");
-    return;
-  }
-
-  hitlSubmittingRequestId.value = payload.requestId;
-  hitlSubmittingAction.value = action;
-  setHitlError(payload.requestId, null);
-
-  try {
-    await hitlApi.decide(token, {
-      action,
-      edited_text: action === "edit" ? editedText : undefined,
-    });
-    addSubmittedHitlRequest(payload.requestId);
-    if (hitlEditRequestId.value === payload.requestId) {
-      hitlEditRequestId.value = null;
-    }
-    localStorage.setItem(
-      "heym-hitl-resolution",
-      JSON.stringify({
-        requestId: payload.requestId,
-        at: Date.now(),
-      }),
-    );
-    await refreshCurrentExecutionHistory();
-  } catch (error: unknown) {
-    setHitlError(payload.requestId, getHitlSubmitError(error));
-  } finally {
-    hitlSubmittingRequestId.value = null;
-    hitlSubmittingAction.value = null;
   }
 }
 
@@ -2515,6 +2226,7 @@ function tidyUpNodes(): void {
         if (handle === "batchStatus") return 1;
         if (handle === "true") return 0;
         if (handle === "false") return 1;
+        if (handle === "rejected") return 1;
         if (handle === "hitl" || handle === "question") return 1;
         if (handle === "error") return 2;
         if (handle === "loop") return 0;
@@ -3563,192 +3275,19 @@ function renderContent(content: string): string {
                   Answer submitted. Codex is resuming.
                 </div>
               </div>
-              <div
-                v-if="getHitlPendingPayload(result.rawOutput)"
-                class="mt-2 rounded border border-amber-500/30 bg-amber-500/10 p-3 text-xs"
-              >
-                <div class="font-medium text-amber-600 dark:text-amber-300">
-                  Waiting for human review
-                </div>
-                <div class="mt-1 whitespace-pre-wrap text-muted-foreground">
-                  {{ getHitlPendingPayload(result.rawOutput)!.summary }}
-                </div>
-                <div
-                  v-if="getHitlDisplayDraftText(getHitlPendingPayload(result.rawOutput)!)"
-                  class="mt-2 line-clamp-4 whitespace-pre-wrap text-muted-foreground"
-                >
-                  {{ getHitlDisplayDraftText(getHitlPendingPayload(result.rawOutput)!) }}
-                </div>
-                <div class="mt-3 flex flex-wrap gap-2">
-                  <Button
-                    v-if="getHitlPendingPayload(result.rawOutput)!.shareMarkdown"
-                    variant="outline"
-                    size="sm"
-                    class="gap-1"
-                    @click="copyText(getHitlPendingPayload(result.rawOutput)!.shareMarkdown!)"
-                  >
-                    <Copy class="h-3.5 w-3.5" />
-                    Copy Share Text
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    class="gap-1"
-                    @click="copyText(getHitlPendingPayload(result.rawOutput)!.reviewUrl)"
-                  >
-                    <Copy class="h-3.5 w-3.5" />
-                    Copy Review Link
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    class="gap-1"
-                    @click="openExternal(getHitlPendingPayload(result.rawOutput)!.reviewUrl)"
-                  >
-                    <ExternalLink class="h-3.5 w-3.5" />
-                    Open Review Page
-                  </Button>
-                </div>
-                <div class="mt-3 flex flex-wrap gap-2 border-t border-amber-500/20 pt-3">
-                  <Button
-                    variant="success"
-                    size="sm"
-                    class="gap-1 border border-emerald-600 bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 hover:text-white"
-                    :loading="isHitlSubmittingAction(getHitlPendingPayload(result.rawOutput)!.requestId, 'accept')"
-                    :disabled="isHitlSubmitting(getHitlPendingPayload(result.rawOutput)!.requestId) || isHitlSubmitted(getHitlPendingPayload(result.rawOutput)!.requestId)"
-                    @click="submitHitlDecision(getHitlPendingPayload(result.rawOutput)!, 'accept')"
-                  >
-                    <CheckCircle2 class="h-3.5 w-3.5" />
-                    Accept
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    class="gap-1"
-                    :disabled="isHitlSubmitting(getHitlPendingPayload(result.rawOutput)!.requestId) || isHitlSubmitted(getHitlPendingPayload(result.rawOutput)!.requestId)"
-                    @click="openHitlEdit(getHitlPendingPayload(result.rawOutput)!)"
-                  >
-                    <Pencil class="h-3.5 w-3.5" />
-                    Edit & Continue
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    class="gap-1"
-                    :loading="isHitlSubmittingAction(getHitlPendingPayload(result.rawOutput)!.requestId, 'refuse')"
-                    :disabled="isHitlSubmitting(getHitlPendingPayload(result.rawOutput)!.requestId) || isHitlSubmitted(getHitlPendingPayload(result.rawOutput)!.requestId)"
-                    @click="submitHitlDecision(getHitlPendingPayload(result.rawOutput)!, 'refuse')"
-                  >
-                    <X class="h-3.5 w-3.5" />
-                    Refuse
-                  </Button>
-                </div>
-                <div
-                  v-if="hitlEditRequestId === getHitlPendingPayload(result.rawOutput)!.requestId && !isHitlSubmitted(getHitlPendingPayload(result.rawOutput)!.requestId)"
-                  class="mt-3 space-y-2"
-                >
-                  <Textarea
-                    :model-value="getHitlEditText(getHitlPendingPayload(result.rawOutput)!.requestId, getHitlPendingPayload(result.rawOutput)!.draftText)"
-                    :disabled="isHitlSubmitting(getHitlPendingPayload(result.rawOutput)!.requestId)"
-                    :rows="5"
-                    @update:model-value="setHitlEditText(getHitlPendingPayload(result.rawOutput)!.requestId, $event)"
-                  />
-                  <div class="flex flex-wrap justify-end gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      :disabled="isHitlSubmitting(getHitlPendingPayload(result.rawOutput)!.requestId)"
-                      @click="cancelHitlEdit(getHitlPendingPayload(result.rawOutput)!.requestId)"
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      class="gap-1"
-                      :loading="isHitlSubmittingAction(getHitlPendingPayload(result.rawOutput)!.requestId, 'edit')"
-                      :disabled="isHitlSubmitting(getHitlPendingPayload(result.rawOutput)!.requestId)"
-                      @click="submitHitlDecision(getHitlPendingPayload(result.rawOutput)!, 'edit')"
-                    >
-                      <Send class="h-3.5 w-3.5" />
-                      Continue
-                    </Button>
-                  </div>
-                </div>
-                <div
-                  v-if="isHitlSubmitted(getHitlPendingPayload(result.rawOutput)!.requestId)"
-                  class="mt-3 rounded border border-amber-500/20 bg-background/60 px-3 py-2 text-muted-foreground"
-                >
-                  Decision submitted. Waiting for the workflow to resume...
-                </div>
-                <div
-                  v-if="getHitlError(getHitlPendingPayload(result.rawOutput)!.requestId)"
-                  class="mt-2 text-destructive"
-                >
-                  {{ getHitlError(getHitlPendingPayload(result.rawOutput)!.requestId) }}
-                </div>
-                <div
-                  v-if="getHitlPendingPayload(result.rawOutput)!.hitlHistory?.length"
-                  class="mt-3 space-y-2 border-t border-amber-500/20 pt-3"
-                >
-                  <div class="text-[11px] font-medium uppercase tracking-wide text-amber-700 dark:text-amber-200">
-                    Previous Human Review Decisions
-                  </div>
-                  <div
-                    v-for="(entry, entryIndex) in getHitlPendingPayload(result.rawOutput)!.hitlHistory"
-                    :key="entry.requestId || `${result.displayKey}-history-${entryIndex}`"
-                    class="rounded border border-amber-500/20 bg-background/60 p-2"
-                  >
-                    <div class="font-medium text-amber-700 dark:text-amber-200">
-                      {{ getHitlDecisionLabel(entry.decision) }}
-                    </div>
-                    <div
-                      v-if="entry.summary"
-                      class="mt-1 whitespace-pre-wrap text-muted-foreground"
-                    >
-                      {{ entry.summary }}
-                    </div>
-                    <div
-                      v-if="getHitlDecisionText(entry)"
-                      class="mt-1 whitespace-pre-wrap text-muted-foreground"
-                    >
-                      {{ getHitlDecisionText(entry) }}
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div
-                v-else-if="getHitlHistory(result.rawOutput).length"
-                class="mt-2 rounded border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs"
-              >
-                <div class="flex items-center gap-2 font-medium text-emerald-600 dark:text-emerald-300">
-                  <CheckCircle2 class="h-3.5 w-3.5" />
-                  Human review history
-                </div>
-                <div class="mt-2 space-y-2">
-                  <div
-                    v-for="(entry, entryIndex) in getHitlHistory(result.rawOutput)"
-                    :key="entry.requestId || `${result.displayKey}-resolved-${entryIndex}`"
-                    class="rounded border border-emerald-500/20 bg-background/60 p-2"
-                  >
-                    <div class="font-medium text-emerald-600 dark:text-emerald-300">
-                      {{ getHitlDecisionLabel(entry.decision) }}
-                    </div>
-                    <div
-                      v-if="entry.summary"
-                      class="mt-1 whitespace-pre-wrap text-muted-foreground"
-                    >
-                      {{ entry.summary }}
-                    </div>
-                    <div
-                      v-if="getHitlDecisionText(entry)"
-                      class="mt-1 whitespace-pre-wrap text-muted-foreground"
-                    >
-                      {{ getHitlDecisionText(entry) }}
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <PendingReviewCard
+                v-if="result.pendingReview"
+                class="mt-2"
+                :pending="result.pendingReview"
+                @copy="copyText"
+                @decided="refreshCurrentExecutionHistory"
+              />
+              <ReviewHistoryList
+                v-else-if="result.reviewHistory.length > 0"
+                class="mt-2"
+                title="Human review history"
+                :entries="result.reviewHistory"
+              />
               <div
                 v-if="getSkillsUsed(result.output)?.length"
                 class="mt-2 space-y-1.5"
@@ -3840,7 +3379,7 @@ function renderContent(content: string): string {
                 >
               </div>
               <div
-                v-if="shouldShowGenericResultOutput(result.rawOutput)"
+                v-if="!result.pendingReview && result.reviewHistory.length === 0 && !getCodexPendingPayload(result.rawOutput)"
                 class="text-muted-foreground text-xs mt-2.5 min-w-0 max-w-full"
               >
                 <div

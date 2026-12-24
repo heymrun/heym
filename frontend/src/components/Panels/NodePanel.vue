@@ -235,6 +235,7 @@ const DASHBOARD_HIDDEN_NODE_TYPES = new Set<NodeType>([
   "fileUploadTrigger",
   "rabbitmq",
   "errorHandler",
+  "approval",
   "output",
   "jsonOutputMapper",
   "htmlOutputMapper",

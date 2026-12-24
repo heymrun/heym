@@ -5,6 +5,7 @@ from typing import Any
 import httpx
 
 from app.http_identity import merge_outbound_headers
+from app.services.credential_sign_in import note_token_answer
 from app.services.encryption import encrypt_config
 
 LINEAR_GRAPHQL_URL = "https://api.linear.app/graphql"
@@ -290,6 +291,8 @@ class LinearService:
                     "Content-Type": "application/x-www-form-urlencoded",
                 },
             )
+            if self._credential_id:
+                note_token_answer(self._credential_id, refresh_token, response)
             response.raise_for_status()
             token_data = response.json()
         except (httpx.HTTPError, ValueError) as exc:

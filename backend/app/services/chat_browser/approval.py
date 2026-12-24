@@ -15,7 +15,8 @@ import contextlib
 import json
 import os
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -92,6 +93,18 @@ class Decision:
     values: tuple[str, ...] = field(default=(), repr=False)
 
 
+@dataclass(frozen=True)
+class OpenQuestion:
+    """A form that waits for the user who started its run."""
+
+    question_id: uuid.UUID
+    conversation_id: uuid.UUID
+    run_id: uuid.UUID
+    request: SendRequest
+    asked_at: datetime
+    expires_at: datetime
+
+
 def _question_path(conversation_id: uuid.UUID, run_id: uuid.UUID) -> Path:
     return browser_root() / "questions" / conversation_id.hex / f"{run_id.hex}.json"
 
@@ -149,16 +162,26 @@ class Question:
         self._path = _question_path(conversation_id, run_id)
         self._answer = _answer_path(self._path, self.id)
 
-    def open(self) -> None:
-        """Let the user answer from now on."""
+    def open(self, request: SendRequest | InputRequest, seconds: float) -> None:
+        """Let the user answer for the next ``seconds``.
+
+        The file holds the form as well, so the user's list of open requests can show it while
+        the chat is not on their screen.
+        """
         self._path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._path.unlink(missing_ok=True)
+        now = datetime.now(timezone.utc)
         _create(
             self._path,
             {
                 "question_id": str(self.id),
                 "user_id": str(self._user_id),
                 "inputs": self._inputs,
+                # Only a form to send stands in the list. What the user has to enter, such as a
+                # password, is asked in the chat, which has the fields for it.
+                "request": asdict(request) if self._inputs is None else None,
+                "asked_at": now.isoformat(),
+                "expires_at": (now + timedelta(seconds=seconds)).isoformat(),
             },
         )
 
@@ -213,6 +236,44 @@ def answer_question(
         raise NoOpenQuestionError
 
 
+def _open_question(path: Path, user_id: uuid.UUID, now: datetime) -> OpenQuestion | None:
+    """The question in ``path`` while this user can still answer it."""
+    asked = _read(path)
+    if asked is None or asked.get("user_id") != str(user_id):
+        return None
+    try:
+        request = dict(asked["request"])
+        question = OpenQuestion(
+            question_id=uuid.UUID(str(asked["question_id"])),
+            conversation_id=uuid.UUID(path.parent.name),
+            run_id=uuid.UUID(path.stem),
+            request=SendRequest(
+                url=str(request["url"]),
+                button=str(request["button"]),
+                fields=tuple(FormField(**field) for field in request["fields"]),
+            ),
+            asked_at=datetime.fromisoformat(str(asked["asked_at"])),
+            expires_at=datetime.fromisoformat(str(asked["expires_at"])),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+    # A question can outlive its run when the process ended before it could close it.
+    if question.expires_at <= now or _answer_path(path, question.question_id).exists():
+        return None
+    return question
+
+
+def open_questions(user_id: uuid.UUID) -> list[OpenQuestion]:
+    """The forms that wait for this user, the one that ends first first."""
+    now = datetime.now(timezone.utc)
+    # An answer's name carries a dash, a question's is the run's id alone.
+    files = [
+        path for path in (browser_root() / "questions").glob("*/*.json") if "-" not in path.stem
+    ]
+    found = [question for path in files if (question := _open_question(path, user_id, now))]
+    return sorted(found, key=lambda question: question.expires_at)
+
+
 def stop_questions(conversation_id: str) -> None:
     """End the wait of a stopped conversation's browser, whichever worker it waits in."""
     folder = browser_root() / "questions" / conversation_id.replace("-", "")
@@ -221,4 +282,4 @@ def stop_questions(conversation_id: str) -> None:
         if question_id:
             # Gone already: the run ended by itself.
             with contextlib.suppress(FileNotFoundError):
-                _create(_answer_path(path, uuid.UUID(question_id)), {"kind": STOPPED})
+                _create(_answer_path(path, uuid.UUID(str(question_id))), {"kind": STOPPED})

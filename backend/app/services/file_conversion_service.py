@@ -17,6 +17,10 @@ import io
 import json
 import tempfile
 from dataclasses import dataclass
+from pathlib import Path
+
+from app.services import pandoc_runner
+from app.services.file_sandbox.docs_writer import PAGE_CSS
 
 IMAGE_FORMATS = ("jpg", "jpeg", "png", "bmp", "webp")
 DOCUMENT_FORMATS = ("pdf", "docx", "html", "md", "txt", "csv", "epub")
@@ -148,6 +152,8 @@ def _convert_document(
     src_mime: str,
     src_filename: str,
     target_format: str,
+    *,
+    pdf_css: str = "",
 ) -> ConvertedFile:
     """Convert a document through pandoc, or through the csv writer for CSV output."""
     pandoc_format = detect_pandoc_format(src_mime, src_filename)
@@ -170,7 +176,7 @@ def _convert_document(
     out_ext = _TARGET_EXTENSION[target_format]
     try:
         content = _run_pandoc(
-            src_bytes, src_mime, src_filename, pandoc_format, target_format, out_ext
+            src_bytes, src_mime, src_filename, pandoc_format, target_format, out_ext, pdf_css
         )
     except Exception as exc:
         raise ValueError(f"Converter node: conversion failed: {exc}") from exc
@@ -189,10 +195,9 @@ def _run_pandoc(
     pandoc_format: str | None,
     target_format: str,
     out_ext: str,
+    pdf_css: str,
 ) -> bytes:
     """Write the source to a temp file in a shape pandoc accepts, then convert it."""
-    import pypandoc
-
     with tempfile.TemporaryDirectory() as tmpdir:
         if src_mime == "application/pdf":
             src_path = f"{tmpdir}/input.txt"
@@ -216,13 +221,12 @@ def _run_pandoc(
                 handle.write(src_bytes)
 
         out_path = f"{tmpdir}/output.{out_ext}"
-        extra_args = ["--pdf-engine=weasyprint"] if target_format == "pdf" else []
-        pypandoc.convert_file(
-            src_path,
+        pandoc_runner.convert(
+            Path(src_path),
+            pandoc_format,
             _PANDOC_TARGET[target_format],
-            outputfile=out_path,
-            format=pandoc_format,
-            extra_args=extra_args,
+            Path(out_path),
+            pdf_css=pdf_css,
         )
         with open(out_path, "rb") as handle:
             return handle.read()
@@ -274,3 +278,25 @@ def convert_file(
         )
 
     return _convert_document(src_bytes, src_mime, src_filename, target_format)
+
+
+# Over pandoc's own page style, which leaves room for a screen.
+_PDF_CSS = (
+    PAGE_CSS
+    + """
+body { max-width: none; margin: 0; padding: 0; }
+#title-block-header { margin: 0 0 14pt; text-align: left; }
+li > p { margin: 0 0 2pt; }
+"""
+)
+
+
+def document_as_pdf(*, src_bytes: bytes, src_mime: str, src_filename: str) -> ConvertedFile:
+    """A Word, Markdown, HTML or text file as a PDF that looks like the ones Chat writes.
+
+    Raises:
+        ValueError: the file is not such a document, or it could not be converted.
+    """
+    if detect_pandoc_format(src_mime, src_filename) in (None, "csv"):
+        raise ValueError("Only Word, Markdown, HTML and text files can be saved as PDF")
+    return _convert_document(src_bytes, src_mime, src_filename, "pdf", pdf_css=_PDF_CSS)

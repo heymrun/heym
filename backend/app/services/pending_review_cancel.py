@@ -35,6 +35,57 @@ def _cancel_pending_node_results(node_results: Any) -> list[Any]:
     return updated
 
 
+async def end_waiting_history(
+    db: AsyncSession, *, workflow_id: uuid.UUID, execution_id: uuid.UUID, outputs: dict[str, str]
+) -> None:
+    """Mark a run that waited for a review as cancelled, with why in its outputs."""
+    history = (
+        await db.execute(
+            select(ExecutionHistory)
+            .where(
+                ExecutionHistory.id == execution_id,
+                ExecutionHistory.workflow_id == workflow_id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if history is not None and history.status == "pending":
+        await unseal_in_place(db, history)
+        history.status = CANCELLED_STATUS
+        history.outputs = dict(outputs)
+        history.node_results = _cancel_pending_node_results(history.node_results)
+
+
+async def reopen_history(
+    db: AsyncSession,
+    *,
+    execution_id: uuid.UUID,
+    node_id: str,
+    node_label: str,
+    expires_at: datetime,
+) -> None:
+    """Let a run that ended without an answer wait on its step again."""
+    history = await db.get(ExecutionHistory, execution_id, with_for_update=True)
+    if history is None or history.status not in ("pending", CANCELLED_STATUS):
+        return
+    await unseal_in_place(db, history)
+    outputs = history.outputs if history.status == "pending" else {}
+    node_results: list[Any] = []
+    for item in history.node_results or []:
+        if (
+            isinstance(item, dict)
+            and item.get("node_id") == node_id
+            and item.get("status") in ("pending", CANCELLED_STATUS)
+        ):
+            output = {**(item.get("output") or {}), "expiresAt": expires_at.isoformat()}
+            item = {**item, "status": "pending", "output": output}
+            outputs = {node_label: output}
+        node_results.append(item)
+    history.status = "pending"
+    history.outputs = outputs
+    history.node_results = node_results
+
+
 async def cancel_pending_review_execution(
     db: AsyncSession,
     *,
@@ -71,22 +122,9 @@ async def cancel_pending_review_execution(
     if (hitl_result.rowcount or 0) + (codex_result.rowcount or 0) == 0:
         return False
 
-    history = (
-        await db.execute(
-            select(ExecutionHistory)
-            .where(
-                ExecutionHistory.id == execution_id,
-                ExecutionHistory.workflow_id == workflow_id,
-            )
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
-    if history is not None and history.status == "pending":
-        await unseal_in_place(db, history)
-        history.status = CANCELLED_STATUS
-        history.outputs = dict(CANCELLED_OUTPUT)
-        history.node_results = _cancel_pending_node_results(history.node_results)
-
+    await end_waiting_history(
+        db, workflow_id=workflow_id, execution_id=execution_id, outputs=CANCELLED_OUTPUT
+    )
     await db.commit()
 
     # A board card chain parked on this review would otherwise wait forever.

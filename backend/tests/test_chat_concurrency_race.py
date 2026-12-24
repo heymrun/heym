@@ -194,6 +194,7 @@ class DashboardChatConcurrencyRaceTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(ai_assistant, "get_recent_executions_for_user", AsyncMock()) as runs,
             ):
                 files.return_value.workspace_block.return_value = ""
+                files.return_value.restored_block.return_value = ""
                 files.return_value.handles.return_value = False
                 files.return_value.schemas.return_value = []
                 await chats.registry.create_task(conv_id)

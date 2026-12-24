@@ -37,7 +37,7 @@ async function uploadChatFile(file: File): Promise<ChatUploadedFile> {
 /** Provides Heym's implementation of every port to the components of `app`. */
 export function installHeymPorts(app: App, router: Router): void {
   app.provide(hitlPortKey, {
-    inbox: (filter) => hitlApi.inbox(filter),
+    inbox: (sources) => hitlApi.inbox(sources),
     inboxDecide: (requestId, payload) => hitlApi.inboxDecide(requestId, payload),
     openRun: ({ workflowId, executionId }) => {
       const params: { id: string; executionId?: string } = { id: workflowId };

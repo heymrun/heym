@@ -36,6 +36,53 @@ class TestParseDriveId(unittest.TestCase):
         self.assertEqual(parse_drive_id("  1BareId_3  "), "1BareId_3")
 
 
+class TestUploadFile(unittest.TestCase):
+    def _service(self) -> GoogleDriveService:
+        future = datetime.now(timezone.utc) + timedelta(hours=1)
+        return GoogleDriveService("cred-1", _config(future), MagicMock())
+
+    def _upload(self, location: str, put_status: int = 200) -> tuple[dict, MagicMock, MagicMock]:
+        created = {
+            "id": "doc-1",
+            "name": "Amendment",
+            "mimeType": "application/vnd.google-apps.document",
+            "webViewLink": "https://docs.google.com/document/d/doc-1/edit",
+        }
+        with (
+            patch("app.services.google_drive_service.httpx.post") as post,
+            patch("app.services.google_drive_service.httpx.put") as put,
+        ):
+            post.return_value = MagicMock(status_code=200, headers={"location": location})
+            put.return_value = MagicMock(status_code=put_status, json=lambda: created)
+            result = self._service().upload_file(
+                name="Amendment",
+                content=b"PK",
+                mime_type="application/msword",
+                convert_to="application/vnd.google-apps.document",
+            )
+        return result, post, put
+
+    def test_the_file_is_sent_to_the_session_that_drive_opened(self) -> None:
+        session = "https://www.googleapis.com/upload/drive/v3/files?upload_id=7"
+        result, post, put = self._upload(session)
+        self.assertEqual(
+            post.call_args.kwargs["json"],
+            {"name": "Amendment", "mimeType": "application/vnd.google-apps.document"},
+        )
+        self.assertEqual(put.call_args.args, (session,))
+        self.assertEqual(put.call_args.kwargs["content"], b"PK")
+        self.assertEqual(result["url"], "https://docs.google.com/document/d/doc-1/edit")
+
+    def test_the_file_never_goes_to_another_host(self) -> None:
+        for location in ("", "https://www.googleapis.com.example.net/x", "http://127.0.0.1/x"):
+            with self.subTest(location=location), self.assertRaisesRegex(ValueError, "accept"):
+                self._upload(location)
+
+    def test_an_answer_of_drive_is_explained(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Drive API error 403"):
+            self._upload("https://www.googleapis.com/upload/x", put_status=403)
+
+
 def _config(expiry: datetime | None) -> dict:
     return {
         "client_id": "cid",

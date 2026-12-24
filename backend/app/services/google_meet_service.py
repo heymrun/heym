@@ -20,6 +20,7 @@ from app.services.calendar_slots import (
     free_intervals,
     merge_intervals,
 )
+from app.services.credential_sign_in import note_token_answer
 from app.services.encryption import encrypt_config
 
 CALENDAR_BASE = "https://www.googleapis.com/calendar/v3"
@@ -97,6 +98,7 @@ class GoogleMeetService:
                     },
                     timeout=30,
                 )
+                note_token_answer(self._credential_id, self._config["refresh_token"], response)
                 response.raise_for_status()
                 tokens = response.json()
                 self._config["access_token"] = tokens["access_token"]

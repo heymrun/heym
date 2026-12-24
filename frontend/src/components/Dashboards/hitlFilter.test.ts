@@ -21,6 +21,7 @@ const invoices: HitlSource = {
   steps: [
     { node_id: "approver", label: "Approver", kind: "agent" },
     { node_id: "finance", label: "Ask finance", kind: "slack" },
+    { node_id: "sign", label: "Sign off", kind: "approval" },
   ],
 };
 const hiring: HitlSource = {
@@ -50,11 +51,12 @@ describe("stepChoices", () => {
     expect(stepChoices(sources, null)).toEqual([]);
   });
 
-  it("leads several steps with All agents and marks Slack steps", () => {
+  it("leads several steps with All agents and marks the ones that are no agent", () => {
     expect(stepChoices(sources, { workflow_id: "wf-invoices", node_id: null })).toEqual([
       { value: ALL_CHOICE, label: "All agents" },
       { value: "approver", label: "Approver" },
       { value: "finance", label: "Ask finance (Slack)" },
+      { value: "sign", label: "Sign off (Approval)" },
     ]);
   });
 

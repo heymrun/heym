@@ -115,6 +115,18 @@ class ChatFileTools:
             lines.append(f"- scratch: {entry['path']} ({entry['size']} bytes)")
         return "\n".join(lines)
 
+    def restored_block(self) -> str:
+        """Names the files whose last change the user took back, which the model still remembers."""
+        restored = self.toolbox.restored_files()
+        if not restored:
+            return ""
+        names = "\n".join(f"- {json.dumps(ref.name)} (id {ref.id})" for ref in restored)
+        return (
+            "\n\n## Files the user took back to their earlier version\n"
+            f"{names}\nYour last change to them is gone. Before you change one again, read it "
+            "with `inspect_file` or `run_python` and start from what it says now."
+        )
+
     def schemas(self) -> list[dict[str, Any]]:
         schemas = [*tool_schemas(include_clear=True, include_create=True), LOAD_URL_SCHEMA]
         if self.allow_python:

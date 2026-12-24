@@ -8,12 +8,16 @@ from app.services.hitl_widget_filter import (
     WAITING_SLACK_OPERATIONS,
     HitlWidgetFilter,
     ReviewStep,
-    hitl_filter_changed,
-    hitl_widget_filter,
+    added_filters,
+    filters_from_payload,
+    filters_in_payload,
+    hitl_widget_filters,
+    hitl_widget_layout,
     pending_for_widgets,
     review_step_kind,
     review_steps,
-    with_hitl_widget_filter,
+    with_hitl_widget_filters,
+    with_hitl_widget_layout,
 )
 
 
@@ -45,6 +49,9 @@ class ReviewStepTest(TestCase):
             self.assertEqual(review_step_kind(_slack("s1", "Ask", operation)), "slack")
         self.assertIsNone(review_step_kind(_slack("s2", "Post", "sendMessage")))
         self.assertIsNone(review_step_kind(_slack("s3", "Default", None)))
+
+    def test_an_approval_step_is_one(self) -> None:
+        self.assertEqual(review_step_kind({"id": "p1", "type": "approval", "data": {}}), "approval")
 
     def test_codex_and_other_nodes_are_not_review_steps(self) -> None:
         self.assertIsNone(review_step_kind({"id": "c1", "type": "codex", "data": {}}))
@@ -81,42 +88,41 @@ class WidgetFilterTest(TestCase):
         nodes = [
             _chart(chartType="hitl", hitlWorkflowId=str(workflow_id), hitlNodeId="a1"),
         ]
-        self.assertEqual(hitl_widget_filter(nodes), HitlWidgetFilter(workflow_id, "a1"))
+        self.assertEqual(hitl_widget_filters(nodes), (HitlWidgetFilter(workflow_id, "a1"),))
 
     def test_workflow_alone_means_every_step(self) -> None:
         workflow_id = uuid.uuid4()
         nodes = [_chart(chartType="hitl", hitlWorkflowId=str(workflow_id), hitlNodeId="  ")]
-        self.assertEqual(hitl_widget_filter(nodes), HitlWidgetFilter(workflow_id, None))
+        self.assertEqual(hitl_widget_filters(nodes), (HitlWidgetFilter(workflow_id, None),))
 
     def test_no_filter_without_a_valid_workflow_id(self) -> None:
-        self.assertIsNone(hitl_widget_filter([_chart(chartType="hitl")]))
-        self.assertIsNone(hitl_widget_filter([_chart(chartType="hitl", hitlNodeId="a1")]))
-        self.assertIsNone(
-            hitl_widget_filter([_chart(chartType="hitl", hitlWorkflowId="not-a-uuid")])
-        )
+        for data in ({}, {"hitlNodeId": "a1"}, {"hitlWorkflowId": "not-a-uuid"}):
+            with self.subTest(data):
+                self.assertEqual(hitl_widget_filters([_chart(chartType="hitl", **data)]), ())
 
     def test_a_chart_that_is_not_hitl_has_no_filter(self) -> None:
         nodes = [_chart(chartType="bar", hitlWorkflowId=str(uuid.uuid4()))]
-        self.assertIsNone(hitl_widget_filter(nodes))
-        self.assertIsNone(hitl_widget_filter(None))
+        self.assertEqual(hitl_widget_filters(nodes), ())
+        self.assertEqual(hitl_widget_filters(None), ())
 
     def test_with_filter_sets_both_fields_on_a_copy(self) -> None:
         workflow_id = uuid.uuid4()
         other = {"id": "x", "type": "set", "data": {"label": "data"}}
         nodes = [other, _chart(chartType="hitl")]
 
-        updated = with_hitl_widget_filter(nodes, HitlWidgetFilter(workflow_id, "a1"))
+        updated = with_hitl_widget_filters(nodes, [HitlWidgetFilter(workflow_id, "a1")])
 
         self.assertNotIn("hitlWorkflowId", nodes[1]["data"])
         self.assertEqual(updated[0], other)
         self.assertEqual(updated[1]["data"]["hitlWorkflowId"], str(workflow_id))
         self.assertEqual(updated[1]["data"]["hitlNodeId"], "a1")
+        self.assertNotIn("hitlSources", updated[1]["data"])
 
     def test_with_filter_for_every_step_drops_the_step(self) -> None:
         workflow_id = uuid.uuid4()
         nodes = [_chart(chartType="hitl", hitlWorkflowId=str(uuid.uuid4()), hitlNodeId="a1")]
 
-        updated = with_hitl_widget_filter(nodes, HitlWidgetFilter(workflow_id))
+        updated = with_hitl_widget_filters(nodes, [HitlWidgetFilter(workflow_id)])
 
         self.assertEqual(updated[0]["data"]["hitlWorkflowId"], str(workflow_id))
         self.assertNotIn("hitlNodeId", updated[0]["data"])
@@ -124,19 +130,73 @@ class WidgetFilterTest(TestCase):
     def test_with_no_filter_clears_both_fields(self) -> None:
         nodes = [_chart(chartType="hitl", hitlWorkflowId=str(uuid.uuid4()), hitlNodeId="a1")]
 
-        updated = with_hitl_widget_filter(nodes, None)
+        updated = with_hitl_widget_filters(nodes, [])
 
         self.assertEqual(updated[0]["data"], {"label": "reviews", "chartType": "hitl"})
 
-    def test_changed_compares_the_filters_not_the_graphs(self) -> None:
-        workflow_id = str(uuid.uuid4())
-        before = [_chart(chartType="hitl", hitlWorkflowId=workflow_id)]
+    def test_added_compares_the_sources_not_the_graphs(self) -> None:
+        workflow_id = uuid.uuid4()
+        before = [_chart(chartType="hitl", hitlWorkflowId=str(workflow_id))]
         moved = [{**before[0], "position": {"x": 40, "y": 0}}]
-        retargeted = [_chart(chartType="hitl", hitlWorkflowId=workflow_id, hitlNodeId="a1")]
+        retargeted = [_chart(chartType="hitl", hitlWorkflowId=str(workflow_id), hitlNodeId="a1")]
 
-        self.assertFalse(hitl_filter_changed(before, moved))
-        self.assertTrue(hitl_filter_changed(before, retargeted))
-        self.assertTrue(hitl_filter_changed(before, [_chart(chartType="hitl")]))
+        self.assertEqual(added_filters(before, moved), [])
+        self.assertEqual(added_filters(before, retargeted), [HitlWidgetFilter(workflow_id, "a1")])
+        self.assertEqual(added_filters(before, [_chart(chartType="hitl")]), [])
+
+
+class SeveralSourcesTest(TestCase):
+    def setUp(self) -> None:
+        self.contracts = HitlWidgetFilter(uuid.uuid4(), "approve")
+        self.letters = HitlWidgetFilter(uuid.uuid4())
+        self.nodes = with_hitl_widget_filters(
+            [_chart(chartType="hitl")], [self.contracts, self.letters, self.contracts]
+        )
+
+    def _with(self, **data: object) -> list:
+        return [{**self.nodes[0], "data": {**self.nodes[0]["data"], **data}}]
+
+    def test_they_are_kept_once_and_in_order(self) -> None:
+        self.assertEqual(hitl_widget_filters(self.nodes), (self.contracts, self.letters))
+
+    def test_an_app_that_knows_one_source_shows_the_first(self) -> None:
+        data = self.nodes[0]["data"]
+        self.assertEqual(data["hitlWorkflowId"], str(self.contracts.workflow_id))
+        self.assertEqual(data["hitlNodeId"], "approve")
+        payload = filters_in_payload({"type": "hitl"}, hitl_widget_filters(self.nodes))
+        self.assertEqual(payload["filter"]["workflow_id"], str(self.contracts.workflow_id))
+        self.assertEqual(filters_from_payload(payload), (self.contracts, self.letters))
+
+    def test_a_choice_made_by_such_an_app_replaces_the_list(self) -> None:
+        other = uuid.uuid4()
+        chosen = self._with(hitlWorkflowId=str(other), hitlNodeId=None)
+        self.assertEqual(hitl_widget_filters(chosen), (HitlWidgetFilter(other),))
+
+    def test_the_list_alone_is_enough(self) -> None:
+        bare = self._with(hitlWorkflowId=None, hitlNodeId=None)
+        self.assertEqual(hitl_widget_filters(bare), (self.contracts, self.letters))
+
+    def test_a_single_choice_takes_the_list_away(self) -> None:
+        updated = with_hitl_widget_filters(self.nodes, [self.letters])
+        self.assertNotIn("hitlSources", updated[0]["data"])
+        self.assertNotIn("hitlNodeId", updated[0]["data"])
+        self.assertEqual(hitl_widget_filters(updated), (self.letters,))
+
+    def test_what_is_no_source_is_left_out(self) -> None:
+        broken = [_chart(chartType="hitl", hitlSources=["x", {"workflowId": "no"}, None])]
+        self.assertEqual(hitl_widget_filters(broken), ())
+
+    def test_only_a_new_source_is_added(self) -> None:
+        third = HitlWidgetFilter(uuid.uuid4())
+        grown = with_hitl_widget_filters(self.nodes, [self.contracts, self.letters, third])
+        self.assertEqual(added_filters(self.nodes, grown), [third])
+        self.assertEqual(added_filters(grown, self.nodes), [])
+
+    def test_the_layout_is_one_of_three(self) -> None:
+        self.assertEqual(hitl_widget_layout(self.nodes), "cards")
+        self.assertEqual(hitl_widget_layout(with_hitl_widget_layout(self.nodes, "list")), "list")
+        self.assertEqual(hitl_widget_layout(self._with(hitlLayout="spiral")), "cards")
+        self.assertEqual(hitl_widget_layout(None), "cards")
 
 
 class PendingForWidgetsTest(TestCase):
@@ -158,31 +218,35 @@ class PendingForWidgetsTest(TestCase):
         }
 
     def test_an_unfiltered_widget_counts_the_own_queue(self) -> None:
-        self.assertEqual(pending_for_widgets(self.own, {}, [None]), 9)
+        self.assertEqual(pending_for_widgets(self.own, {}, [()]), 9)
 
     def test_a_workflow_filter_counts_all_its_steps(self) -> None:
-        filters = [HitlWidgetFilter(self.invoices)]
+        filters = [(HitlWidgetFilter(self.invoices),)]
         self.assertEqual(pending_for_widgets(self.own, self.chosen, filters), 5)
 
     def test_a_step_filter_counts_that_step(self) -> None:
-        filters = [HitlWidgetFilter(self.invoices, "finance")]
+        filters = [(HitlWidgetFilter(self.invoices, "finance"),)]
         self.assertEqual(pending_for_widgets(self.own, self.chosen, filters), 2)
 
     def test_a_shared_workflow_counts_its_reviews_next_to_the_own_queue(self) -> None:
-        filters = [None, HitlWidgetFilter(self.shared)]
+        filters = [(), (HitlWidgetFilter(self.shared),)]
         self.assertEqual(pending_for_widgets(self.own, self.chosen, filters), 15)
 
     def test_overlapping_widgets_count_a_review_once(self) -> None:
         filters = [
-            None,
-            HitlWidgetFilter(self.invoices),
-            HitlWidgetFilter(self.invoices, "approver"),
+            (),
+            (HitlWidgetFilter(self.invoices),),
+            (HitlWidgetFilter(self.invoices, "approver"),),
         ]
         self.assertEqual(pending_for_widgets(self.own, self.chosen, filters), 9)
 
     def test_a_workflow_the_viewer_cannot_open_adds_nothing(self) -> None:
-        filters = [HitlWidgetFilter(uuid.uuid4()), HitlWidgetFilter(self.shared, "legal")]
+        filters = [(HitlWidgetFilter(uuid.uuid4()),), (HitlWidgetFilter(self.shared, "legal"),)]
         self.assertEqual(pending_for_widgets(self.own, self.chosen, filters), 6)
+
+    def test_one_widget_counts_all_its_sources(self) -> None:
+        filters = [(HitlWidgetFilter(self.invoices, "finance"), HitlWidgetFilter(self.shared))]
+        self.assertEqual(pending_for_widgets(self.own, self.chosen, filters), 8)
 
     def test_no_widgets_count_nothing(self) -> None:
         self.assertEqual(pending_for_widgets(self.own, self.chosen, []), 0)

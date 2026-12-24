@@ -60,6 +60,7 @@ export const DOCS_MANIFEST: Record<string, DocCategory> = {
       { slug: "switch-node", title: "Switch" },
       { slug: "merge-node", title: "Merge" },
       { slug: "loop-node", title: "Loop" },
+      { slug: "approval-node", title: "Approval" },
       { slug: "set-node", title: "Set" },
       { slug: "converter-node", title: "Converter" },
       { slug: "code-node", title: "Code" },

@@ -1,6 +1,7 @@
-# WeasyPrint, the PDF engine pandoc runs for the Converter node (`--pdf-engine=weasyprint`).
-# Installed into the image's system Python, so `weasyprint` is on PATH for pandoc whichever
-# way the backend starts. Debian's `weasyprint` package would also install Debian's own
-# Python and Pillow next to the image's Python. Its system libraries (Pango, HarfBuzz) come
-# from apt in the Dockerfiles.
+# WeasyPrint writes the PDFs of the Converter node (app/services/pandoc_runner.py); pandoc runs
+# it for skills (`--pdf-engine=weasyprint`). PDF output needs 68.0 or newer: older ones do
+# not know the options Heym runs it with. Installed into the image's system Python, so
+# `weasyprint` is on PATH whichever way the backend starts. Debian's `weasyprint` package would
+# also install Debian's own Python and Pillow next to the image's Python. Its system libraries
+# (Pango, HarfBuzz) come from apt in the Dockerfiles.
 weasyprint==70.0

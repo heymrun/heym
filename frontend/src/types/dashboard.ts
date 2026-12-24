@@ -1,3 +1,4 @@
+import type { ReviewQuestion } from "@/types/review";
 import type { HighlightPayload } from "@/types/workflow";
 
 export interface ChartSeries {
@@ -16,6 +17,16 @@ export interface HitlWidgetItem {
   summary: string;
   text: string;
   created_at?: string;
+  question?: ReviewQuestion;
+  /** False when the step names other people to decide; `deciders` holds their names. */
+  can_decide?: boolean;
+  deciders?: string[];
+}
+
+/** What waits for a HITL widget's viewer: the first reviews, and how many there are in all. */
+export interface HitlQueue {
+  pending_total: number;
+  items: HitlWidgetItem[];
 }
 
 /** Which reviews a HITL widget shows: one workflow's, or one step's of it. */
@@ -24,11 +35,11 @@ export interface HitlFilter {
   node_id: string | null;
 }
 
-/** A step that can leave a review waiting: an agent with human review, or a Slack approval. */
+/** A step that can leave a review waiting: an agent, a Slack question or an approval step. */
 export interface HitlSourceStep {
   node_id: string;
   label: string;
-  kind: "agent" | "slack";
+  kind: "agent" | "slack" | "approval";
 }
 
 /** A workflow a HITL widget can show reviews from. */
@@ -117,6 +128,8 @@ export interface ChartPayload {
   items?: HitlWidgetItem[];
   // HITL carousel: only reviews from this workflow (and step). Absent shows every review.
   filter?: HitlFilter | null;
+  // HITL carousel: all of its sources, when there is more than the one in `filter`.
+  filters?: HitlFilter[];
 }
 
 /** A file-run widget before any drop: the file its workflow's File Upload trigger takes. */
@@ -192,6 +205,8 @@ export interface DashboardWidget {
   link_accessible: boolean;
   /** HITL widgets: the workflow (and step) whose reviews it shows; null shows every review. */
   hitl_filter?: HitlFilter | null;
+  /** HITL widgets: every source when there are several; `hitl_filter` is then the first. */
+  hitl_sources?: HitlFilter[];
   updated_at: string;
   /** An AI fine-tune's answer only: the Edit History snapshot that reverts it. */
   previous_version_number?: number | null;

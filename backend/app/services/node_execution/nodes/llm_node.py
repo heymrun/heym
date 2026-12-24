@@ -75,6 +75,8 @@ def execute(ctx: NodeExecutionContext) -> object:
         user_message = self._resolve_template(user_message_template, inputs, node_id)
         if not user_message:
             user_message = combined_input
+        if node_id in self.revisions:
+            user_message = self.revisions[node_id].task(user_message)
 
     image_input = None
     if image_input_enabled:

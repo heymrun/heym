@@ -36,7 +36,7 @@ from app.services.file_sandbox.manifest import (
 )
 from app.services.file_sandbox.scope import RunFileScope
 from app.services.file_sandbox.workspace import CollectedFile, FileWorkspace, WorkspaceQuotaError
-from app.services.file_storage import _normalize_storage_filename
+from app.services.file_storage import _normalize_storage_filename, previous_version
 
 logger = logging.getLogger(__name__)
 
@@ -306,6 +306,8 @@ class FileToolbox:
         self.conversation_id = conversation_id
         # Off where the tools only read: files a call writes stay in the workspace.
         self.save_outputs = save_outputs
+        # What this toolbox saved so far: a draft it replaces again was never shown to anybody.
+        self._made: set[uuid.UUID] = set()
 
     def call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Run one tool; errors are returned to the model, never raised."""
@@ -330,6 +332,23 @@ class FileToolbox:
         except RuntimeError as exc:
             logger.warning("File sandbox call %s failed: %s", name, exc)
             return {"error": str(exc)}
+
+    def restored_files(self) -> list[DriveFileRef]:
+        """Files of this conversation that its user took back to their earlier version."""
+        if self.conversation_id is None:
+            return []
+        with self._session() as db:
+            rows = db.scalars(
+                select(GeneratedFile)
+                .where(
+                    GeneratedFile.owner_id == self.actor_id,
+                    GeneratedFile.metadata_json[CHAT_CONVERSATION_KEY].as_string()
+                    == str(self.conversation_id),
+                )
+                .order_by(GeneratedFile.created_at.desc())
+            ).all()
+            restored = {row.id for row in rows if (kept := previous_version(row)) and kept.restored}
+            return resolve_files(db, self.actor_id, [str(i) for i in restored]) if restored else []
 
     def _session(self) -> Session:
         from app.db.session import SessionLocal
@@ -369,6 +388,7 @@ class FileToolbox:
         self.workspace.ensure()
         pruned = self.workspace.prune(keep)
         known = self.workspace.input_ids()
+        self.workspace.drop_inputs(self.workspace.outdated(refs))
         entries = self.workspace.add_inputs(refs)
         mounted = [ref for ref in refs if ref.id not in known]
         if mounted and self.on_mount is not None:
@@ -383,6 +403,7 @@ class FileToolbox:
             workflow_id=self.workflow_id,
             source_label=self.source_label,
             conversation_id=self.conversation_id,
+            made=self._made,
         )
         replaced = {uuid.UUID(item["id"]) for item in generated if item.get("replaced")}
         if replaced:
@@ -496,12 +517,14 @@ def store_outputs(
     conversation_id: uuid.UUID | None = None,
     replace: bool = True,
     team_id: uuid.UUID | None = None,
+    made: set[uuid.UUID] | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Save collected outputs to the owner's Drive; the share token never leaves here.
 
     With ``conversation_id`` a file that conversation already saved under the same name gets the
     new content instead of a second file beside it; ``replace=False`` keeps both. With
     ``team_id`` new files start shared with that team, when the owner is on it, in the same commit.
+    A replaced file keeps its earlier version, unless ``made`` names it as written in this turn.
     """
     if not collected:
         return [], []
@@ -529,6 +552,7 @@ def store_outputs(
                         file_bytes=item.data,
                         mime_type=item.mime,
                         context="File analysis",
+                        keep_previous=row.id not in (made or ()),
                     )
                 else:
                     row, _token = store_file_sync(
@@ -564,6 +588,8 @@ def store_outputs(
                 entry["shared_with_team"] = True
             stored.append(entry)
         db.commit()
+    if made is not None:
+        made |= this_call
     return stored, rejected
 
 

@@ -32,6 +32,7 @@ import ExecutionHistoryStarterBadge from "@/components/Panels/ExecutionHistorySt
 import ExecutionHistoryTimeline from "@/components/Panels/ExecutionHistoryTimeline.vue";
 import ExecutionHistoryViewToggle from "@/components/Panels/ExecutionHistoryViewToggle.vue";
 import RunHistoryUnlockNotice from "@/components/Panels/RunHistoryUnlockNotice.vue";
+import ReviewHistoryList from "@/components/Reviews/ReviewHistoryList.vue";
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import ImageLightbox from "@/components/ui/ImageLightbox.vue";
@@ -53,6 +54,7 @@ import {
   type DisplayNodeResult,
 } from "@/lib/executionLog";
 import { isOpenInNewTab } from "@/lib/paletteNavigate";
+import { reviewHistoryOf } from "@/lib/reviewHistory";
 import { cn } from "@/lib/utils";
 import { type UnlockedRunCandidate, withUnlockedMatches } from "@/lib/unlockedRunSearch";
 import { followedSignals, localFollowSignals } from "@/features/collab/followSignals";
@@ -676,114 +678,6 @@ function getHitlShareMarkdown(output: unknown): string | null {
   const o = output as Record<string, unknown> | undefined;
   const shareMarkdown = o?.shareMarkdown;
   return typeof shareMarkdown === "string" ? shareMarkdown : null;
-}
-
-interface HITLResolvedPayload {
-  decision: "accepted" | "edited" | "refused";
-  summary?: string;
-  reviewText?: string;
-  originalDraft?: string;
-  editedText?: string;
-  refusalReason?: string;
-  approvedMarkdown?: string;
-  requestId?: string;
-}
-
-function normalizeHitlResolvedPayload(output: unknown): HITLResolvedPayload | null {
-  const o = output as Record<string, unknown> | undefined;
-  if (!o || typeof o.decision !== "string") return null;
-  if (!["accepted", "edited", "refused"].includes(o.decision)) return null;
-  return {
-    decision: o.decision as HITLResolvedPayload["decision"],
-    summary: typeof o.summary === "string" ? o.summary : undefined,
-    reviewText: typeof o.reviewText === "string" ? o.reviewText : undefined,
-    originalDraft: typeof o.originalDraft === "string" ? o.originalDraft : undefined,
-    editedText: typeof o.editedText === "string" ? o.editedText : undefined,
-    refusalReason: typeof o.refusalReason === "string" ? o.refusalReason : undefined,
-    approvedMarkdown:
-      typeof o.approvedMarkdown === "string" ? o.approvedMarkdown : undefined,
-    requestId: typeof o.requestId === "string" ? o.requestId : undefined,
-  };
-}
-
-function getHitlHistory(output: unknown): HITLResolvedPayload[] {
-  const o = output as Record<string, unknown> | undefined;
-  const rawHistory = o?.hitlHistory;
-  if (Array.isArray(rawHistory)) {
-    return rawHistory
-      .map(entry => normalizeHitlResolvedPayload(entry))
-      .filter((entry): entry is HITLResolvedPayload => entry !== null);
-  }
-  const single = normalizeHitlResolvedPayload(output);
-  return single ? [single] : [];
-}
-
-function getHitlDecisionLabel(decision: HITLResolvedPayload["decision"]): string {
-  switch (decision) {
-    case "accepted":
-      return "Accepted";
-    case "edited":
-      return "Edited";
-    case "refused":
-      return "Refused";
-  }
-}
-
-function trimDuplicatedPrefix(value: string, prefix: string): string {
-  let text = value.trimStart();
-  const duplicatePrefix = prefix.trim();
-  if (!text || !duplicatePrefix) return text;
-
-  while (text.startsWith(duplicatePrefix)) {
-    text = text.slice(duplicatePrefix.length).replace(/^[\s:.-]+/, "").trimStart();
-  }
-
-  return text;
-}
-
-function normalizeDuplicateLineKey(value: string): string {
-  return value
-    .trim()
-    .replace(/[.!?。！？]+$/g, "")
-    .replace(/\s+/g, " ")
-    .toLocaleLowerCase();
-}
-
-function removeConsecutiveDuplicateLines(value: string): string {
-  const lines = value.split(/\r?\n/);
-  const dedupedLines: string[] = [];
-  let previousNonEmptyKey = "";
-
-  for (const line of lines) {
-    const key = normalizeDuplicateLineKey(line);
-    if (key && key === previousNonEmptyKey) {
-      continue;
-    }
-    dedupedLines.push(line);
-    if (key) {
-      previousNonEmptyKey = key;
-    }
-  }
-
-  return dedupedLines.join("\n").trim();
-}
-
-function getDedupedReviewText(value: string, summary?: string): string {
-  return removeConsecutiveDuplicateLines(trimDuplicatedPrefix(value, summary || ""));
-}
-
-function getHitlDecisionText(payload: HITLResolvedPayload): string | null {
-  let text: string | null = null;
-  if (payload.decision === "edited") {
-    text = payload.editedText || payload.reviewText || payload.approvedMarkdown || null;
-  } else if (payload.decision === "accepted") {
-    text = payload.reviewText || payload.approvedMarkdown || payload.originalDraft || null;
-  } else {
-    text = payload.refusalReason || payload.reviewText || null;
-  }
-
-  const dedupedText = getDedupedReviewText(text || "", payload.summary);
-  return dedupedText || null;
 }
 
 function expandAll(): void {
@@ -1441,37 +1335,11 @@ function bringToCanvas(): void {
                     </div>
                   </div>
 
-                  <div
-                    v-if="getHitlHistory(node.output).length"
-                    class="rounded border border-emerald-500/20 bg-emerald-500/5 p-3 text-xs"
-                  >
-                    <div class="font-medium text-emerald-600 dark:text-emerald-300">
-                      Human review history
-                    </div>
-                    <div class="mt-2 space-y-2">
-                      <div
-                        v-for="(entry, entryIndex) in getHitlHistory(node.output)"
-                        :key="entry.requestId || `${node.node_id}-hitl-${entryIndex}`"
-                        class="rounded border border-emerald-500/20 bg-background/60 p-2"
-                      >
-                        <div class="font-medium text-emerald-600 dark:text-emerald-300">
-                          {{ getHitlDecisionLabel(entry.decision) }}
-                        </div>
-                        <div
-                          v-if="entry.summary"
-                          class="mt-1 whitespace-pre-wrap text-muted-foreground"
-                        >
-                          {{ entry.summary }}
-                        </div>
-                        <div
-                          v-if="getHitlDecisionText(entry)"
-                          class="mt-1 whitespace-pre-wrap text-muted-foreground"
-                        >
-                          {{ getHitlDecisionText(entry) }}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                  <ReviewHistoryList
+                    v-if="reviewHistoryOf(node.output).length > 0"
+                    title="Human review history"
+                    :entries="reviewHistoryOf(node.output)"
+                  />
 
                   <div class="space-y-1">
                     <div class="flex items-center justify-between gap-2">
