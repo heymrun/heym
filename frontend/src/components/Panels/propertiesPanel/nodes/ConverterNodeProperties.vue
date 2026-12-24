@@ -4,6 +4,7 @@ import ExpressionInput from "@/components/ui/ExpressionInput.vue";
 import Input from "@/components/ui/Input.vue";
 import Label from "@/components/ui/Label.vue";
 import Select from "@/components/ui/Select.vue";
+import { BUILT_IN_VOICES } from "@/lib/builtInVoices";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
 
 const {
@@ -27,6 +28,7 @@ const conversionOptions = [
   { value: "imageToText", label: "Image → Text (OCR)" },
   { value: "pdfToText", label: "PDF → Text (OCR)" },
   { value: "audioToText", label: "Audio → Text (Voice Transcribe)" },
+  { value: "textToAudio", label: "Text → Audio (Text to Speech)" },
   { value: "fileConvert", label: "File → Another format" },
 ];
 
@@ -71,6 +73,47 @@ const speechLanguageOptions = [
   { value: "custom", label: "Other language code…" },
 ];
 
+// The languages the speech model knows; "auto" works them out from the text.
+const spokenLanguageOptions = [
+  { value: "auto", label: "Auto detect" },
+  { value: "ar", label: "Arabic (ar)" },
+  { value: "bg", label: "Bulgarian (bg)" },
+  { value: "hr", label: "Croatian (hr)" },
+  { value: "cs", label: "Czech (cs)" },
+  { value: "da", label: "Danish (da)" },
+  { value: "nl", label: "Dutch (nl)" },
+  { value: "en", label: "English (en)" },
+  { value: "et", label: "Estonian (et)" },
+  { value: "fi", label: "Finnish (fi)" },
+  { value: "fr", label: "French (fr)" },
+  { value: "de", label: "German (de)" },
+  { value: "el", label: "Greek (el)" },
+  { value: "hi", label: "Hindi (hi)" },
+  { value: "hu", label: "Hungarian (hu)" },
+  { value: "id", label: "Indonesian (id)" },
+  { value: "it", label: "Italian (it)" },
+  { value: "ja", label: "Japanese (ja)" },
+  { value: "ko", label: "Korean (ko)" },
+  { value: "lv", label: "Latvian (lv)" },
+  { value: "lt", label: "Lithuanian (lt)" },
+  { value: "pl", label: "Polish (pl)" },
+  { value: "pt", label: "Portuguese (pt)" },
+  { value: "ro", label: "Romanian (ro)" },
+  { value: "ru", label: "Russian (ru)" },
+  { value: "sk", label: "Slovak (sk)" },
+  { value: "sl", label: "Slovenian (sl)" },
+  { value: "es", label: "Spanish (es)" },
+  { value: "sv", label: "Swedish (sv)" },
+  { value: "tr", label: "Turkish (tr)" },
+  { value: "uk", label: "Ukrainian (uk)" },
+  { value: "vi", label: "Vietnamese (vi)" },
+];
+
+const audioFormatOptions = [
+  { value: "mp3", label: "MP3" },
+  { value: "wav", label: "WAV" },
+];
+
 const encodingOptions = [
   { value: "utf-8", label: "UTF-8 (recommended)" },
   { value: "utf-8-sig", label: "UTF-8 with BOM" },
@@ -98,6 +141,7 @@ const isOcr = computed(
   (): boolean => conversion.value === "imageToText" || conversion.value === "pdfToText",
 );
 const isAudio = computed((): boolean => conversion.value === "audioToText");
+const isSpeech = computed((): boolean => conversion.value === "textToAudio");
 const isFileConvert = computed((): boolean => conversion.value === "fileConvert");
 const usesFile = computed((): boolean => isOcr.value || isAudio.value || isFileConvert.value);
 const usesDelimiter = computed(
@@ -127,7 +171,7 @@ const usesDelimiter = computed(
       class="space-y-2"
       data-testid="converter-source-field"
     >
-      <Label>Source</Label>
+      <Label>{{ isSpeech ? "Text" : "Source" }}</Label>
       <ExpressionInput
         :ref="(el: unknown) => setConverterExpressionInputRef('source', el)"
         :model-value="selectedNode.data.source || ''"
@@ -138,7 +182,7 @@ const usesDelimiter = computed(
         :edges="workflowStore.edges"
         :current-node-id="selectedNode.id"
         :dialog-node-label="selectedNodeEvaluateDialogLabel"
-        dialog-key-label="Source"
+        :dialog-key-label="isSpeech ? 'Text' : 'Source'"
         field-key="source"
         :navigation-enabled="converterExpressionFieldCount > 1"
         :navigation-index="converterExpressionFieldIndex('source')"
@@ -147,7 +191,17 @@ const usesDelimiter = computed(
         @register-field-index="onConverterRegisterExpressionFieldIndex"
         @update:model-value="updateNodeData('source', $event)"
       />
-      <p class="text-xs text-muted-foreground">
+      <p
+        v-if="isSpeech"
+        class="text-xs text-muted-foreground"
+      >
+        The text to speak, up to 10,000 characters. Words and expressions can be mixed. Markdown
+        marks and code blocks are left out. Leave empty to use this node's first input.
+      </p>
+      <p
+        v-else
+        class="text-xs text-muted-foreground"
+      >
         The data to convert. Leave empty to use this node's first input.
       </p>
     </div>
@@ -308,6 +362,52 @@ const usesDelimiter = computed(
         become a document, so use Image to Text to read one instead.
       </p>
     </div>
+
+    <template v-if="isSpeech">
+      <div
+        class="space-y-2"
+        data-testid="converter-tts-voice-field"
+      >
+        <Label>Voice</Label>
+        <Select
+          :model-value="selectedNode.data.ttsVoice || 'F1'"
+          :options="BUILT_IN_VOICES"
+          @update:model-value="updateNodeData('ttsVoice', $event || 'F1')"
+        />
+        <p class="text-xs text-muted-foreground">
+          Every voice speaks every language. Speech is made on this Heym instance, without an
+          account or a cost. Tell people who hear it that the voice is AI-generated.
+        </p>
+      </div>
+
+      <div
+        class="space-y-2"
+        data-testid="converter-tts-language-field"
+      >
+        <Label>Language</Label>
+        <Select
+          :model-value="selectedNode.data.ttsLanguage || 'auto'"
+          :options="spokenLanguageOptions"
+          @update:model-value="updateNodeData('ttsLanguage', $event || 'auto')"
+        />
+        <p class="text-xs text-muted-foreground">
+          Auto detect works out the language from the text. Name it when the text is only a few
+          words long and has amounts in it, so they are read in the right language.
+        </p>
+      </div>
+
+      <div
+        class="space-y-2"
+        data-testid="converter-tts-format-field"
+      >
+        <Label>Audio format</Label>
+        <Select
+          :model-value="selectedNode.data.ttsFormat || 'mp3'"
+          :options="audioFormatOptions"
+          @update:model-value="updateNodeData('ttsFormat', $event || 'mp3')"
+        />
+      </div>
+    </template>
 
     <template v-if="isAudio">
       <div
@@ -506,6 +606,15 @@ const usesDelimiter = computed(
       >
         Transcriptions also expose <code>.language</code>, <code>.duration_seconds</code>,
         <code>.segments</code>, and <code>.file</code>.
+      </p>
+      <p
+        v-if="isSpeech"
+        class="text-xs text-muted-foreground"
+      >
+        The audio is stored as a new Drive file and exposed as <code>.id</code>,
+        <code>.filename</code>, <code>.mime_type</code>, <code>.size_bytes</code>,
+        <code>.download_url</code>, <code>.duration_seconds</code>, <code>.voice</code>, and
+        <code>.language</code>.
       </p>
       <p
         v-if="isFileConvert"

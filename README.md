@@ -716,6 +716,8 @@ Use **Chat with Docs** from the documentation header for questions grounded in t
 
 Heym is **source available** under the **[MIT License](LICENSE)** with the **[Commons Clause](COMMONS-CLAUSE.md)** condition. You can use, modify, distribute, and self-host it under those terms. Commercial licensing is available for rights restricted by the Commons Clause, including selling products or services whose value derives substantially from Heym. See both license files for the full terms.
 
+The AI models and tools Heym ships with keep their own licenses. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
 Copyright (c) 2026 HEYM Technologies GmbH, Berlin, Germany.
 
 ---

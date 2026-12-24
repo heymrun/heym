@@ -1,24 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { useRouter } from "vue-router";
 
 import type { User } from "@/types/auth";
-import type { CredentialListItem } from "@/types/credential";
 
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import Input from "@/components/ui/Input.vue";
 import Label from "@/components/ui/Label.vue";
-import Select from "@/components/ui/Select.vue";
 import Textarea from "@/components/ui/Textarea.vue";
 import UserAvatar from "@/components/ui/UserAvatar.vue";
 import {
   authApi,
-  credentialsApi,
   observabilityApi,
-  voiceApi,
   type ObservabilityStatus,
-  type VoiceInfo,
 } from "@/services/api";
 import {
   installPlugin,
@@ -34,6 +28,7 @@ import SessionsSettingsSection from "@/components/Layout/settings/SessionsSettin
 import SettingsTabNav from "@/components/Layout/settings/SettingsTabNav.vue";
 import SsoSettingsTab from "@/components/Layout/settings/SsoSettingsTab.vue";
 import UsersSettingsTab from "@/components/Layout/settings/UsersSettingsTab.vue";
+import VoiceSettingsTab from "@/components/Layout/settings/VoiceSettingsTab.vue";
 import WorkIntegrationSettingsTab from "@/components/Layout/settings/WorkIntegrationSettingsTab.vue";
 import { k8sCredentialsEnabled } from "@/services/k8sCredentials";
 import { useAuthStore } from "@/stores/auth";
@@ -68,7 +63,6 @@ const emit = defineEmits<{
 }>();
 
 const authStore = useAuthStore();
-const router = useRouter();
 
 const activeTab = ref<SettingsTab>("profile");
 
@@ -198,66 +192,6 @@ const savingPassword = ref(false);
 const name = ref("");
 const userRules = ref("");
 
-const elevenlabsCredentials = ref<CredentialListItem[]>([]);
-const voices = ref<VoiceInfo[]>([]);
-const selectedTtsCredentialId = ref<string>("");
-const selectedVoiceId = ref<string>("");
-const loadingVoices = ref(false);
-const voiceError = ref<string | null>(null);
-const savingVoice = ref(false);
-
-const credentialOptions = computed(() => [
-  { value: "", label: "Select a credential" },
-  ...elevenlabsCredentials.value.map((c) => ({ value: c.id, label: c.name })),
-]);
-const voiceOptions = computed(() => [
-  { value: "", label: "Select a voice" },
-  ...voices.value.map((v) => ({ value: v.voice_id, label: v.name })),
-]);
-
-async function loadElevenLabsCredentials(): Promise<void> {
-  elevenlabsCredentials.value = await credentialsApi.listByType("elevenlabs");
-}
-
-async function loadVoices(): Promise<void> {
-  if (!selectedTtsCredentialId.value) {
-    voices.value = [];
-    return;
-  }
-  loadingVoices.value = true;
-  voiceError.value = null;
-  try {
-    voices.value = await voiceApi.listVoices(selectedTtsCredentialId.value);
-  } catch {
-    voiceError.value = "Could not load voices. Check the credential.";
-    voices.value = [];
-  } finally {
-    loadingVoices.value = false;
-  }
-}
-
-watch(selectedTtsCredentialId, () => {
-  void loadVoices();
-});
-
-function goToCredentialsTab(): void {
-  emit("close");
-  void router.push({ name: "dashboard", query: { tab: "credentials" } });
-}
-
-async function handleSaveVoice(): Promise<void> {
-  savingVoice.value = true;
-  try {
-    await authStore.updateUser({
-      tts_credential_id: selectedTtsCredentialId.value || null,
-      tts_voice_id: selectedVoiceId.value || null,
-    });
-    emit("close");
-  } finally {
-    savingVoice.value = false;
-  }
-}
-
 const currentPassword = ref("");
 const newPassword = ref("");
 const confirmNewPassword = ref("");
@@ -290,9 +224,6 @@ watch(
       confirmNewPassword.value = "";
       passwordError.value = null;
       passwordSuccess.value = null;
-      selectedTtsCredentialId.value = authStore.user.tts_credential_id ?? "";
-      selectedVoiceId.value = authStore.user.tts_voice_id ?? "";
-      void loadElevenLabsCredentials().then(loadVoices);
       if (authStore.user.is_admin) {
         void k8sCredentialsEnabled().then((enabled) => {
           kubernetesTabVisible.value = enabled;
@@ -557,62 +488,10 @@ async function handleChangePassword(): Promise<void> {
           <SessionsSettingsSection />
         </div>
 
-        <div
+        <VoiceSettingsTab
           v-else-if="activeTab === 'voice'"
-          class="space-y-5"
-        >
-          <div class="space-y-2">
-            <Label>ElevenLabs Credential</Label>
-            <p class="text-xs text-muted-foreground">
-              Used to read messages aloud and power interactive voice mode in chat.
-            </p>
-            <Select
-              v-model="selectedTtsCredentialId"
-              :options="credentialOptions"
-            />
-            <Button
-              variant="outline"
-              type="button"
-              class="mt-1"
-              @click="goToCredentialsTab"
-            >
-              Add credential
-            </Button>
-          </div>
-
-          <div class="space-y-2">
-            <Label>Voice</Label>
-            <Select
-              v-model="selectedVoiceId"
-              :options="voiceOptions"
-              :disabled="!selectedTtsCredentialId || loadingVoices"
-            />
-            <p
-              v-if="voiceError"
-              class="text-xs text-destructive"
-            >
-              {{ voiceError }}
-            </p>
-          </div>
-
-          <div class="flex justify-end gap-3 pt-2">
-            <Button
-              variant="outline"
-              type="button"
-              @click="emit('close')"
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              :loading="savingVoice"
-              :disabled="!selectedTtsCredentialId || !selectedVoiceId"
-              @click="handleSaveVoice"
-            >
-              Save Voice Settings
-            </Button>
-          </div>
-        </div>
+          @close="emit('close')"
+        />
 
         <AiDefaultsTab
           v-else-if="activeTab === 'ai-defaults'"

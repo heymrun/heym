@@ -2,6 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useInteractiveVoice } from "./useInteractiveVoice";
 import { voiceApi } from "@/services/api";
+import { recordingToWav } from "@/lib/wavRecording";
+
+const authUser = vi.hoisted(() => ({ current: null as { tts_voice_id: string | null } | null }));
+vi.mock("@/stores/auth", () => ({
+  useAuthStore: () => ({
+    get user() {
+      return authUser.current;
+    },
+  }),
+}));
+vi.mock("@/lib/wavRecording", () => ({ recordingToWav: vi.fn() }));
 
 // This composable touches a lot of browser surface: navigator.mediaDevices,
 // MediaRecorder, AudioContext/AnalyserNode, and window.requestAnimationFrame.
@@ -114,6 +125,7 @@ let getUserMedia: ReturnType<typeof vi.fn>;
 let vibrateSpy: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  authUser.current = null;
   raf = new FakeRaf();
   getUserMedia = vi.fn().mockResolvedValue(new FakeMediaStream());
   vibrateSpy = vi.fn();
@@ -329,6 +341,26 @@ describe("transcription pipeline", () => {
 
     expect(onUtterance).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(state.value).toBe("listening"));
+  });
+
+  it.each([
+    { voice: "heym:F1", sent: "wav" },
+    { voice: "elevenlabs-voice", sent: "recording" },
+  ])("sends a $sent for the voice $voice", async ({ voice, sent }) => {
+    stubSupportedBrowser();
+    authUser.current = { tts_voice_id: voice };
+    const wav = new Blob(["RIFF"], { type: "audio/wav" });
+    vi.mocked(recordingToWav).mockResolvedValue(wav);
+    const onUtterance = vi.fn();
+    const { start, toggleMute } = useInteractiveVoice(onUtterance);
+    await start();
+    FakeMediaRecorder.instances.at(-1)!.emitChunk();
+    simulateLoudFrame();
+
+    toggleMute();
+    await vi.waitFor(() => expect(onUtterance).toHaveBeenCalled());
+
+    expect(vi.mocked(voiceApi.stt).mock.calls[0]![0] === wav).toBe(sent === "wav");
   });
 
   it("sets a transcription-failed error and keeps listening when stt rejects", async () => {

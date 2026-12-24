@@ -1888,7 +1888,7 @@ export const voiceApi = {
   },
   stt: async (blob: Blob): Promise<SttResult> => {
     const formData = new FormData();
-    formData.append("file", blob, "audio.webm");
+    formData.append("file", blob, blob.type === "audio/wav" ? "audio.wav" : "audio.webm");
     const response = await api.post<SttResult>("/voice/stt", formData, {
       headers: { "Content-Type": "multipart/form-data" },
     });

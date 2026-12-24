@@ -192,6 +192,18 @@ install_stt_model() {
 
 install_stt_model
 
+# Speech model behind the Converter node's text to audio conversion and Chat's built-in
+# voice (about 400 MB, downloaded once). Best-effort like the block above.
+install_tts_model() {
+    local target="$PROJECT_ROOT/backend/.cache/tts"
+    [ -f "$target/LICENSE" ] || echo -e "${YELLOW}Downloading the text to speech model...${NC}"
+    if ! sh "$PROJECT_ROOT/docker/install-tts-model.sh" "$target"; then
+        echo -e "${YELLOW}Could not download the text to speech model. Text to Audio and Chat's built-in voice will fail until 'sh docker/install-tts-model.sh backend/.cache/tts' succeeds.${NC}"
+    fi
+}
+
+install_tts_model
+
 python3 "$PROJECT_ROOT/scripts/prepare_env.py" >/dev/null
 
 set -a

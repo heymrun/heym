@@ -1,6 +1,6 @@
 # Converter
 
-The **Converter** node converts data and files between formats without writing code. It is technology-neutral so more formats can be added over time. It converts CSV, JSON, and XML data in both directions, runs Tesseract OCR to pull text out of images and PDFs, transcribes speech in audio files to text, and rewrites a stored file in another format.
+The **Converter** node converts data and files between formats without writing code. It is technology-neutral so more formats can be added over time. It converts CSV, JSON, and XML data in both directions, runs Tesseract OCR to pull text out of images and PDFs, transcribes speech in audio files to text, reads a text aloud into an audio file, and rewrites a stored file in another format.
 
 ## Overview
 
@@ -8,15 +8,15 @@ The **Converter** node converts data and files between formats without writing c
 |----------|-------|
 | Inputs | 1 |
 | Outputs | 1 |
-| Output | `$nodeLabel.result` (parsed data for `csvToJson` / `xmlToJson`, text for `jsonToCsv` / `jsonToXml`, extracted text for `imageToText` / `pdfToText`, the transcript for `audioToText`, new file metadata for `fileConvert`) |
+| Output | `$nodeLabel.result` (parsed data for `csvToJson` / `xmlToJson`, text for `jsonToCsv` / `jsonToXml`, extracted text for `imageToText` / `pdfToText`, the transcript for `audioToText`, new file metadata for `textToAudio` and `fileConvert`) |
 
 ## Parameters
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `label` | string | Node identifier (camelCase) |
-| `conversion` | string | `csvToJson` (CSV text → array of row objects), `jsonToCsv` (array of objects/rows → CSV text), `xmlToJson` (XML text → object), `jsonToXml` (object → XML text), `imageToText` (OCR an image), `pdfToText` (OCR every selected PDF page), `audioToText` (voice transcribe: speech in an audio file → text), or `fileConvert` (rewrite a stored file in another format) |
-| `source` | expression | The data to convert. Leave empty to use the node's first input |
+| `conversion` | string | `csvToJson` (CSV text → array of row objects), `jsonToCsv` (array of objects/rows → CSV text), `xmlToJson` (XML text → object), `jsonToXml` (object → XML text), `imageToText` (OCR an image), `pdfToText` (OCR every selected PDF page), `audioToText` (voice transcribe: speech in an audio file → text), `textToAudio` (text to speech: a text → an audio file), or `fileConvert` (rewrite a stored file in another format) |
+| `source` | expression | The data to convert, or the text to speak for `textToAudio`. Leave empty to use the node's first input |
 | `delimiter` | string | Single-character field separator (default `,`) |
 | `hasHeader` | boolean | `csvToJson` only — treat the first row as the header (default `true`) |
 | `trimValues` | boolean | `csvToJson` only — strip whitespace around header names and cell values (default `true`) |
@@ -33,6 +33,9 @@ The **Converter** node converts data and files between formats without writing c
 | `ocrPageRange` | expression | `pdfToText` only — `3` or `2-5`. Empty means every page |
 | `sttLanguage` | string | `audioToText` only: `auto` (default), a language code such as `tr`, or `custom` |
 | `sttLanguageCustom` | string | `audioToText` only: the language code used when `sttLanguage` is `custom`, e.g. `yue` |
+| `ttsLanguage` | string | `textToAudio` only: `auto` (default) or a language code such as `tr` |
+| `ttsVoice` | string | `textToAudio` only: `F1` (default) to `F5` are female voices, `M1` to `M5` male ones |
+| `ttsFormat` | string | `textToAudio` only: `mp3` (default) or `wav` |
 
 ## Behavior
 
@@ -44,6 +47,7 @@ The **Converter** node converts data and files between formats without writing c
 - **`imageToText`** runs Tesseract over a single image (PNG, JPEG, TIFF, WebP, BMP).
 - **`pdfToText`** rasterizes each selected page at `ocrDpi` and recognizes it. Every page goes through OCR, so a digital PDF with a perfectly good text layer is still re-read from pixels. That keeps scanned and digital documents behaving identically, at the cost of speed, so narrow `ocrPageRange` on long files.
 - **`audioToText`** transcribes the speech in an audio file (mp3, wav, ogg, opus, and flac; WhatsApp voice notes are `.opus` files). Recognition runs on the Heym instance itself with a Whisper model, so the audio never leaves it and no credential is needed. One multilingual model covers about a hundred languages and detects which one is spoken. Recordings can be up to 30 minutes long.
+- **`textToAudio`** reads a text aloud and stores the recording as a **new** Drive file. The voice runs on the Heym instance itself, so the text never leaves it, no credential is needed, and it costs nothing. A text can have up to 10,000 characters, about ten minutes of speech.
 - **`fileConvert`** rewrites the source file in another format and stores the result as a **new** Drive file. The original is never modified. Documents go through pandoc, images through Pillow, and JSON to CSV through the Python csv writer. An image cannot become a document and a document cannot become an image; to read text out of an image use `imageToText`.
 
 ## Getting the file in
@@ -74,6 +78,22 @@ The transcript comes back as one string in `$label.result` and as timed parts in
 
 Transcription is CPU work. Expect a recording to take a fraction of its own length on a few cores, and longer on a small instance. A file over 30 minutes is rejected, so split long recordings first.
 
+## Text to speech
+
+`textToAudio` speaks the text in `source`, which may mix words and expressions: `Hello $userInput.body.name, your order is ready.` There are five female and five male voices, and every one of them speaks all 31 languages: Arabic, Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish, Ukrainian, and Vietnamese. Chinese is not available.
+
+Leave `ttsLanguage` on `auto` and Heym works out the language from the text. A sentence or two is enough. When a text is too short to tell, `$label.language` is empty and the voice reads it without being told the language; name the language for short texts such as "OK" or a single name.
+
+The text is prepared for listening first. Markdown marks, link addresses, and code blocks are left out, and long numbers and amounts are read as words in the language of the text.
+
+The recording is saved to [Heym Drive](../reference/drive.md) under the label of the node. Share `$label.download_url`, or pass `$label.id` to another node.
+
+Speaking is CPU work: a minute of speech takes a few seconds on a modern server with four free cores and longer on a small instance. It uses about 550 MB of memory while it runs.
+
+### Using the voice responsibly
+
+The voice is AI-generated, so tell the people who hear it. The voice model, Supertonic 3, comes with a license that rules out some uses, among them impersonating somebody without their consent, spreading false information to harm others, giving medical advice, and fully automated decisions that affect a person's legal rights. The full list is in [THIRD-PARTY-NOTICES.md](https://github.com/heymrun/heym/blob/main/THIRD-PARTY-NOTICES.md).
+
 ## Encoding
 
 Recognized text is UTF-8 and keeps every character Tesseract produced. `ocrNormalizeUnicode` (on by default) applies NFC normalization, so a letter written as `s` plus a combining cedilla becomes a single `ş` — worth leaving on, because the two forms are not equal in comparisons or database lookups.
@@ -102,6 +122,19 @@ Recognized text is UTF-8 and keeps every character Tesseract produced. `ocrNorma
 | `$label.duration_seconds` | Length of the recording |
 | `$label.segments` | Array of `{ start, end, text }` with times in seconds |
 | `$label.file` | `{ id, filename, mime_type, size_bytes }` of the source file |
+
+`textToAudio` returns the new audio file:
+
+| Field | Description |
+|-------|-------------|
+| `$label.id` | UUID of the newly stored file |
+| `$label.filename` | The label of the node with `.mp3` or `.wav` |
+| `$label.mime_type` | `audio/mpeg` or `audio/wav` |
+| `$label.size_bytes` | Size of the new file |
+| `$label.download_url` | Drive download URL for the new file |
+| `$label.duration_seconds` | Length of the recording |
+| `$label.language` | The language you chose or Heym detected, empty when the text was too short to tell |
+| `$label.voice` | The voice that spoke |
 
 `fileConvert` returns the new file instead:
 
@@ -181,6 +214,24 @@ Transcribing a voice note uploaded through a file upload trigger:
 
 `$transcribe.result` holds the transcript and `$transcribe.language` the detected language, ready for an LLM node that summarizes the note or routes it.
 
+Reading a summary aloud:
+
+```json
+{
+  "type": "converter",
+  "data": {
+    "label": "speak",
+    "conversion": "textToAudio",
+    "source": "$summarize.text",
+    "ttsLanguage": "auto",
+    "ttsVoice": "F1",
+    "ttsFormat": "mp3"
+  }
+}
+```
+
+Send `$speak.download_url` in a message, or attach the file by `$speak.id`.
+
 Turning an agent's markdown report into a PDF:
 
 ```json
@@ -199,7 +250,7 @@ Downstream nodes read `$convertDoc.download_url` to share the PDF, or `$convertD
 
 ## Requirements
 
-OCR shells out to `tesseract` and poppler's `pdftoppm`, document conversion uses pandoc, and voice transcription runs a Whisper model. All of them ship with every way of running Heym, including `run.sh`, docker-compose, and the single release image on Docker or Kubernetes, so there is nothing to configure. Page limits, timeouts, the maximum DPI, and the maximum recording length are fixed platform values rather than settings.
+OCR shells out to `tesseract` and poppler's `pdftoppm`, document conversion uses pandoc, voice transcription runs a Whisper model, and text to speech runs the Supertonic model. All of them ship with every way of running Heym, including `run.sh`, docker-compose, and the single release image on Docker or Kubernetes, so there is nothing to configure. Page limits, timeouts, the maximum DPI, the maximum recording length, and the maximum length of a spoken text are fixed platform values rather than settings.
 
 ## Related
 
@@ -207,5 +258,6 @@ OCR shells out to `tesseract` and poppler's `pdftoppm`, document conversion uses
 - [JSON output mapper](./json-output-mapper-node.md) – Build a JSON response object
 - [File upload trigger](./file-upload-trigger-node.md) – Accept a file into Heym Drive
 - [Drive](./drive-node.md) – Store, fetch, and share files
+- [Chat Voice](../reference/chat-voice.md) – The same voices in the Chat tab
 - [Node Types](../reference/node-types.md) – Overview of all node types
 - [Expression DSL](../reference/expression-dsl.md) – Functions and syntax
