@@ -240,7 +240,9 @@ COPY docker/heym-opencode-docker /usr/local/bin/heym-opencode-docker
 # Playwright: install Chromium and final-stage system dependencies into the release image.
 # Outside root's home so a non-root sandbox (Kubernetes runs it as 65534) can read the browsers.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN cd /app/backend && uv run python -m playwright install --with-deps chromium
+# Playwright's dependency list includes Xvfb. Browsers run headless here, so the X server is removed.
+RUN cd /app/backend && uv run python -m playwright install --with-deps chromium \
+    && apt-get purge -y xvfb xserver-common
 
 ENV HEYM_CODEX_CLI_COMMAND=/usr/local/bin/heym-codex-docker \
     HEYM_CODEX_DOCKER_IMAGE=${HEYM_RELEASE_IMAGE} \
