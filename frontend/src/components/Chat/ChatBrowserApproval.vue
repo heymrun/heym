@@ -157,6 +157,7 @@ const outlineClass = "border border-border bg-card text-foreground hover:bg-acce
     <template v-if="canDecide && decide">
       <form
         v-if="changing"
+        data-heym-inline-edit
         class="flex scroll-mb-4 flex-col gap-2"
         @submit.prevent="answer('changed')"
       >

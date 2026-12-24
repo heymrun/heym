@@ -30,6 +30,7 @@ export const NODE_DOC_SLUGS: Record<NodeType, string> = {
   telegram: "telegram-node",
   slack: "slack-node",
   slackTrigger: "slack-trigger-node",
+  approval: "approval-node",
   discord: "discord-node",
   discordTrigger: "discord-trigger-node",
   imapTrigger: "imap-trigger-node",

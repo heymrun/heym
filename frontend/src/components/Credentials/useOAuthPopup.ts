@@ -41,9 +41,26 @@ export function isConnectedMaskedValue(maskedValue: string | null | undefined): 
   return maskedValue === "connected" || !!maskedValue?.startsWith("connected (");
 }
 
+/** Whether the callback page opens on another origin, whose message never reaches this one. */
+export function returnsElsewhere(authUrl: string, origin: string): boolean {
+  try {
+    const redirect = new URL(authUrl).searchParams.get("redirect_uri");
+    return !!redirect && new URL(redirect).origin !== origin;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the credential holds a working sign-in that it did not have in `before`. */
+export function signedInSince(before: Credential | null, now: Credential): boolean {
+  if (!isConnectedMaskedValue(now.masked_value) || now.sign_in_ended) return false;
+  return !before || before.updated_at !== now.updated_at;
+}
+
 /**
  * One OAuth popup flow. The callback page posts to `window.opener`; when the page was
- * opened without one (blocked popup, copied link) the credential is polled instead.
+ * opened without one (blocked popup, copied link) or on Heym's origin while Heym Work shows
+ * this dialog, the credential is polled instead.
  */
 export function useOAuthPopup(state: OAuthPopupState, config: OAuthPopupConfig): OAuthPopup {
   const credentialsApi = usePort(credentialsPortKey);
@@ -53,6 +70,7 @@ export function useOAuthPopup(state: OAuthPopupState, config: OAuthPopupConfig):
   let credentialId = "";
   let finished = false;
   let checking = false;
+  let connectedBefore: Credential | null = null;
   let statusDeadline = 0;
   let closedTimer: ReturnType<typeof setInterval> | null = null;
   let statusTimer: ReturnType<typeof setInterval> | null = null;
@@ -113,7 +131,7 @@ export function useOAuthPopup(state: OAuthPopupState, config: OAuthPopupConfig):
     checking = true;
     try {
       const credential = await credentialsApi.get(credentialId);
-      if (isConnectedMaskedValue(credential.masked_value)) await finishConnected(credential);
+      if (signedInSince(connectedBefore, credential)) await finishConnected(credential);
     } catch {
       // A failed check is retried on the next tick.
     } finally {
@@ -152,10 +170,12 @@ export function useOAuthPopup(state: OAuthPopupState, config: OAuthPopupConfig):
     try {
       credentialId = await prepare();
       const { auth_url: url } = await authorize(credentialId);
+      const elsewhere = returnsElsewhere(url, window.location.origin);
+      // A reconnect starts from "connected", so it is polled for only where no message comes.
+      connectedBefore = alreadyConnected && elsewhere ? await credentialsApi.get(credentialId) : null;
       authUrl.value = url;
       window.addEventListener("message", onMessage);
-      // A reconnect starts from "connected", so only a new connection can be polled for.
-      if (!alreadyConnected) {
+      if (!alreadyConnected || elsewhere) {
         statusDeadline = Date.now() + STATUS_POLL_LIMIT_MS;
         statusTimer = setInterval(() => void checkStatus(), STATUS_POLL_MS);
       }

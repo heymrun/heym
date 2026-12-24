@@ -205,9 +205,9 @@ is the gate. A card can only have one active run at a time.
 
 ## Human-in-the-loop and Codex questions
 
-If a chain workflow pauses — on a [Human-in-the-Loop](../reference/human-in-the-loop.md)
-node, on an agent's HITL tool, or because a [Codex](../nodes/codex-node.md) node needs
-more information — the run is persisted as pending and the card shows the amber pending
+If a chain workflow pauses — on an [Approval](../nodes/approval-node.md) node, a Slack
+approval, an agent's [HITL](../reference/human-in-the-loop.md) tool, or because a
+[Codex](../nodes/codex-node.md) node needs more information — the run is persisted as pending and the card shows the amber pending
 state. Each pause keeps its own answer surface: a HITL review link for HITL, the Codex
 follow-up screen for Codex.
 

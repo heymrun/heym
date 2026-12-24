@@ -678,7 +678,8 @@ class TestFormsAndOutputs(unittest.TestCase):
 class TestAnswers(unittest.TestCase):
     def _request(self, **internals: object) -> SimpleNamespace:
         return SimpleNamespace(
-            original_agent_output={"_slack": {"kind": "approval", "key": "k", **internals}}
+            deciders_only=False,
+            original_agent_output={"_slack": {"kind": "approval", "key": "k", **internals}},
         )
 
     def test_actions_map_to_review_decisions(self) -> None:
@@ -778,7 +779,9 @@ class TestInteractionsEndpoint(unittest.IsolatedAsyncioTestCase):
 
         config = slack.SlackBotConfig(bot_token="xoxb", signing_secret="s")
         request_row = SimpleNamespace(
-            id=uuid.uuid4(), original_agent_output={"_slack": {"kind": "approval", "key": "k"}}
+            id=uuid.uuid4(),
+            deciders_only=False,
+            original_agent_output={"_slack": {"kind": "approval", "key": "k"}},
         )
         payload = {
             "type": "block_actions",
@@ -833,6 +836,7 @@ class TestInteractionsEndpoint(unittest.IsolatedAsyncioTestCase):
         fields = slack.normalize_form_fields([{"label": "Reason"}])
         request_row = SimpleNamespace(
             id=uuid.uuid4(),
+            deciders_only=False,
             original_agent_output={
                 "_slack": {"kind": "form", "key": "k", "fields": fields, "formTitle": "Why"}
             },

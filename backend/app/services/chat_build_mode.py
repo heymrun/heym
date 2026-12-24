@@ -211,6 +211,8 @@ def build_mode_instructions(target_name: str | None, target_id: uuid.UUID | None
         "- Compare every run report with the user's request. Never finish after a failed or "
         "wrong run, unless that outcome is exactly what the user asked for.",
         "- To fix the workflow, change only what the report shows is wrong with patch_workflow.",
+        "- A test run with status pending stopped to ask a person. That is not a failure, so do "
+        "not change the workflow for it: say what it asks and give its reviewUrl, and stop.",
         "- When you need the user (missing information, a credential to create or pick, a data "
         "table to pick or create, a knowledge base, a decision), ask with a heym-clarify block and stop. The "
         "turn resumes after the answers.",

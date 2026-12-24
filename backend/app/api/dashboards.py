@@ -98,13 +98,15 @@ from app.services.hitl_service import build_public_base_url, list_review_sources
 from app.services.hitl_widget_service import (
     AI_FILTER_ERROR,
     HITL_WIDGET_TYPE,
-    apply_hitl_filter,
+    ReviewWidget,
+    apply_hitl_settings,
     check_hitl_filter_access,
     ensure_saved_filter_allowed,
     hidden_hitl_widgets,
-    hitl_filter_model,
-    hitl_filters_for_widgets,
     hitl_sources_context,
+    review_widget,
+    review_widgets,
+    with_review_settings,
 )
 from app.services.llm_provider import is_reasoning_model
 from app.services.llm_service import execute_llm
@@ -590,8 +592,12 @@ def _clone_workflow_graph(
 def _widget_to_response(
     widget: DashboardWidget,
     reachable_links: set[uuid.UUID] | None = None,
-    hitl_filter: HitlWidgetFilterModel | None = None,
+    reviews: ReviewWidget | None = None,
 ) -> DashboardWidgetResponse:
+    sources = [
+        HitlWidgetFilterModel.model_validate(source)
+        for source in (reviews.sources if reviews else ())
+    ]
     return DashboardWidgetResponse(
         id=widget.id,
         workflow_id=widget.workflow_id,
@@ -606,7 +612,9 @@ def _widget_to_response(
         link_label_field=widget.link_label_field,
         link_accessible=widget.link_dashboard_id is not None
         and widget.link_dashboard_id in (reachable_links or set()),
-        hitl_filter=hitl_filter,
+        hitl_filter=sources[0] if sources else None,
+        hitl_sources=sources,
+        hitl_layout=reviews.layout if reviews else None,
         updated_at=widget.updated_at,
     )
 
@@ -617,6 +625,17 @@ async def _reachable_links(
     """The row-link targets among ``widgets`` the caller can open."""
     targets = {w.link_dashboard_id for w in widgets if w.link_dashboard_id is not None}
     return await reachable_dashboard_ids(db, targets, user.id)
+
+
+async def _apply_review_settings(
+    db: AsyncSession, widget: DashboardWidget, body: WidgetUpdateRequest, user: User
+) -> None:
+    """Change which reviews a HITL widget shows and how; what the request leaves out stays."""
+    sources = body.hitl_sources
+    if sources is None and "hitl_filter" in body.model_fields_set:
+        sources = [body.hitl_filter] if body.hitl_filter is not None else []
+    if sources is not None or body.hitl_layout is not None:
+        await apply_hitl_settings(db, widget, user.id, sources=sources, layout=body.hitl_layout)
 
 
 async def _apply_row_link(
@@ -925,13 +944,13 @@ async def get_dashboard(
     )
     widgets = list(result.scalars().all())
     summary = _dashboard_summary(dashboard, owner, permission)
-    hitl_filters = await hitl_filters_for_widgets(db, widgets)
-    hidden = await hidden_hitl_widgets(db, hitl_filters, current_user.id, dashboard.owner_id)
+    reviews = await review_widgets(db, widgets)
+    hidden = await hidden_hitl_widgets(db, reviews, current_user.id, dashboard.owner_id)
     widgets = [w for w in widgets if w.id not in hidden]
     reachable = await _reachable_links(db, widgets, current_user)
     return DashboardResponse(
         **summary.model_dump(),
-        widgets=[_widget_to_response(w, reachable, hitl_filters.get(w.id)) for w in widgets],
+        widgets=[_widget_to_response(w, reachable, reviews.get(w.id)) for w in widgets],
     )
 
 
@@ -1027,6 +1046,14 @@ async def create_widget(
             )
         else:
             nodes, edges = _seed_widget_nodes(body.chart_type)
+            if body.chart_type == HITL_WIDGET_TYPE:
+                nodes = await with_review_settings(
+                    db,
+                    nodes,
+                    current_user.id,
+                    sources=body.hitl_sources,
+                    layout=body.hitl_layout,
+                )
         workflow = Workflow(
             name=body.title,
             description=body.description,
@@ -1058,7 +1085,7 @@ async def create_widget(
         widget_id=widget.id,
         widget_title=widget.title,
     )
-    return _widget_to_response(widget)
+    return _widget_to_response(widget, reviews=review_widget(widget, workflow.nodes))
 
 
 @router.post(
@@ -1122,7 +1149,9 @@ async def clone_widget(
         cloned_from=widget.id,
     )
     return _widget_to_response(
-        cloned_widget, await _reachable_links(db, [cloned_widget], current_user)
+        cloned_widget,
+        await _reachable_links(db, [cloned_widget], current_user),
+        review_widget(cloned_widget, cloned_workflow.nodes),
     )
 
 
@@ -1148,8 +1177,7 @@ async def update_widget(
     if body.cache_ttl_seconds is not None:
         widget.cache_ttl_seconds = body.cache_ttl_seconds
     await _apply_row_link(db, widget, body, current_user)
-    if "hitl_filter" in body.model_fields_set:
-        await apply_hitl_filter(db, widget, body.hitl_filter, current_user.id)
+    await _apply_review_settings(db, widget, body, current_user)
 
     # Propagate title/description onto the widget's hidden workflow so the canvas reflects them.
     # A run widget points at a real workflow, so never overwrite that workflow's description.
@@ -1164,9 +1192,9 @@ async def update_widget(
 
     await db.commit()
     await db.refresh(widget)
-    hitl_filters = await hitl_filters_for_widgets(db, [widget])
+    reviews = await review_widgets(db, [widget])
     return _widget_to_response(
-        widget, await _reachable_links(db, [widget], current_user), hitl_filters.get(widget.id)
+        widget, await _reachable_links(db, [widget], current_user), reviews.get(widget.id)
     )
 
 
@@ -1660,7 +1688,7 @@ async def ai_generate_widget(
             session_id=body.session_id,
         )
         widget = await save_generated_widget(session, dashboard, user, dsl, prompt=body.prompt)
-        return _widget_to_response(widget)
+        return _widget_to_response(widget, reviews=review_widget(widget, dsl.get("nodes")))
 
     return await run_ai_operation(request, db, current_user, generate)
 
@@ -1789,9 +1817,7 @@ async def ai_refine_widget(
             node_label="AI Widget Fine-tune",
         )
         previous_version = await apply_refined_widget(session, widget, workflow, user, dsl)
-        response = _widget_to_response(
-            widget, hitl_filter=hitl_filter_model(widget, dsl.get("nodes", []))
-        )
+        response = _widget_to_response(widget, reviews=review_widget(widget, dsl.get("nodes", [])))
         if previous_version is not None:
             response.previous_version_number = previous_version
         return response
@@ -1868,7 +1894,7 @@ async def revert_widget(
         widget_title=widget.title,
         version_number=version.version_number,
     )
-    return _widget_to_response(widget, hitl_filter=hitl_filter_model(widget, nodes))
+    return _widget_to_response(widget, reviews=review_widget(widget, nodes))
 
 
 # ─── Sharing ────────────────────────────────────────────────────────────────────────

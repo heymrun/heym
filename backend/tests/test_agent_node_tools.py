@@ -392,6 +392,7 @@ class TestAgentNodeToolIntegration(unittest.TestCase):
         ex._sub_agent_call_depth = 0
         ex.check_cancelled = MagicMock()
         ex.hitl_resume_context = {}
+        ex.revisions = {}
         ex.conversation_history = None
         ex.workflow_cache = {}
         ex.trace_user_id = None
@@ -601,6 +602,7 @@ class TestHitlSingleReviewPolicy(unittest.TestCase):
         ex.node_results = {}
         ex.actor_user_id = None
         ex.hitl_resume_context = {}
+        ex.revisions = {}
         return ex
 
     def test_policy_detection_single_review(self) -> None:

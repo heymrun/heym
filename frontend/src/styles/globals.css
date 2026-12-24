@@ -80,6 +80,7 @@
     --node-merge: 330 81% 60%;
     --node-set: 280 87% 60%;
     --node-slack: 330 80% 55%;
+    --node-approval: 84 70% 32%;
     --node-discord: 235 86% 65%;
     --node-telegram: 199 89% 48%;
     --node-email: 195 80% 45%;
@@ -186,6 +187,7 @@
     --node-merge: 330 81% 65%;
     --node-set: 280 87% 65%;
     --node-slack: 330 78% 60%;
+    --node-approval: 84 62% 52%;
     --node-discord: 235 84% 68%;
     --node-telegram: 199 89% 55%;
     --node-email: 195 78% 50%;

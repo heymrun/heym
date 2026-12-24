@@ -64,6 +64,7 @@ class SubmitHitlDecisionAtomicClaimTest(IsolatedAsyncioTestCase):
                 HITLDecisionRequest(action="accept"),
                 background_tasks,
                 db,
+                None,
             )
 
         self.assertEqual(response.status, "resolved")
@@ -85,6 +86,7 @@ class SubmitHitlDecisionAtomicClaimTest(IsolatedAsyncioTestCase):
                     HITLDecisionRequest(action="refuse"),
                     background_tasks,
                     db,
+                    None,
                 )
 
         self.assertEqual(ctx.exception.status_code, 409)
@@ -110,6 +112,7 @@ class SubmitHitlDecisionAtomicClaimTest(IsolatedAsyncioTestCase):
                     HITLDecisionRequest(action="accept"),
                     background_tasks,
                     db,
+                    None,
                 )
 
         self.assertEqual(ctx.exception.status_code, 410)

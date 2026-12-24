@@ -63,8 +63,8 @@ test("renders HITL Review and submits acceptance with a mocked API", {
   await page.goto(`/review/${token}`);
   await expect(page.getByRole("heading", { name: "Approval Workflow" })).toBeVisible();
   await expect(page.getByText("Please approve this generated plan.")).toBeVisible();
-  await page.getByRole("button", { name: "Accept" }).click();
-  await expect(page.getByText(/Accepted successfully/)).toBeVisible();
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText(/Approved\./)).toBeVisible();
 });
 
 test("browses documentation articles", async ({ page }) => {

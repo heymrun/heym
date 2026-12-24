@@ -20,14 +20,27 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
     releaseId: "2026.42",
     publishedAt: new Date("2026-12-07T12:00:00Z"),
-    headline: "Files in the AI Assistant, a browser in Chat you can watch, partial workflow edits and AI Fix, Prompt Suite imports, regenerated replies, and suggested prompts",
+    headline: "Approval steps with change requests, files in the AI Assistant, a browser in Chat you can watch, partial workflow edits and AI Fix, and Prompt Suite imports",
     releaseTour: {
       label: "New in Heym",
       introTitle: "New in this release",
-      introDescription: "Give the AI Assistant a file and have it build for what is in it, watch Chat work on a website, fix a failed run with one click, change parts of a large workflow without rewriting it, import past runs into Prompt Suites, regenerate a reply, and take the suggested next message.",
-      sectionOrder: ["assistant-files", "chat-browse-web", "assistant-changes", "prompt-history", "chat-regenerate-next-prompt"],
+      introDescription: "Ask a person before a workflow goes on, give the AI Assistant a file and have it build for what is in it, watch Chat work on a website, fix a failed run with one click, change parts of a large workflow without rewriting it, and import past runs into Prompt Suites.",
+      sectionOrder: ["approval-step", "assistant-files", "chat-browse-web", "assistant-changes", "prompt-history"],
     },
     sections: [{
+      id: "approval-step",
+      title: "Ask a person before a workflow goes on",
+      blocks: [{
+        type: "prose",
+        markdown: "The new **Approval** node asks and waits: approve a text, pick an answer, or fill in a form. A yes goes on, and a no stops what waits behind it. **Request changes** sends the text back with a note, the AI step writes it again, and Heym asks once more. Name who decides, let Heym ask in Slack too, and set when it reminds and when the run ends. The first answer counts and closes the question everywhere. Agents with human review take change requests and named people as well, the review page and HITL widgets show answers and form fields, and the run history keeps every round.",
+      }],
+      tour: {
+        description: "Let a person approve, choose or fill in what is missing, in Heym or in Slack, before the next step runs.",
+        useCases: ["Approve a reply before it goes to a customer", "Let the team pick a supplier in Slack or in Heym", "Ask for a missing order number and go on"],
+        tourVisual: "approval-step",
+        docTarget: { categoryId: "nodes", slug: "approval-node", title: "Approval" },
+      },
+    }, {
       id: "assistant-files",
       title: "Give the AI Assistant a file",
       blocks: [{
@@ -78,19 +91,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Save a tricky support question", "Check a prompt change against past replies", "Review cases that used tools"],
         tourVisual: "prompt-history",
         docTarget: { categoryId: "tabs", slug: "evals-tab", title: "Evals" },
-      },
-    }, {
-      id: "chat-regenerate-next-prompt",
-      title: "Regenerate replies, take the next prompt",
-      blocks: [{
-        type: "prose",
-        markdown: "**Regenerate** under the latest reply in Chat writes a new answer to the same message and keeps the earlier one: the arrows next to it switch between versions, and your next message continues from the version shown. Actions a reply already took, such as running or saving a workflow or changing a board, never run again: a reply that acted asks first and lists them, and its new answer gets read-only tools. When a reply finishes, the message field suggests a likely next message in grey, in the language you write in, and a reply that finished in the background has one ready when you open the chat. **Tab** takes it so you can edit it, **Escape** dismisses it, and nothing is sent until you press Enter. Heym Work's Chat has both.",
-      }],
-      tour: {
-        description: "Get a new answer without repeating what the old one did, and continue with a suggested next message.",
-        useCases: ["Ask for a shorter or clearer answer to the same question", "Compare two answers and continue from the better one", "Follow up on a run report with one key press"],
-        tourVisual: "chat-regenerate-next-prompt",
-        docTarget: { categoryId: "tabs", slug: "chat-tab", title: "Chat" },
       },
     }],
   },

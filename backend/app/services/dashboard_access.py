@@ -8,7 +8,7 @@ through :func:`writable_shared_widget_workflow_ids`.
 
 import uuid
 
-from sqlalchemy import Select, or_, select
+from sqlalchemy import ColumnElement, Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Dashboard, DashboardShare, DashboardTeamShare, DashboardWidget, TeamMember
@@ -32,6 +32,12 @@ def _grants(user_id: uuid.UUID) -> Select:
         DashboardTeamShare.team_id.in_(_team_ids(user_id))
     )
     return direct.union_all(via_team)
+
+
+def dashboard_access_clause(user_id: uuid.UUID) -> ColumnElement[bool]:
+    """A WHERE clause for the dashboards ``user_id`` owns or has been shared."""
+    grants = _grants(user_id).subquery()
+    return or_(Dashboard.owner_id == user_id, Dashboard.id.in_(select(grants.c.dashboard_id)))
 
 
 def writable_shared_widget_workflow_ids(user_id: uuid.UUID) -> Select:

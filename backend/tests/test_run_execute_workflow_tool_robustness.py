@@ -716,10 +716,11 @@ class CodexVsHITLDifferentiationTests(unittest.IsolatedAsyncioTestCase):
             patch("app.api.ai_assistant.get_workflow_for_user", AsyncMock(return_value=workflow)),
             patch("app.api.ai_assistant.ensure_hitl_request_is_actionable", MagicMock()),
             patch(
-                "app.api.ai_assistant.claim_hitl_request_for_decision", AsyncMock(return_value=True)
+                "app.services.review_decisions.claim_hitl_request_for_decision",
+                AsyncMock(return_value=True),
             ),
             patch(
-                "app.api.ai_assistant.build_hitl_resolved_output",
+                "app.services.review_decisions.build_hitl_resolved_output",
                 MagicMock(return_value={"approved": True}),
             ),
             patch(
@@ -980,10 +981,11 @@ class CodexVsHITLDifferentiationTests(unittest.IsolatedAsyncioTestCase):
             patch("app.api.ai_assistant.get_workflow_for_user", AsyncMock(return_value=workflow)),
             patch("app.api.ai_assistant.ensure_hitl_request_is_actionable", MagicMock()),
             patch(
-                "app.api.ai_assistant.claim_hitl_request_for_decision", AsyncMock(return_value=True)
+                "app.services.review_decisions.claim_hitl_request_for_decision",
+                AsyncMock(return_value=True),
             ),
             patch(
-                "app.api.ai_assistant.build_hitl_resolved_output",
+                "app.services.review_decisions.build_hitl_resolved_output",
                 MagicMock(return_value={"approved": True}),
             ),
             patch(
@@ -1032,10 +1034,11 @@ class CodexVsHITLDifferentiationTests(unittest.IsolatedAsyncioTestCase):
             patch("app.api.ai_assistant.get_workflow_for_user", AsyncMock(return_value=workflow)),
             patch("app.api.ai_assistant.ensure_hitl_request_is_actionable", MagicMock()),
             patch(
-                "app.api.ai_assistant.claim_hitl_request_for_decision", AsyncMock(return_value=True)
+                "app.services.review_decisions.claim_hitl_request_for_decision",
+                AsyncMock(return_value=True),
             ),
             patch(
-                "app.api.ai_assistant.build_hitl_resolved_output",
+                "app.services.review_decisions.build_hitl_resolved_output",
                 MagicMock(return_value={"approved": True}),
             ),
             patch(

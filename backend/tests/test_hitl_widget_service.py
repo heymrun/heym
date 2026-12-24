@@ -28,18 +28,20 @@ from app.services.dashboard_data import compute_widget_data
 from app.services.hitl_service import REVIEW_SOURCE_ERROR
 from app.services.hitl_widget_filter import (
     HITL_FILTER_ACCESS_ERROR,
+    HitlWidgetFilter,
     ReviewSource,
     ReviewStep,
 )
 from app.services.hitl_widget_service import (
     AI_FILTER_ERROR,
     HIDDEN_WIDGET_DETAIL,
-    apply_hitl_filter,
+    ReviewWidget,
+    apply_hitl_settings,
     check_hitl_filter_access,
     ensure_saved_filter_allowed,
     hidden_hitl_widgets,
-    hitl_filters_for_widgets,
     hitl_sources_context,
+    review_widgets,
 )
 from tests.route_requests import json_request
 
@@ -78,6 +80,10 @@ def _widget_workflow(nodes: list) -> MagicMock:
     workflow.nodes = nodes
     workflow.edges = []
     return workflow
+
+
+def _shows(*sources: HitlWidgetFilter) -> ReviewWidget:
+    return ReviewWidget(sources, "cards")
 
 
 def _found(value: object) -> MagicMock:
@@ -204,16 +210,46 @@ class ReadAccessTest(IsolatedAsyncioTestCase):
         shared, foreign = uuid.uuid4(), uuid.uuid4()
         open_widget, closed_widget = uuid.uuid4(), uuid.uuid4()
         filters = {
-            open_widget: HitlWidgetFilterModel(workflow_id=shared),
-            closed_widget: HitlWidgetFilterModel(workflow_id=foreign, node_id="a1"),
+            open_widget: _shows(HitlWidgetFilter(shared)),
+            closed_widget: _shows(HitlWidgetFilter(foreign, "a1")),
         }
         with patch(f"{SERVICE}.reachable_review_workflows", new=self._reach(shared)):
             hidden = await hidden_hitl_widgets(AsyncMock(), filters, uuid.uuid4(), uuid.uuid4())
         self.assertEqual(hidden, {closed_widget})
 
+    async def test_a_widget_with_several_sources_shows_the_ones_its_viewer_may_see(self) -> None:
+        shared, foreign, widget_id = (uuid.uuid4() for _ in range(3))
+        widgets = {widget_id: _shows(HitlWidgetFilter(foreign), HitlWidgetFilter(shared, "a1"))}
+        payload = {
+            "type": "hitl",
+            "title": "Reviews",
+            "filter": {"workflow_id": str(foreign), "node_id": None},
+            "filters": [
+                {"workflow_id": str(foreign), "node_id": None},
+                {"workflow_id": str(shared), "node_id": "a1"},
+            ],
+        }
+        response = WidgetDataResponse(
+            widget_id=widget_id, payload=payload, cached=False, computed_at=None
+        )
+        with patch(f"{SERVICE}.reachable_review_workflows", new=self._reach(shared)):
+            hidden = await hidden_hitl_widgets(AsyncMock(), widgets, uuid.uuid4(), uuid.uuid4())
+            checked = await check_hitl_filter_access(
+                AsyncMock(), response, uuid.uuid4(), dashboard_owner=False
+            )
+        self.assertEqual(hidden, set())
+        self.assertEqual(
+            checked.payload,
+            {
+                "type": "hitl",
+                "title": "Reviews",
+                "filter": {"workflow_id": str(shared), "node_id": "a1"},
+            },
+        )
+
     async def test_the_dashboard_owner_keeps_every_widget(self) -> None:
         owner = uuid.uuid4()
-        filters = {uuid.uuid4(): HitlWidgetFilterModel(workflow_id=uuid.uuid4())}
+        filters = {uuid.uuid4(): _shows(HitlWidgetFilter(uuid.uuid4()))}
         with patch(f"{SERVICE}.reachable_review_workflows", new=AsyncMock()) as reach:
             hidden = await hidden_hitl_widgets(AsyncMock(), filters, owner, owner)
         self.assertEqual(hidden, set())
@@ -234,12 +270,12 @@ class ReadAccessTest(IsolatedAsyncioTestCase):
         owner_row.scalar_one.return_value = owner
         db = MagicMock()
         db.execute = AsyncMock(side_effect=[owner_row, widgets])
-        filters = {hidden.id: HitlWidgetFilterModel(workflow_id=uuid.uuid4())}
+        filters = {hidden.id: _shows(HitlWidgetFilter(uuid.uuid4()))}
         with (
             patch.object(
                 dash_api, "_get_dashboard_for_user", AsyncMock(return_value=(dashboard, "read"))
             ),
-            patch.object(dash_api, "hitl_filters_for_widgets", AsyncMock(return_value=filters)),
+            patch.object(dash_api, "review_widgets", AsyncMock(return_value=filters)),
             patch.object(dash_api, "_reachable_links", AsyncMock(return_value=set())),
             patch(f"{SERVICE}.reachable_review_workflows", new=self._reach()),
         ):
@@ -251,11 +287,11 @@ class ReadAccessTest(IsolatedAsyncioTestCase):
 class SettingsSaveTest(IsolatedAsyncioTestCase):
     async def test_only_a_hitl_widget_takes_a_filter(self) -> None:
         with self.assertRaises(HTTPException) as ctx:
-            await apply_hitl_filter(
+            await apply_hitl_settings(
                 AsyncMock(),
                 _widget("bar"),
-                HitlWidgetFilterModel(workflow_id=uuid.uuid4()),
                 uuid.uuid4(),
+                sources=[HitlWidgetFilterModel(workflow_id=uuid.uuid4())],
             )
         self.assertEqual(ctx.exception.status_code, 400)
 
@@ -270,8 +306,11 @@ class SettingsSaveTest(IsolatedAsyncioTestCase):
             patch(f"{SERVICE}.add_workflow_version", new=AsyncMock()) as version,
         ):
             with self.assertRaises(HTTPException) as ctx:
-                await apply_hitl_filter(
-                    db, _widget(), HitlWidgetFilterModel(workflow_id=uuid.uuid4()), uuid.uuid4()
+                await apply_hitl_settings(
+                    db,
+                    _widget(),
+                    uuid.uuid4(),
+                    sources=[HitlWidgetFilterModel(workflow_id=uuid.uuid4())],
                 )
 
         self.assertEqual(ctx.exception.status_code, 422)
@@ -290,8 +329,11 @@ class SettingsSaveTest(IsolatedAsyncioTestCase):
             patch(f"{SERVICE}.ensure_review_source", new=AsyncMock()) as check,
             patch(f"{SERVICE}.add_workflow_version", new=AsyncMock()) as version,
         ):
-            await apply_hitl_filter(
-                db, widget, HitlWidgetFilterModel(workflow_id=source, node_id=" a1 "), actor
+            await apply_hitl_settings(
+                db,
+                widget,
+                actor,
+                sources=[HitlWidgetFilterModel(workflow_id=source, node_id=" a1 ")],
             )
 
         self.assertEqual(check.await_args.args[1], actor)
@@ -299,6 +341,30 @@ class SettingsSaveTest(IsolatedAsyncioTestCase):
         self.assertEqual(version.await_args.args[2].nodes, _hitl_nodes())
         self.assertEqual(workflow.nodes, _hitl_nodes(source, "a1"))
         self.assertGreater(widget.updated_at, before)
+
+    async def test_a_source_that_was_there_is_not_checked_again(self) -> None:
+        kept, added = uuid.uuid4(), uuid.uuid4()
+        workflow = _widget_workflow(_hitl_nodes(kept))
+        db = AsyncMock()
+        db.execute.return_value = _found(workflow)
+        with (
+            patch(f"{SERVICE}.ensure_review_source", new=AsyncMock()) as check,
+            patch(f"{SERVICE}.add_workflow_version", new=AsyncMock()) as version,
+        ):
+            await apply_hitl_settings(
+                db,
+                _widget(),
+                uuid.uuid4(),
+                sources=[HitlWidgetFilterModel(workflow_id=item) for item in (kept, added)],
+                layout="list",
+            )
+
+        check.assert_awaited_once()
+        self.assertEqual(check.await_args.args[2], HitlWidgetFilter(added))
+        version.assert_awaited_once()
+        data = workflow.nodes[0]["data"]
+        self.assertEqual(len(data["hitlSources"]), 2)
+        self.assertEqual(data["hitlLayout"], "list")
 
     async def test_null_shows_every_review_again_without_a_scope_check(self) -> None:
         workflow = _widget_workflow(_hitl_nodes(uuid.uuid4(), "a1"))
@@ -308,7 +374,7 @@ class SettingsSaveTest(IsolatedAsyncioTestCase):
             patch(f"{SERVICE}.ensure_review_source", new=AsyncMock()) as check,
             patch(f"{SERVICE}.add_workflow_version", new=AsyncMock()) as version,
         ):
-            await apply_hitl_filter(db, _widget(), None, uuid.uuid4())
+            await apply_hitl_settings(db, _widget(), uuid.uuid4(), sources=[])
 
         check.assert_not_awaited()
         version.assert_awaited_once()
@@ -320,8 +386,12 @@ class SettingsSaveTest(IsolatedAsyncioTestCase):
         db = AsyncMock()
         db.execute.return_value = _found(workflow)
         with patch(f"{SERVICE}.add_workflow_version", new=AsyncMock()) as version:
-            await apply_hitl_filter(
-                db, _widget(), HitlWidgetFilterModel(workflow_id=source), uuid.uuid4()
+            await apply_hitl_settings(
+                db,
+                _widget(),
+                uuid.uuid4(),
+                sources=[HitlWidgetFilterModel(workflow_id=source)],
+                layout="cards",
             )
         version.assert_not_awaited()
 
@@ -335,8 +405,8 @@ class SettingsSaveTest(IsolatedAsyncioTestCase):
                 dash_api, "_load_widget_for_user", AsyncMock(return_value=(widget, None, "write"))
             ),
             patch.object(dash_api, "_reachable_links", AsyncMock(return_value=set())),
-            patch.object(dash_api, "apply_hitl_filter", AsyncMock()) as apply,
-            patch.object(dash_api, "hitl_filters_for_widgets", AsyncMock(return_value={})),
+            patch.object(dash_api, "apply_hitl_settings", AsyncMock()) as apply,
+            patch.object(dash_api, "review_widgets", AsyncMock(return_value={})),
         ):
             await dash_api.update_widget(
                 widget.id, WidgetUpdateRequest(cache_ttl_seconds=60), _user(), db
@@ -346,7 +416,7 @@ class SettingsSaveTest(IsolatedAsyncioTestCase):
                 widget.id, WidgetUpdateRequest(hitl_filter=None), _user(), db
             )
 
-        self.assertIsNone(apply.await_args.args[2])
+        self.assertEqual(apply.await_args.kwargs, {"sources": [], "layout": None})
 
     async def test_responses_carry_each_hitl_widgets_filter(self) -> None:
         source = uuid.uuid4()
@@ -357,16 +427,14 @@ class SettingsSaveTest(IsolatedAsyncioTestCase):
         db = AsyncMock()
         db.execute.return_value = rows
 
-        filters = await hitl_filters_for_widgets(db, [hitl, chart])
+        filters = await review_widgets(db, [hitl, chart])
 
-        self.assertEqual(
-            filters, {hitl.id: HitlWidgetFilterModel(workflow_id=source, node_id="a1")}
-        )
+        self.assertEqual(filters, {hitl.id: _shows(HitlWidgetFilter(source, "a1"))})
         self.assertEqual(db.execute.await_count, 1)
 
     async def test_a_page_without_hitl_widgets_costs_no_query(self) -> None:
         db = AsyncMock()
-        self.assertEqual(await hitl_filters_for_widgets(db, [_widget("bar")]), {})
+        self.assertEqual(await review_widgets(db, [_widget("bar")]), {})
         db.execute.assert_not_awaited()
 
 

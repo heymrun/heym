@@ -93,6 +93,7 @@ import {
   s3OperationOptions,
   supabaseOperationOptions,
 } from "./operationOptions";
+import { useApprovalExpressionFields } from "./nodes/approvalExpressionFields";
 import { useGoogleMeetExpressionFields } from "./nodes/googleMeetExpressionFields";
 import { useGristColumns } from "./nodes/useGristColumns";
 import { useOutlookCalendarExpressionFields } from "./nodes/outlookCalendarExpressionFields";
@@ -145,6 +146,7 @@ export function usePropertiesPanelController() {
     telegram: "node-telegram",
     slack: "node-slack",
     slackTrigger: "node-slack",
+    approval: "node-approval",
     discord: "node-discord",
     discordTrigger: "node-discord",
     imapTrigger: "node-email",
@@ -483,6 +485,8 @@ export function usePropertiesPanelController() {
   const agentSystemInstructionInputRef = ref<ExpandableFieldRef | null>(null);
   const agentImageExpressionInputRef = ref<ExpandableFieldRef | null>(null);
   const agentExtraBodyExpressionInputRef = ref<ExpandableFieldRef | null>(null);
+  const agentReviewGuidelinesInputRef = ref<ExpandableFieldRef | null>(null);
+  const agentReviewDecidersInputRef = ref<ExpandableFieldRef | null>(null);
   const agentMcpEnvInputRefs = ref<Map<string, ExpandableFieldRef>>(new Map());
   const currentAgentExpressionFieldIndex = ref(0);
   const codexRepositoryUrlExpressionInputRef = ref<ExpandableFieldRef | null>(null);
@@ -618,6 +622,7 @@ export function usePropertiesPanelController() {
   ];
   const crawlerUrlInputRef = ref<ExpandableFieldRef | null>(null);
   const consoleLogMessageInputRef = ref<ExpandableFieldRef | null>(null);
+  const approvalExpressionFields = useApprovalExpressionFields(computed(() => workflowStore.selectedNode));
   const googleMeetExpressionFields = useGoogleMeetExpressionFields(computed(() => workflowStore.selectedNode));
   const outlookCalendarExpressionFields = useOutlookCalendarExpressionFields(computed(() => workflowStore.selectedNode));
   const codeParametersInputRef = ref<ExpandableFieldRef | null>(null);
@@ -2187,6 +2192,7 @@ export function usePropertiesPanelController() {
     rabbitmqMessageBodyInputRef.value?.closeExpandDialog();
     crawlerUrlInputRef.value?.closeExpandDialog();
     consoleLogMessageInputRef.value?.closeExpandDialog();
+    approvalExpressionFields.closeAll();
     googleMeetExpressionFields.closeAll();
     outlookCalendarExpressionFields.closeAll();
     codeExpressionFields.closeAll();
@@ -2219,6 +2225,8 @@ export function usePropertiesPanelController() {
     llmImageExpressionInputRef.value?.closeExpandDialog();
     agentSystemInstructionInputRef.value?.closeExpandDialog();
     agentImageExpressionInputRef.value?.closeExpandDialog();
+    agentReviewGuidelinesInputRef.value?.closeExpandDialog();
+    agentReviewDecidersInputRef.value?.closeExpandDialog();
     for (const input of agentMcpEnvInputRefs.value.values()) {
       input.closeExpandDialog();
     }
@@ -2836,6 +2844,12 @@ export function usePropertiesPanelController() {
         }
       };
       nextTick(() => tryOpenDialog());
+    } else if (nodeType === "approval") {
+      const tryOpenDialog = (attempts = 0): void => {
+        if (attempts > 20 || workflowStore.selectedNode?.type !== "approval") return;
+        if (!approvalExpressionFields.openAt()) setTimeout(() => tryOpenDialog(attempts + 1), 100);
+      };
+      nextTick(() => tryOpenDialog());
     } else if (nodeType === "googleMeet") {
       const tryOpenDialog = (attempts = 0): void => {
         if (attempts > 20 || workflowStore.selectedNode?.type !== "googleMeet") return;
@@ -3384,11 +3398,15 @@ export function usePropertiesPanelController() {
     } else if (index === 2 && n.data.imageInputEnabled) {
       agentImageExpressionInputRef.value?.openExpandDialog();
     } else if (index >= baseCount) {
-      // Extra body sits after the MCP env slots so adding it never shifts their indices.
+      // Human review and extra body sit after the MCP env slots so they never shift their indices.
       const envIndex = index - baseCount;
       const connId = agentMcpEnvConnectionIds.value[envIndex];
       if (connId) {
         agentMcpEnvInputRefs.value.get(connId)?.openExpandDialog();
+      } else if (index === agentReviewExpressionIndex.value) {
+        agentReviewGuidelinesInputRef.value?.openExpandDialog();
+      } else if (n.data.hitlEnabled && index === agentReviewExpressionIndex.value + 1) {
+        agentReviewDecidersInputRef.value?.openExpandDialog();
       } else if (index === agentExtraBodyExpressionIndex.value) {
         agentExtraBodyExpressionInputRef.value?.openExpandDialog();
       }
@@ -3411,6 +3429,8 @@ export function usePropertiesPanelController() {
     agentSystemInstructionInputRef.value?.closeExpandDialog();
     userMessageInputRef.value?.closeExpandDialog();
     agentImageExpressionInputRef.value?.closeExpandDialog();
+    agentReviewGuidelinesInputRef.value?.closeExpandDialog();
+    agentReviewDecidersInputRef.value?.closeExpandDialog();
     agentExtraBodyExpressionInputRef.value?.closeExpandDialog();
     for (const input of agentMcpEnvInputRefs.value.values()) {
       input.closeExpandDialog();
@@ -7547,13 +7567,22 @@ export function usePropertiesPanelController() {
     return base + (n.data.imageInputEnabled ? 1 : 0) + extraBodySlot;
   });
 
+  /** Slot index of the approval guidelines, followed by who decides; -1 without human review. */
+  const agentReviewExpressionIndex = computed((): number => {
+    const n = workflowStore.selectedNode;
+    if (!n || n.type !== "agent" || !n.data.hitlEnabled) {
+      return -1;
+    }
+    return (n.data.imageInputEnabled ? 3 : 2) + agentMcpEnvConnectionIds.value.length;
+  });
+
   /** Slot index of the extra body field, or -1 while the toggle is off. */
   const agentExtraBodyExpressionIndex = computed((): number => {
     const n = workflowStore.selectedNode;
     if (!n || n.type !== "agent" || !n.data.extraBodyEnabled) {
       return -1;
     }
-    return (n.data.imageInputEnabled ? 3 : 2) + agentMcpEnvConnectionIds.value.length;
+    return agentExpressionFieldCount.value - 1;
   });
 
   const agentExpressionFieldCount = computed((): number => {
@@ -7564,6 +7593,7 @@ export function usePropertiesPanelController() {
     return (
       (n.data.imageInputEnabled ? 3 : 2) +
       agentMcpEnvConnectionIds.value.length +
+      (n.data.hitlEnabled ? 2 : 0) +
       (n.data.extraBodyEnabled ? 1 : 0)
     );
   });
@@ -9166,6 +9196,8 @@ export function usePropertiesPanelController() {
     agentSystemInstructionInputRef,
     agentImageExpressionInputRef,
     agentExtraBodyExpressionInputRef,
+    agentReviewGuidelinesInputRef,
+    agentReviewDecidersInputRef,
     codexRepositoryUrlExpressionInputRef,
     codexBaseBranchExpressionInputRef,
     codexTaskPromptExpressionInputRef,
@@ -9225,6 +9257,7 @@ export function usePropertiesPanelController() {
     codeParametersInputRef,
     codeFilesInputRef,
     codeExpressionFields,
+    approvalExpressionFields,
     googleMeetExpressionFields,
     outlookCalendarExpressionFields,
     converterExpressionFieldCount,
@@ -9668,6 +9701,7 @@ export function usePropertiesPanelController() {
     llmExtraBodyExpressionIndex,
     agentExpressionFieldCount,
     agentExtraBodyExpressionIndex,
+    agentReviewExpressionIndex,
     mcpCallArgumentKeys,
     mcpCallExpressionFieldCount,
     selectedModelIsReasoning,

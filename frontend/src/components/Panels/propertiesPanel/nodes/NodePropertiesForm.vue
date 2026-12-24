@@ -24,6 +24,7 @@ import OutputNodeProperties from "./OutputNodeProperties.vue";
 import ConsoleLogNodeProperties from "./ConsoleLogNodeProperties.vue";
 import ChartOutputNodeProperties from "./ChartOutputNodeProperties.vue";
 import SlackNodeProperties from "./SlackNodeProperties.vue";
+import ApprovalNodeProperties from "./ApprovalNodeProperties.vue";
 import DiscordNodeProperties from "./DiscordNodeProperties.vue";
 import TelegramNodeProperties from "./TelegramNodeProperties.vue";
 import SendEmailNodeProperties from "./SendEmailNodeProperties.vue";
@@ -100,6 +101,7 @@ const { selectedNode } = usePropertiesPanelContext();
   <ConsoleLogNodeProperties v-else-if="selectedNode?.type === 'consoleLog'" />
   <ChartOutputNodeProperties v-else-if="selectedNode?.type === 'chartOutput'" />
   <SlackNodeProperties v-else-if="selectedNode?.type === 'slack'" />
+  <ApprovalNodeProperties v-else-if="selectedNode?.type === 'approval'" />
   <DiscordNodeProperties v-else-if="selectedNode?.type === 'discord'" />
   <TelegramNodeProperties v-else-if="selectedNode?.type === 'telegram'" />
   <SendEmailNodeProperties v-else-if="selectedNode?.type === 'sendEmail'" />

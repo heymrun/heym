@@ -48,7 +48,7 @@ The **Converter** node converts data and files between formats without writing c
 - **`pdfToText`** rasterizes each selected page at `ocrDpi` and recognizes it. Every page goes through OCR, so a digital PDF with a perfectly good text layer is still re-read from pixels. That keeps scanned and digital documents behaving identically, at the cost of speed, so narrow `ocrPageRange` on long files.
 - **`audioToText`** transcribes the speech in an audio file (mp3, wav, ogg, opus, and flac; WhatsApp voice notes are `.opus` files). Recognition runs on the Heym instance itself with a Whisper model, so the audio never leaves it and no credential is needed. One multilingual model covers about a hundred languages and detects which one is spoken. Recordings can be up to 30 minutes long.
 - **`textToAudio`** reads a text aloud and stores the recording as a **new** Drive file. The voice runs on the Heym instance itself, so the text never leaves it, no credential is needed, and it costs nothing. A text can have up to 10,000 characters, about ten minutes of speech.
-- **`fileConvert`** rewrites the source file in another format and stores the result as a **new** Drive file. The original is never modified. Documents go through pandoc, images through Pillow, and JSON to CSV through the Python csv writer. An image cannot become a document and a document cannot become an image; to read text out of an image use `imageToText`.
+- **`fileConvert`** rewrites the source file in another format and stores the result as a **new** Drive file. The original is never modified. Documents go through pandoc, images through Pillow, and JSON to CSV through the Python csv writer. An image cannot become a document and a document cannot become an image; to read text out of an image use `imageToText`. A picture that the document links from the public web is loaded into a `pdf`, `docx` or `epub` (up to 30 pictures of 10 MB each). Anything else a document links to, such as a stylesheet or a picture on a private network, is left out.
 
 ## Getting the file in
 
@@ -250,7 +250,7 @@ Downstream nodes read `$convertDoc.download_url` to share the PDF, or `$convertD
 
 ## Requirements
 
-OCR shells out to `tesseract` and poppler's `pdftoppm`, document conversion uses pandoc, voice transcription runs a Whisper model, and text to speech runs the Supertonic model. All of them ship with every way of running Heym, including `run.sh`, docker-compose, and the single release image on Docker or Kubernetes, so there is nothing to configure. Page limits, timeouts, the maximum DPI, the maximum recording length, and the maximum length of a spoken text are fixed platform values rather than settings.
+OCR shells out to `tesseract` and poppler's `pdftoppm`, document conversion uses pandoc and WeasyPrint (68 or newer), voice transcription runs a Whisper model, and text to speech runs the Supertonic model. All of them ship with every way of running Heym, including `run.sh`, docker-compose, and the single release image on Docker or Kubernetes, so there is nothing to configure. Page limits, timeouts, the maximum DPI, the maximum recording length, and the maximum length of a spoken text are fixed platform values rather than settings.
 
 ## Related
 

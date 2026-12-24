@@ -1,4 +1,5 @@
 import type { StatusTone } from "@/types/dashboard";
+import type { ReviewQuestion } from "@/types/review";
 
 /** Share this agent node's persistent memory graph with another agent (runtime prompt + optional write extraction). */
 export interface AgentMemoryShareEntry {
@@ -233,6 +234,7 @@ export type NodeType =
   | "htmlOutputMapper"
   | "telegram"
   | "slack"
+  | "approval"
   | "discord"
   | "sendEmail"
   | "gmailSend"
@@ -510,7 +512,7 @@ export interface SlackButton {
   style: "" | "primary" | "danger";
 }
 
-/** One field of a Slack form. Options are comma separated for select fields. */
+/** One field of a Slack or approval form. Options are comma separated for select fields. */
 export interface SlackFormField {
   label: string;
   name: string;
@@ -565,6 +567,18 @@ export interface NodeData {
   /** slack downloadFile: a message, a link, a file id or a list; sendFile: Drive files. */
   slackFile?: string;
   slackUploadFile?: string;
+  /** approval: what is asked; `message` is the question, `approvalDraft` the text to approve. */
+  approvalKind?: "approval" | "choice" | "form";
+  approvalDraft?: string;
+  approvalOptions?: SlackButton[];
+  approvalFields?: SlackFormField[];
+  /** approval: email addresses of the only people who may answer; empty lets everyone answer. */
+  approvalDeciders?: string;
+  /** approval: the AI step that writes again on a change request; "none" offers no changes. */
+  approvalRevisedBy?: string;
+  /** approval: hours until the reminder (0 for none) and until the run ends without an answer. */
+  approvalRemindHours?: number;
+  approvalCloseHours?: number;
   /** slackTrigger: which events start a run (default all) and the channel for `channel`. */
   slackEventScope?: string;
   slackEventChannel?: string;
@@ -711,6 +725,8 @@ export interface NodeData {
   extraBody?: string;
   hitlEnabled?: boolean;
   hitlSummary?: string;
+  /** agent: email addresses of the only people who may answer its reviews. */
+  hitlDeciders?: string;
   outputType?: LLMOutputType;
   tools?: AgentTool[];
   mcpConnections?: AgentMCPConnection[];
@@ -1567,28 +1583,17 @@ export interface HITLReview {
   resolved_output: Record<string, unknown>;
   expires_at: string;
   resolved_at?: string | null;
+  question: ReviewQuestion;
 }
 
+/** An answer: `changes` carries `note`, and `answer` carries `choice` or `values`. */
 export interface HITLDecisionPayload {
-  action: "accept" | "edit" | "refuse";
+  action: "accept" | "edit" | "refuse" | "changes" | "answer";
   edited_text?: string;
   refusal_reason?: string;
-}
-
-export interface HITLInboxItem {
-  id: string;
-  workflow_id: string;
-  execution_history_id: string;
-  workflow_name: string;
-  agent_label: string;
-  summary: string;
-  text: string;
-  created_at: string;
-}
-
-export interface HITLInbox {
-  pending_total: number;
-  items: HITLInboxItem[];
+  note?: string;
+  choice?: string;
+  values?: Record<string, string>;
 }
 
 export interface CodexFollowup {

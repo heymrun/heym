@@ -39,8 +39,26 @@ from app.api.data_tables import (
 from app.http_identity import HEYM_USER_AGENT
 from app.observability import tracing
 from app.services import expression_syntax
+from app.services.agent_review_resume import (
+    CHANGES_REQUESTED,
+    approval_texts,
+    change_texts,
+    decided_output,
+    decision_history,
+    hold_final_answer,
+)
 from app.services.agent_tool_policy import node_tools_for_agent
 from app.services.app_loop import chat_turn_depth as current_chat_turn_depth
+from app.services.approval_step import (
+    AFTER_THE_RESPONSE,
+    IN_ERROR_FLOW,
+    IN_NOTIFY_BRANCH,
+    IN_STATUS_BRANCH,
+    IN_SUB_WORKFLOW,
+    go_on,
+    skip_answers,
+    write_again,
+)
 from app.services.cancellation_bridge import CancellationBridge
 from app.services.chart_payload import (
     build_chart_payload,  # noqa: F401 - public patch alias for node handlers
@@ -72,6 +90,7 @@ from app.services.expression_evaluator import (
 from app.services.file_origin import files_from_session
 from app.services.file_sandbox.scope import RunFileScope
 from app.services.file_sandbox.tools import FileToolbox
+from app.services.held_steps import HeldSteps
 from app.services.highlight.highlight_builder import build_highlight_payload
 from app.services.llm_trace import LLMTraceContext
 from app.services.model_router import ModelRouterConfigError, build_router_for_credential
@@ -80,6 +99,8 @@ from app.services.node_execution.extra_body import resolve_extra_body
 from app.services.node_execution.llm_batch_input import normalize_batch_user_messages
 from app.services.node_execution.pinned_output import replay_pinned_output
 from app.services.page_params import PAGE_CONTEXT_NAME, page_params_from_inputs
+from app.services.review_notify import before_notify, remember_before_notify
+from app.services.review_revision import Revision
 from app.services.skill_python_executor import SkillWorkspaces, skill_tool_schema
 from app.services.timezone_utils import get_configured_timezone, normalize_datetime_to_timezone
 from app.services.trigger_inputs import receives_initial_inputs
@@ -2106,6 +2127,12 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         self.timeout_seconds = timeout_seconds
         self._deadline: float | None = None
         self.hitl_resume_context: dict[str, dict] = {}
+        # Why an approval step cannot stop this run, or None when it can.
+        self.cannot_ask: str | None = IN_SUB_WORKFLOW if sub_workflow_invocation_depth else None
+        self.held_back = HeldSteps(self.nodes)
+        # What an AI step has to write again, and the earlier rounds of an approval step.
+        self.revisions: dict[str, Revision] = {}
+        self.review_rounds: dict[str, list[dict]] = {}
         self.error_handler_nodes = {
             node_id for node_id, node in self.nodes.items() if node.get("type") == "errorHandler"
         }
@@ -3008,6 +3035,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         for body_node_id in body_node_ids:
             if self.nodes.get(body_node_id, {}).get("type") == "loop":
                 self.loop_states.pop(body_node_id, None)
+            self.review_rounds.pop(body_node_id, None)
         return True
 
     def get_execution_order(self) -> list[str]:
@@ -3151,6 +3179,8 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
             ),
             "completed_nodes": sorted(completed_nodes),
             "pending_count": copy.deepcopy(pending_count),
+            "held_back": self.held_back.ids(),
+            "review_rounds": copy.deepcopy(self.review_rounds),
             "paused_node_id": paused_node_id,
             "paused_node_label": paused_node_label,
             "sub_workflow_invocation_depth": self._sub_workflow_invocation_depth,
@@ -5096,6 +5126,8 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         user_message = self._resolve_template(user_message_template, inputs, node_id)
         if not user_message:
             user_message = combined_input
+        if node_id in self.revisions:
+            user_message = self.revisions[node_id].task(user_message)
 
         image_input = None
         if image_input_enabled:
@@ -5113,35 +5145,17 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         resume_completion_tokens = 0
         resume_max_tool_iterations = max_tool_iterations
         hitl_history = []
+        changes_requested = False
 
         if is_hitl_resume:
             hitl_decision = str(hitl_resolution.get("decision") or "")
-            raw_hitl_history = hitl_resolution.get("hitlHistory")
-            if isinstance(raw_hitl_history, list):
-                hitl_history = [
-                    copy.deepcopy(entry) for entry in raw_hitl_history if isinstance(entry, dict)
-                ]
-            elif hitl_decision in {"accepted", "edited", "refused"}:
-                fallback_history_entry = {
-                    "decision": hitl_decision,
-                    "summary": str(hitl_resolution.get("summary") or "").strip(),
-                    "originalDraft": str(hitl_resolution.get("originalDraft") or "").strip(),
-                    "reviewText": str(hitl_resolution.get("reviewText") or "").strip(),
-                    "requestId": str(hitl_resolution.get("requestId") or "").strip(),
-                }
-                if hitl_resolution.get("editedText") is not None:
-                    fallback_history_entry["editedText"] = hitl_resolution.get("editedText")
-                if hitl_resolution.get("refusalReason") is not None:
-                    fallback_history_entry["refusalReason"] = hitl_resolution.get("refusalReason")
-                hitl_history = [fallback_history_entry]
-            if hitl_decision == "refused":
-                refused_output = {
-                    key: copy.deepcopy(value)
-                    for key, value in hitl_resolution.items()
-                    if not str(key).startswith("_")
-                }
-                refused_output["_skip_source_handles"] = ["hitl"]
-                return refused_output
+            changes_requested = hitl_decision == CHANGES_REQUESTED
+            hitl_history = decision_history(hitl_resolution, hitl_decision)
+            # A held final answer is what the person approved: sending it through the model
+            # again could change it.
+            approves_final_answer = not changes_requested and hitl_agent_state.get("final_answer")
+            if hitl_decision == "refused" or approves_final_answer:
+                return decided_output(hitl_resolution, hitl_decision)
 
             approved_markdown = (
                 str(hitl_resolution.get("editedText") or "").strip()
@@ -5149,101 +5163,37 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                 or str(hitl_resolution.get("reviewText") or "").strip()
                 or str(hitl_resolution.get("text") or "").strip()
             )
-            edited_checkpoint_note = ""
-            if hitl_decision == "edited":
-                edited_checkpoint_note = (
-                    "The human edited this checkpoint. The edited Markdown replaces the original "
-                    "plan for this step. Do not ask for human review again for the same "
-                    "checkpoint; carry out the edited instructions directly."
+            review_summary = str(hitl_resolution.get("summary") or hitl_fallback_summary).strip()
+            if changes_requested:
+                resume_texts = change_texts(
+                    summary=review_summary,
+                    draft=str(hitl_resolution.get("originalDraft") or "").strip(),
+                    note=str(hitl_resolution.get("changeNote") or "").strip(),
+                    task=user_message,
                 )
-            edited_checkpoint_block = (
-                f"{edited_checkpoint_note}\n\n" if edited_checkpoint_note else ""
-            )
-            # When the policy allows only one review, the resume prompt must not invite the model
-            # to ask again; otherwise it contradicts the "ask only once / never again" guideline.
-            if hitl_single_review:
-                resume_followup_clause = (
-                    "Do not request human review again for the rest of this run; the guidelines "
-                    "allow only one review. Continue and produce the final answer directly using "
-                    "the approved content."
-                )
-                review_context_followup = (
-                    "Do not request human review again; the guidelines allow only one review. "
-                    "Continue the task from here and finish without asking again."
-                )
-                task_followup_clause = (
-                    "Do not request another human review; only one review is allowed. Finish the "
-                    "task now using the approved plan."
-                )
+                # Nothing was approved, so nothing may be reported as approved.
+                approved_markdown = ""
             else:
-                resume_followup_clause = (
-                    "If a different later step also requires human review, you may request another "
-                    "one at that point."
+                resume_texts = approval_texts(
+                    decision=hitl_decision,
+                    summary=review_summary,
+                    approved_markdown=approved_markdown,
+                    task=user_message,
+                    single_review=hitl_single_review,
                 )
-                review_context_followup = (
-                    "If a later, different action still requires human review, you may request it "
-                    "again when needed."
-                )
-                task_followup_clause = (
-                    "You may ask for another human review later only if a different step genuinely "
-                    "requires it."
-                )
-            approval_resume_text = (
-                "Human review decision received for a previous approval checkpoint.\n"
-                f"Decision: {hitl_decision}\n"
-                f"Summary: {str(hitl_resolution.get('summary') or hitl_fallback_summary).strip()}\n\n"
-                "Approved Markdown:\n"
-                f"{approved_markdown}\n\n"
-                f"{edited_checkpoint_block}"
-            ) + (
-                "Continue from this approved checkpoint. Do not repeat the same approval request "
-                f"unless the approved plan materially changes. {resume_followup_clause}"
-            )
-            approval_resume_text = approval_resume_text.strip()
-            review_context = (
-                "A human reviewer has already reviewed a prior checkpoint in this agent run.\n"
-                f"Decision: {hitl_decision}\n"
-                "Treat the approved Markdown below as the source of truth for that checkpoint.\n"
-                f"Continue the task from there. {review_context_followup}\n\n"
-                f"{approved_markdown}"
-            ).strip()
-            if edited_checkpoint_note:
-                review_context = f"{review_context}\n\n{edited_checkpoint_note}"
-            user_message = (
-                "Continue the original task after human review.\n\n"
-                "Original task:\n"
-                f"{user_message}\n\n"
-                "Human-approved Markdown plan:\n"
-                f"{approved_markdown}\n\n"
-                f"{edited_checkpoint_block}"
-            ) + (
-                "Execute the approved plan now. Use tools, sub-agents, or sub-workflows only as "
-                f"needed to carry it out. Do not repeat the exact same approval request. "
-                f"{task_followup_clause}"
-            )
-            user_message = user_message.strip()
-            approval_history = [
-                {"role": "assistant", "content": approved_markdown},
-                {
-                    "role": "user",
-                    "content": (
-                        "This plan has been reviewed by a human. Continue from it and execute it "
-                        "now."
-                    ),
-                },
-            ]
+            user_message = resume_texts.user_message
             if conversation_history:
-                conversation_history.extend(approval_history)
+                conversation_history.extend(resume_texts.exchange)
             else:
-                conversation_history = approval_history
+                conversation_history = resume_texts.exchange or None
             if system_instruction:
-                system_instruction = f"{system_instruction}\n\n{review_context}"
+                system_instruction = f"{system_instruction}\n\n{resume_texts.context}"
             else:
-                system_instruction = review_context
+                system_instruction = resume_texts.context
 
             if hitl_agent_state:
                 resume_messages = copy.deepcopy(hitl_agent_state.get("messages") or [])
-                resume_messages.append({"role": "user", "content": approval_resume_text})
+                resume_messages.append({"role": "user", "content": resume_texts.follow_up})
                 raw_resume_tool_calls = hitl_agent_state.get("tool_calls") or []
                 resume_tool_calls = _reconcile_resumed_tool_calls(
                     [entry for entry in raw_resume_tool_calls if isinstance(entry, dict)],
@@ -5725,8 +5675,13 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
             # Under a single-review policy, once a prior checkpoint has been approved/edited on
             # this resume, suppress any further request_human_review pauses so the agent cannot
             # loop back into another review of re-done work.
-            hitl_suppress_after_first_review = hitl_single_review and any(
-                str(entry.get("decision") or "") in {"accepted", "edited"} for entry in hitl_history
+            hitl_suppress_after_first_review = (
+                hitl_single_review
+                and not changes_requested
+                and any(
+                    str(entry.get("decision") or "") in {"accepted", "edited"}
+                    for entry in hitl_history
+                )
             )
             custom_tool_executor = (
                 self._build_agent_tool_executor(
@@ -5782,6 +5737,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                             continue_from=continue_from,
                             # A review resume's history was written by the primary.
                             initial_messages_from_another_model=attempt_idx > 0,
+                            keep_final_history=changes_requested,
                         )
                     )
                 else:
@@ -5850,6 +5806,8 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                 "tools_ms": round(tools_total_ms, 2),
                 "mcp_list_ms": mcp_list_ms,
             }
+            if changes_requested and not result.get("error") and "_hitl_pending" not in result:
+                hold_final_answer(result, summary=review_summary)
             if is_hitl_resume and hitl_history:
                 result["hitlHistory"] = copy.deepcopy(hitl_history)
             if is_hitl_resume and not result.get("error") and "_hitl_pending" not in result:
@@ -7400,6 +7358,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
     def execute_error_flow(
         self, error_nodes: set[str], edges: list[dict], error_payload: dict
     ) -> tuple[list[NodeResult], dict | None]:
+        self.cannot_ask = IN_ERROR_FLOW
         pending_count = {node_id: 0 for node_id in error_nodes}
         for edge in edges:
             if edge["target"] in pending_count:
@@ -7423,6 +7382,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
             node = self.nodes.get(node_id, {})
             node_type = node.get("type")
             if node_id in self.skipped_nodes:
+                skip_answers(self, node_id)
                 node_label = node.get("data", {}).get("label", node_id)
                 results.append(
                     self._stamp_node_result(
@@ -7618,6 +7578,8 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                 body_ids = self.get_loop_body_node_ids(loop_id, active_edges)
                 if any(nid in body_ids for nid in running_futures.values()):
                     continue
+                if self.held_back.among(body_ids):
+                    continue
                 src_id, edges = pending_loop_reexecutions.pop(loop_id)
                 if self.prepare_loop_for_reexecution(
                     loop_node_id=loop_id,
@@ -7653,6 +7615,8 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                 else set()
             )
             source_is_skipped = source_result is not None and source_result.status == "skipped"
+            if source_node_id in self.skipped_nodes:
+                skip_answers(self, source_node_id)
             source_node = self.nodes.get(source_node_id, {})
             if (
                 source_node.get("type") == "loop"
@@ -7716,13 +7680,16 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
 
             for target in self._prioritize_ready_node_ids(ready_targets):
                 already_running = any(nid == target for nid in running_futures.values())
-                if already_running:
+                if already_running or self.held_back.hold(target):
                     continue
-                inputs = self.get_node_inputs_for_edges(target, active_edges)
-                new_future = self._node_pool.submit(self.execute_node_parallel, target, inputs)
-                running_futures[new_future] = target
+                start(target)
 
             trigger_pending_loops()
+
+        def start(node_id: str) -> None:
+            inputs = self.get_node_inputs_for_edges(node_id, active_edges)
+            new_future = self._node_pool.submit(self.execute_node_parallel, node_id, inputs)
+            running_futures[new_future] = node_id
 
         root_nodes = self._prioritize_ready_node_ids(
             [nid for nid, count in pending_count.items() if count == 0]
@@ -7746,21 +7713,18 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                 )
                 completed_nodes.add(node_id)
                 schedule_downstream(node_id)
-            else:
-                future = self._node_pool.submit(
-                    self.execute_node_parallel,
-                    node_id,
-                    self.get_node_inputs_for_edges(node_id, active_edges),
-                )
-                running_futures[future] = node_id
+            elif not self.held_back.hold(node_id):
+                start(node_id)
 
         while (
-            running_futures
+            (running_futures or self.held_back)
             and not has_error
             and pending_result is None
             and early_return_output is None
         ):
             self.check_cancelled()
+            if not running_futures:
+                start(self.held_back.next())
             done, _ = wait(running_futures.keys(), return_when=FIRST_COMPLETED)
 
             for future in done:
@@ -7790,6 +7754,9 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                     schedule_downstream(node_id, result)
 
                 if early_return_output is not None:
+                    self.cannot_ask = AFTER_THE_RESPONSE
+                    while self.held_back:
+                        start(self.held_back.next())
                     allow_downstream_node_results: list[NodeResult] = []
 
                     def run_remaining_downstream():
@@ -8282,6 +8249,10 @@ def resume_workflow_execution(
     if not workflow_id_value:
         raise ValueError("Missing workflow_id in HITL resume snapshot")
 
+    if str(resolved_output.get("decision") or "") == CHANGES_REQUESTED:
+        # The revised version is a question of its own, so the notify branch announces it too.
+        snapshot = before_notify(snapshot)
+
     workflow_id = uuid.UUID(str(workflow_id_value))
     wf_executor = WorkflowExecutor(
         nodes=snapshot.get("nodes") or [],
@@ -8308,6 +8279,8 @@ def resume_workflow_execution(
     wf_executor.skipped_nodes = set(snapshot.get("skipped_nodes") or [])
     wf_executor.inactive_nodes = set(snapshot.get("inactive_nodes") or [])
     wf_executor.loop_states = copy.deepcopy(snapshot.get("loop_states") or {})
+    wf_executor.held_back = HeldSteps(wf_executor.nodes, snapshot.get("held_back") or [])
+    wf_executor.review_rounds = copy.deepcopy(snapshot.get("review_rounds") or {})
     wf_executor.vars = copy.deepcopy(snapshot.get("vars") or {})
     wf_executor._mark_vars_context_dirty()
     wf_executor.sub_workflow_executions = _restore_sub_workflow_executions(
@@ -8351,6 +8324,7 @@ def resume_workflow_execution(
         wf_executor._node_result_sequence = _max_node_result_sequence(filtered_results)
 
     node_results = filtered_results
+    resumed_result: NodeResult | None = None
 
     if hitl_resume_mode in {"rerun_agent", "continue_agent"}:
         resume_context = copy.deepcopy(resolved_output)
@@ -8361,7 +8335,11 @@ def resume_workflow_execution(
         )
         if hitl_resume_mode == "continue_agent" and hitl_agent_state:
             resume_context["_agent_state"] = copy.deepcopy(hitl_agent_state)
-        if hitl_resume_mode == "continue_agent" and hitl_approved_tool_call:
+        if (
+            hitl_resume_mode == "continue_agent"
+            and hitl_approved_tool_call
+            and str(resolved_output.get("decision") or "") != CHANGES_REQUESTED
+        ):
             resume_context["_approved_tool_call"] = copy.deepcopy(hitl_approved_tool_call)
         if (
             hitl_resume_mode == "continue_agent"
@@ -8390,7 +8368,8 @@ def resume_workflow_execution(
                 "pre_review_execution_time_ms": paused_result_ms,
             },
         )
-        node_results.append(wf_executor._stamp_node_result(resumed_result))
+        resumed_result = wf_executor._stamp_node_result(resumed_result)
+        node_results.append(resumed_result)
         completed_nodes.add(paused_node_id)
         wf_executor.store_node_output(
             paused_node_id, paused_node_label, copy.deepcopy(resolved_output)
@@ -8401,7 +8380,9 @@ def resume_workflow_execution(
     active_edges = [
         edge
         for edge in wf_executor.get_active_edges()
-        if edge["source"] not in error_flow_nodes and edge["target"] not in error_flow_nodes
+        if edge["source"] not in error_flow_nodes
+        and edge["target"] not in error_flow_nodes
+        and edge.get("targetHandle") != "tool-input"
     ]
 
     running_futures: dict = {}
@@ -8426,6 +8407,8 @@ def resume_workflow_execution(
         for loop_id in list(pending_loop_reexecutions.keys()):
             body_ids = wf_executor.get_loop_body_node_ids(loop_id, active_edges)
             if any(nid in body_ids for nid in running_futures.values()):
+                continue
+            if wf_executor.held_back.among(body_ids):
                 continue
             src_id, edges = pending_loop_reexecutions.pop(loop_id)
             if wf_executor.prepare_loop_for_reexecution(
@@ -8458,6 +8441,8 @@ def resume_workflow_execution(
             set(source_result.metadata.get("skip_loop_edge_ids") or []) if source_result else set()
         )
         source_is_skipped = source_result is not None and source_result.status == "skipped"
+        if source_node_id in wf_executor.skipped_nodes:
+            skip_answers(wf_executor, source_node_id)
         source_node = wf_executor.nodes.get(source_node_id, {})
         if (
             source_node.get("type") == "loop"
@@ -8523,39 +8508,57 @@ def resume_workflow_execution(
             already_running = any(
                 pending_node_id == target for pending_node_id in running_futures.values()
             )
-            if already_running:
+            if already_running or wf_executor.held_back.hold(target):
                 continue
-            new_future = wf_executor._node_pool.submit(
-                wf_executor.execute_node_parallel,
-                target,
-                wf_executor.get_node_inputs_for_edges(target, active_edges),
-            )
-            running_futures[new_future] = target
+            start(target)
 
         trigger_pending_loops()
 
+    def start(node_id: str) -> None:
+        new_future = wf_executor._node_pool.submit(
+            wf_executor.execute_node_parallel,
+            node_id,
+            wf_executor.get_node_inputs_for_edges(node_id, active_edges),
+        )
+        running_futures[new_future] = node_id
+
     with pending_lock:
-        if hitl_resume_mode in {"rerun_agent", "continue_agent"}:
-            rerun_future = wf_executor._node_pool.submit(
-                wf_executor.execute_node_parallel,
-                paused_node_id,
-                wf_executor.get_node_inputs_for_edges(paused_node_id, active_edges),
-            )
-            running_futures[rerun_future] = paused_node_id
+        if resumed_result is None:
+            start(paused_node_id)
         else:
-            schedule_downstream(paused_node_id)
+            reviser_id = write_again(
+                wf_executor,
+                pending_paused_result,
+                resumed_result,
+                results=node_results,
+                completed=completed_nodes,
+                pending_count=pending_count,
+            )
+            if reviser_id is not None:
+                start(reviser_id)
+            else:
+                go_on(wf_executor, resumed_result)
+                schedule_downstream(paused_node_id, resumed_result)
 
     allow_downstream_node_results: list[NodeResult] = []
     allow_downstream_future: Future | None = None
     while (
-        running_futures and not has_error and pending_result is None and early_return_output is None
+        (running_futures or wf_executor.held_back)
+        and not has_error
+        and pending_result is None
+        and early_return_output is None
     ):
+        if not running_futures:
+            start(wf_executor.held_back.next())
         done, _ = wait(running_futures.keys(), return_when=FIRST_COMPLETED)
 
         for future in done:
             node_id = running_futures.pop(future)
             result = future.result()
             node_results.append(result)
+            # The decision was about this run of the step: in a loop the next item asks for itself.
+            wf_executor.hitl_resume_context.pop(node_id, None)
+            wf_executor.revisions.pop(node_id, None)
 
             if result.status == "error":
                 has_error = True
@@ -8578,6 +8581,9 @@ def resume_workflow_execution(
                 schedule_downstream(node_id, result)
 
             if early_return_output is not None:
+                wf_executor.cannot_ask = AFTER_THE_RESPONSE
+                while wf_executor.held_back:
+                    start(wf_executor.held_back.next())
 
                 def run_remaining_downstream() -> None:
                     remaining_futures = dict(running_futures)
@@ -8825,6 +8831,7 @@ def execute_llm_batch_notification_branch(
         sub_workflow_invocation_depth=int(snapshot.get("sub_workflow_invocation_depth", 0)),
         invoked_by_agent=bool(snapshot.get("invoked_by_agent", False)),
     )
+    wf_executor.cannot_ask = IN_STATUS_BRANCH
     wf_executor.node_outputs = copy.deepcopy(snapshot.get("node_outputs") or {})
     wf_executor.node_execution_contexts = copy.deepcopy(
         snapshot.get("node_execution_contexts") or {}
@@ -8949,6 +8956,8 @@ def execute_llm_batch_notification_branch(
             set(source_result.metadata.get("skip_loop_edge_ids") or []) if source_result else set()
         )
         source_is_skipped = source_result is not None and source_result.status == "skipped"
+        if source_id in wf_executor.skipped_nodes:
+            skip_answers(wf_executor, source_id)
         source_node = wf_executor.nodes.get(source_id, {})
         if (
             source_node.get("type") == "loop"
@@ -9088,6 +9097,7 @@ def execute_hitl_notification_branch(
         sub_workflow_invocation_depth=int(snapshot.get("sub_workflow_invocation_depth", 0)),
         invoked_by_agent=bool(snapshot.get("invoked_by_agent", False)),
     )
+    wf_executor.cannot_ask = IN_NOTIFY_BRANCH
     wf_executor.node_outputs = copy.deepcopy(snapshot.get("node_outputs") or {})
     wf_executor.node_execution_contexts = copy.deepcopy(
         snapshot.get("node_execution_contexts") or {}
@@ -9128,7 +9138,9 @@ def execute_hitl_notification_branch(
     active_edges = [
         edge
         for edge in wf_executor.get_active_edges()
-        if edge["source"] not in error_flow_nodes and edge["target"] not in error_flow_nodes
+        if edge["source"] not in error_flow_nodes
+        and edge["target"] not in error_flow_nodes
+        and edge.get("targetHandle") != "tool-input"
     ]
 
     branch_node_results: list[NodeResult] = []
@@ -9177,6 +9189,8 @@ def execute_hitl_notification_branch(
             set(source_result.metadata.get("skip_loop_edge_ids") or []) if source_result else set()
         )
         source_is_skipped = source_result is not None and source_result.status == "skipped"
+        if source_node_id in wf_executor.skipped_nodes:
+            skip_answers(wf_executor, source_node_id)
         source_node = wf_executor.nodes.get(source_node_id, {})
         if (
             source_node.get("type") == "loop"
@@ -9289,6 +9303,7 @@ def execute_hitl_notification_branch(
         paused_node_id=paused_node_id,
         paused_node_label=paused_node_label,
     )
+    remember_before_notify(snapshot, updated_snapshot)
 
     return {
         "status": "success",
@@ -9306,6 +9321,7 @@ def _execute_error_flow_streaming(
     credentials_context: dict[str, str] | None = None,
     start_time: float | None = None,
 ):
+    wf_executor.cannot_ask = IN_ERROR_FLOW
     pending_count = {node_id: 0 for node_id in error_nodes}
     for edge in edges:
         if edge["target"] in pending_count:
@@ -9331,6 +9347,7 @@ def _execute_error_flow_streaming(
         node_label = node.get("data", {}).get("label", node_id)
 
         if node_id in wf_executor.skipped_nodes:
+            skip_answers(wf_executor, node_id)
             result = wf_executor._stamp_node_result(
                 NodeResult(
                     node_id=node_id,
@@ -9570,6 +9587,7 @@ def _execute_workflow_streaming_impl(
     completed_nodes: set[str] = set()
     running_futures: dict = {}
     pending_lock = Lock()
+    held_back = getattr(wf_executor, "held_back", HeldSteps(wf_executor.nodes))
     nodes_to_schedule: list[str] = []
     final_output_emitted = False
 
@@ -9623,6 +9641,8 @@ def _execute_workflow_streaming_impl(
             body_ids = wf_executor.get_loop_body_node_ids(loop_id, active_edges)
             if any(nid in body_ids for nid in running_futures.values()):
                 continue
+            if held_back.among(body_ids):
+                continue
             src_id, edges = pending_loop_reexecutions.pop(loop_id)
             if wf_executor.prepare_loop_for_reexecution(
                 loop_node_id=loop_id,
@@ -9653,6 +9673,8 @@ def _execute_workflow_streaming_impl(
             set(source_result.metadata.get("skip_loop_edge_ids") or []) if source_result else set()
         )
         source_is_skipped = source_result is not None and source_result.status == "skipped"
+        if source_node_id in wf_executor.skipped_nodes:
+            skip_answers(wf_executor, source_node_id)
         source_node = wf_executor.nodes.get(source_node_id, {})
         if (
             source_node.get("type") == "loop"
@@ -9720,11 +9742,14 @@ def _execute_workflow_streaming_impl(
                     schedule_downstream(target, skipped_result)
                 else:
                     already_running = any(nid == target for nid in running_futures.values())
-                    if not already_running:
-                        new_future = wf_executor._node_pool.submit(execute_and_report, target)
-                        running_futures[new_future] = target
+                    if not already_running and not held_back.hold(target):
+                        start(target)
 
         trigger_pending_loops()
+
+    def start(node_id: str) -> None:
+        new_future = wf_executor._node_pool.submit(execute_and_report, node_id)
+        running_futures[new_future] = node_id
 
     root_nodes = [nid for nid, count in pending_count.items() if count == 0]
     for node_id in root_nodes:
@@ -9747,9 +9772,8 @@ def _execute_workflow_streaming_impl(
             completed_nodes.add(node_id)
             nodes_to_schedule.append(node_id)
             schedule_downstream(node_id)
-        else:
-            future = wf_executor._node_pool.submit(execute_and_report, node_id)
-            running_futures[future] = node_id
+        elif not held_back.hold(node_id):
+            start(node_id)
 
     for skipped_id in nodes_to_schedule:
         node = wf_executor.nodes[skipped_id]
@@ -9769,8 +9793,10 @@ def _execute_workflow_streaming_impl(
         )
     nodes_to_schedule.clear()
 
-    while running_futures and not has_error and pending_result is None:
+    while (running_futures or held_back) and not has_error and pending_result is None:
         wf_executor.check_cancelled()
+        if not running_futures:
+            start(held_back.next())
         while not event_queue.empty():
             yield event_queue.get_nowait()
 
@@ -9795,6 +9821,9 @@ def _execute_workflow_streaming_impl(
                 break
 
             completed_nodes.add(node_id)
+            if node_id in output_nodes_with_downstream and result.status == "success":
+                # A run without a live view returns here, so no step can ask from now on.
+                wf_executor.cannot_ask = AFTER_THE_RESPONSE
 
             node_for_final = wf_executor.nodes.get(node_id, {})
             is_json_mapper_final = node_for_final.get("type") in TERMINAL_MAPPER_NODE_TYPES

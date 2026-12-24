@@ -74,9 +74,9 @@ When `hitlEnabled` is set on an agent, the agent receives a `request_human_revie
 4. The node result is marked `pending` with a review URL
 5. The agent's `review` output handle is scheduled immediately so notification branches can run with the pending payload
 6. Main execution scheduling stops until the reviewer responds
-7. On `accept`, `edit`, or `refuse`, the executor is rebuilt from the stored snapshot
-8. The paused agent continues with the approved review context, or exits immediately on `refuse`
-9. Downstream nodes continue after the resumed agent finishes, without rerunning the `review` branch
+7. On `accept`, `changes`, `edit`, or `refuse`, the executor is rebuilt from the stored snapshot
+8. The paused agent continues with the approved review context, revises its text and asks again on `changes`, or exits immediately on `refuse`
+9. Downstream nodes continue after the resumed agent finishes. The `review` branch runs again only for a revised text
 10. If a later action also requires approval, the agent can create another HITL checkpoint in the same run
 
 The reviewer-facing summary is generated from the review request itself, so the node field can stay focused on approval policy and timing.

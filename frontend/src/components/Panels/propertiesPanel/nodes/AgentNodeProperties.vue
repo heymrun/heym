@@ -11,6 +11,7 @@ import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
 import Textarea from "@/components/ui/Textarea.vue";
 import type { AgentMCPConnection, GuardrailCategory, ReasoningEffort } from "@/types/workflow";
+import { WHO_DECIDES } from "@/lib/approvalStep";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
 import { useResponsesApiCapability } from "../useResponsesApiCapability";
 import { useIndexedWholeNumberSetting, useWholeNumberSetting } from "../wholeNumberSetting";
@@ -25,6 +26,8 @@ const {
   agentSystemInstructionInputRef,
   agentImageExpressionInputRef,
   agentExtraBodyExpressionInputRef,
+  agentReviewGuidelinesInputRef,
+  agentReviewDecidersInputRef,
   loadingModels,
   loadingGuardrailModels,
   loadingFallbackModels,
@@ -53,6 +56,7 @@ const {
   toggleGuardrailCategory,
   agentExpressionFieldCount,
   agentExtraBodyExpressionIndex,
+  agentReviewExpressionIndex,
   selectedModelIsReasoning,
   agentModelContextLimit,
   handleModelChange,
@@ -994,6 +998,7 @@ const {
       </Label>
       <ExpressionInput
         v-if="selectedNode.data.hitlEnabled"
+        ref="agentReviewGuidelinesInputRef"
         :model-value="selectedNode.data.hitlSummary || ''"
         placeholder="Describe when this agent should ask for approval..."
         :rows="3"
@@ -1002,18 +1007,55 @@ const {
         :edges="workflowStore.edges"
         :current-node-id="selectedNode.id"
         expandable
+        navigation-enabled
+        :navigation-index="agentReviewExpressionIndex"
+        :navigation-total="agentExpressionFieldCount"
         :dialog-node-label="selectedNodeEvaluateDialogLabel"
         dialog-key-label="Approval guidelines"
         field-key="hitlSummary"
         @update:model-value="updateNodeData('hitlSummary', $event)"
+        @navigate="handleAgentExpressionFieldNavigate"
+        @register-field-index="onAgentRegisterExpressionFieldIndex"
       />
+      <div
+        v-if="selectedNode.data.hitlEnabled"
+        class="space-y-2"
+        data-testid="agent-review-deciders"
+      >
+        <Label class="text-xs uppercase tracking-[0.24em] text-muted-foreground">
+          Who decides
+        </Label>
+        <ExpressionInput
+          ref="agentReviewDecidersInputRef"
+          :model-value="selectedNode.data.hitlDeciders || ''"
+          :placeholder="WHO_DECIDES.placeholder"
+          single-line
+          :nodes="workflowStore.nodes"
+          :node-results="workflowStore.nodeResults"
+          :edges="workflowStore.edges"
+          :current-node-id="selectedNode.id"
+          navigation-enabled
+          :navigation-index="agentReviewExpressionIndex + 1"
+          :navigation-total="agentExpressionFieldCount"
+          :dialog-node-label="selectedNodeEvaluateDialogLabel"
+          dialog-key-label="Who decides"
+          field-key="hitlDeciders"
+          @update:model-value="updateNodeData('hitlDeciders', $event)"
+          @navigate="handleAgentExpressionFieldNavigate"
+          @register-field-index="onAgentRegisterExpressionFieldIndex"
+        />
+        <p class="text-xs text-muted-foreground">
+          {{ WHO_DECIDES.hint }}
+        </p>
+      </div>
       <p class="text-xs text-muted-foreground">
         HITL adds a human-review tool to this agent. Use the system prompt plus this field
         to describe when approval is needed. Heym asks the model to interpret MCP approval
         scope from these instructions as `always`, `once`, or `never`. The reviewer-facing
-        summary is generated from the agent's review request, not from this field. Use the
-        extra review output on the canvas to notify Slack, email, or other nodes while the
-        run is waiting. Review links expire after 168 hours.
+        summary is generated from the agent's review request, not from this field. A reviewer
+        who requests changes writes what should be different, and the agent asks again with a new
+        version. Use the extra review output on the canvas to notify Slack, email, or other nodes
+        while the run is waiting. Review links expire after 168 hours.
       </p>
       <p
         v-if="selectedNode.data.hitlEnabled && selectedNode.data.jsonOutputEnabled"

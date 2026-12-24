@@ -6,6 +6,10 @@ from importlib import import_module
 
 from app.services.agent_tool_observability import outline_tool_calls
 from app.services.node_execution.base import NodeExecutionContext
+from app.services.node_execution.review_people import (
+    decider_metadata,
+    named_people,
+)
 
 
 def _collect_generated_files_from_output(output: object) -> list[dict]:
@@ -75,6 +79,10 @@ def execute(ctx: NodeExecutionContext) -> object:
     hitl_enabled = bool(node_data.get("hitlEnabled", False))
     if hitl_enabled and agent_json_output_enabled:
         raise ValueError("HITL is not supported when JSON output is enabled on the agent node.")
+    # Looked up before the agent acts, so a wrong address does not surface after a tool has run.
+    # A resumed run needs the people only if it asks again.
+    is_resuming = node_id in self.hitl_resume_context
+    deciders = named_people(ctx, "hitlDeciders") if hitl_enabled and not is_resuming else []
     output = self._execute_agent_node(
         node_id, inputs, node_data, guardrails_config=agent_guardrails_config
     )
@@ -114,6 +122,8 @@ def execute(ctx: NodeExecutionContext) -> object:
             raise NodeTraceableExecutionError(f"Agent error: {output.get('error')}", trace_id)
         raise ValueError(f"Agent error: {output.get('error')}")
     if hitl_enabled and isinstance(pending_meta, dict):
+        if is_resuming:
+            deciders = named_people(ctx, "hitlDeciders")
         summary = str(pending_meta.get("summary") or "").strip()
         if not summary:
             summary = f"{node_label} requires review."
@@ -149,6 +159,7 @@ def execute(ctx: NodeExecutionContext) -> object:
                     "blocked_action": str(pending_meta.get("blocked_action") or "").strip() or None,
                     "tool_name": str(pending_meta.get("tool_name") or "").strip() or None,
                     "tool_source": str(pending_meta.get("tool_source") or "").strip() or None,
+                    **decider_metadata(deciders),
                 }
             },
         )

@@ -161,8 +161,9 @@ Runs that pause for [Human-in-the-Loop](./human-in-the-loop.md) approval are wri
 - The pending agent node stores a review payload including `reviewUrl`, `draftText`, and `expiresAt`
 - Any nodes connected to the agent's `review` handle can also run before the human responds, and their node results are stored in the same pending history entry
 - History dialogs show the review link so owners can copy or open it
-- History dialogs and the editor Debug panel show the final human decision after the run resumes
-- When a reviewer accepts, edits, or refuses the draft, the same history entry is updated with the final execution result
+- History dialogs and the editor Debug panel show every human decision after the run resumes: approvals, corrections, change requests with their note, the answer picked and the fields filled in
+- When a reviewer decides, the same history entry is updated with the final execution result
+- A run whose question nobody answered ends as `cancelled`, with "Nobody answered within 7 days" as its reason
 - If the same run pauses for HITL more than once, the history entry stays the same while each checkpoint gets its own one-time review link
 
 This is especially useful for portal runs and long-lived workflows that may wait hours or days before continuing.

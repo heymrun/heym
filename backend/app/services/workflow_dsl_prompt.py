@@ -914,6 +914,7 @@ The response includes `$llmNodeLabel.image` (base64 data URL) which can be used 
   - `guardrailsSeverity`: "low" | "medium" | "high" — detection sensitivity (default: "medium")
   - `guardrailCredentialId`: (required when guardrails enabled) Credential for content safety
   - `guardrailModel`: (required when guardrails enabled) Model for content safety
+  - `hitlEnabled`: Boolean - the agent itself decides when to ask a person while it works, for example before it calls a tool (default: false). `hitlSummary`: when it has to ask, in plain words. `hitlDeciders`: email addresses of the only Heym users who may answer, comma-separated or an expression; empty lets everyone who can open the workflow answer. To ask at one fixed point of the workflow, use an `approval` node after the agent instead.
 
 **Fallback**: When primary credential/model fails, if `fallbackCredentialId` and `fallbackModel` are set, the node retries with the fallback. On fallback success, the response includes `fallbackUsed: true` and `model` (the actual model name used).
 
@@ -1978,6 +1979,39 @@ Notes:
 - Simple: `"Workflow completed successfully!"`
 - Dynamic: `"User $userInput.body.text processed at $now.format('HH:mm')"`
 - Error notification: `"Error in $errorHandler.error.node_label: $errorHandler.error.message"`
+
+### 16b. approval (Ask a Person and Wait)
+- **Purpose**: The run waits until a person approves, picks an answer or fills in what is missing. USE THIS whenever the user wants somebody to approve, confirm, choose or decide before the workflow goes on. The question always waits in Heym; Slack is an extra place to ask.
+- **Inputs**: 1 | **Outputs**: 3 (sourceHandle "output" for approved or answered, "rejected" for rejected or "I don't know", "hitl" for steps that tell people about the question while it waits)
+- **Data fields**:
+  - `label`: Node identifier
+  - `approvalKind`: `"approval"` (default) | `"choice"` | `"form"`
+  - `message`: What Heym asks, in words the person understands (required, supports expressions)
+  - `approvalDraft` (`approval`): the text the person reads, may change and approves, e.g. `"$writeEmail.text"`; empty when there is no text to approve
+  - `approvalOptions` (`choice`): up to 5 `{"label": "Berlin", "value": "berlin"}`, optionally with `"style": "primary"|"danger"`
+  - `approvalFields` (`form`): up to 10 `{"label": "Amount", "name": "amount", "type": "text"|"multiline"|"number"|"email"|"date"|"select", "required": true, "options": ["a", "b"]}`
+  - `approvalDeciders`: email addresses of the only Heym users who may answer (comma-separated, or an expression); empty lets everyone who can open the workflow answer
+  - `approvalRevisedBy` (`approval`): label of the `llm` or `agent` node that writes the text again when the person requests changes; empty finds it from `approvalDraft`, `"none"` offers no change request
+  - `credentialId` (a `slack_bot` credential) and `slackChannel` (`#name`, channel id, or a person): also ask in Slack, with buttons; `slackThreadTs` asks inside a thread. Leave them out to ask only in Heym
+  - `approvalRemindHours` (default 48, 0 for never) and `approvalCloseHours` (default 168): without an answer, remind once, then end the run
+- **Outputs**:
+  - Every kind: `$label.decision` (`accepted` | `edited` | `refused`), `$label.answeredBy.name`, `$label.answeredIn` (`heym` | `slack`), `$label.files` (the run's Drive files the question showed, each with `id` and `filename`), and with Slack `$label.channel`, `$label.ts`, `$label.threadTs`
+  - approval: `$label.text` (the approved text with the person's own changes: use it after the approval instead of `$writeEmail.text`), `$label.approval` (`approved` | `rejected`), `$label.comment`
+  - choice: `$label.choice.label`, `$label.choice.value`
+  - form: `$label.values.<field name>`
+  - For the steps behind `hitl`: `$label.summary`, `$label.draftText`, `$label.reviewUrl`, `$label.deciders` (the addresses in `approvalDeciders`), `$label.reminder` (`true` when they run again to remind)
+- **Do NOT add a condition on the answer**: connect what happens after a yes to `output`, and only if the user wants something to happen after a no, connect that to `rejected`. After a rejection nothing that needs `output` runs.
+- **In a loop** connect both ways back to the loop node (`targetHandle: "loop"`), or a rejected item ends the loop.
+- After a change request the AI node and every node behind it run again, and the step asks again with the new text.
+- It fails inside a workflow that another workflow or an agent runs, in the error flow, behind `hitl` or `batchStatus`, and after an `output` with `allowDownstream: true`.
+- It is not the `slack` node's `requestApproval`, whose answer always leaves through `output` and needs a condition. Prefer `approval`.
+
+**Example: a reply goes out only after somebody approved it**
+```json
+{"id": "n3", "type": "approval", "data": {"label": "approveReply", "message": "Send this reply to $emailTrigger.email.from?", "approvalDraft": "$writeReply.text"}},
+{"id": "n4", "type": "gmailSend", "data": {"label": "sendReply", "credentialId": "gmail-credential-uuid", "to": "$emailTrigger.email.from", "subject": "Re: $emailTrigger.email.subject", "emailBody": "$approveReply.text"}}
+```
+Edge: `{"id": "e4", "source": "n3", "sourceHandle": "output", "target": "n4"}`
 
 ### 15b. discord (Send Discord Message)
 - **Purpose**: Send a message to a Discord channel via incoming webhook
@@ -4174,6 +4208,10 @@ Access the saved file downstream: `$saveAudio.id`, `$saveAudio.download_url`
   - `hitlWorkflowId` / `hitlNodeId`: `hitl` only. The workflow, and optionally the step, whose
     reviews the widget shows. Use only ids from the review sources you are given; leave both out
     to show every review.
+  - `hitlSources`: `hitl` only, for more than one source:
+    `[{"workflowId": "...", "nodeId": "..."}]`, with `nodeId` left out for the whole workflow.
+    Leave `hitlWorkflowId` / `hitlNodeId` out then.
+  - `hitlLayout`: `hitl` only. `"cards"` (default) | `"list"` | `"details"`
 - **Output**: a standardized chart payload (consumed by the dashboard renderer).
 
 #### ⚠️ HOW TO PRODUCE THE UPSTREAM ROWS (CRITICAL — read this)
@@ -4318,10 +4356,10 @@ icon beside the widget title opens that run in the history dialog on the same pa
 {"type": "chartOutput", "data": {"label": "reviews", "chartType": "hitl"}}
 ```
 A HITL widget shows every review unless the request names a workflow. To show only one
-workflow's reviews (agents with human review, Slack approvals, buttons and forms), set
-`hitlWorkflowId` to that workflow's id, and `hitlNodeId` to narrow it to one step. Take both ids
-from the review sources listed with the request; never invent them. Remove both to show every
-review again.
+workflow's reviews (approval nodes, agents with human review, Slack approvals, buttons and
+forms), set `hitlWorkflowId` to that workflow's id, and `hitlNodeId` to narrow it to one step. For
+several workflows or steps use `hitlSources`. Take the ids from the review sources listed with the
+request; never invent them. Remove these fields to show every review again.
 ```json
 {"type": "chartOutput", "data": {"label": "reviews", "chartType": "hitl", "hitlWorkflowId": "<workflow id>", "hitlNodeId": "<step id>"}}
 ```
@@ -5503,6 +5541,12 @@ Switch nodes have multiple outputs. You MUST specify sourceHandle:
 }
 ```
 
+### Approval Node Outputs
+Approval nodes have THREE outputs. You MUST specify sourceHandle:
+- `"output"` = approved, or the question was answered
+- `"rejected"` = rejected, or the person does not know (leave it unconnected to just stop)
+- `"hitl"` = runs while the question waits, for example an email with `$approvalLabel.reviewUrl`
+
 ### Codex Question Output
 Codex nodes can expose a follow-up question branch. You MUST specify sourceHandle:
 - `"question"` = Codex needs user input before it can continue
@@ -5594,13 +5638,14 @@ Always include:
 15. **ERROR HANDLER** - ONLY add errorHandler when user explicitly requests error handling. It auto-triggers on any error without incoming connections. Do NOT auto-add to workflows.
 16. **ASYNC AFTER OUTPUT** - Set `"allowDownstream": true` in output node data to enable async processing. Connected nodes run asynchronously after response is sent.
 17. **SLACK** - Use the slack node: a `slack` webhook credential only sends a message; a `slack_bot` credential adds DMs, thread replies, message updates, outcome cards, reactions, reading messages, and approvals, buttons and forms that pause the run until someone answers in Slack.
+17a. **A PERSON DECIDES** - When somebody has to approve, choose or confirm before the workflow goes on, use the `approval` node, with or without Slack. Never build it from a message plus a `wait` node or a second workflow.
 18. **IMAGE GENERATION WITH INPUT** - When workflow has a textInput node and uses LLM for image generation, the userMessage MUST reference the input node via body (e.g., `$userPrompt.body.text`). NEVER hardcode the image prompt when textInput exists! Use `nanobanana` model for best results.
 19. **SET NODE VALUES** - When using functions like `randomInt()` in set node, DO NOT wrap in `str()`. Write `$randomInt(1, 10)` not `$str(randomInt(1, 10))`. Functions return native types.
 20. **HTTP NODE OUTPUT** - HTTP node returns structured response with `status`, `headers`, `body`, and `request` fields. Access response body via `$httpNode.body` or `$httpNode.body.fieldName` for JSON.
 21. **MULTIPLE INPUT FIELDS** - textInput nodes support multiple input fields via `inputFields` array. Define fields like `[{"key": "text"}, {"key": "base64"}]`. Access via `$nodeLabel.body.fieldKey`. Input values are sent in the `body` object.
 22. **⚠️ NO UNNECESSARY textInput!** - NEVER add textInput unless user explicitly needs to provide input data. For static URLs, scheduled tasks, or fixed operations, START DIRECTLY with http, cron, or other nodes. textInput is ONLY for workflows that receive dynamic data from users/API callers.
 23. **⚠️ PRESERVE CREDENTIALS & MODEL** - When modifying an existing workflow, ALWAYS preserve existing `credentialId` and `model` values in nodes. NEVER replace, remove, or change credential IDs or model names unless the user explicitly asks to use a different credential or model. If a node already has a `credentialId` or `model`, keep them exactly as is.
-23a. **⚠️ CREDENTIALS & INTEGRATIONS - OWNED ONLY (NO SHARED)** - For **every** node field that references a credential or secret (`credentialId`, `githubCredentialId`, `fallbackCredentialId`, `guardrailCredentialId`, Playwright `aiStep` credential, etc.), use ONLY credentials **owned** by the workflow owner. **NEVER** put shared credentials (shared with you by another user or via team share) in generated JSON—the UI labels these as shared; they must not appear in AI output. Use placeholders such as `YOUR_CREDENTIAL_ID`, `codex-credential-uuid`, `opencode-credential-uuid`, `github-credential-uuid`, `jira-credential-uuid`, `google-drive-credential-uuid`, `google-sheets-credential-uuid`, `slack-credential-uuid`, `telegram-credential-uuid`, `imap-credential-uuid`, `gmail-credential-uuid`, `outlook-credential-uuid`, or `outlook-calendar-credential-uuid` and let the user pick an owned credential in the editor. Applies to: `llm`, `agent`, `codex`, `opencodeGo`, `slack`, `telegram`, `slackTrigger`, `telegramTrigger`, `imapTrigger`, `gmailTrigger`, `outlookTrigger`, `sendEmail`, `gmailSend`, `outlookSend`, `redis`, `grist`, `github`, `jira`, `linear`, `googleSheets`, `googleDrive`, `googleMeet`, `outlookCalendar`, `googleSheetsTrigger`, `googleDriveTrigger`, `bigquery`, `supabase`, `notion`, `rabbitmq`, `crawler`, `playwright` (including `aiStep`), and any other integration that stores a credential id. When modifying an existing workflow (rule 23), still preserve existing ids if they are already non-shared; when **adding** new nodes, never insert shared credential UUIDs.
+23a. **⚠️ CREDENTIALS & INTEGRATIONS - OWNED ONLY (NO SHARED)** - For **every** node field that references a credential or secret (`credentialId`, `githubCredentialId`, `fallbackCredentialId`, `guardrailCredentialId`, Playwright `aiStep` credential, etc.), use ONLY credentials **owned** by the workflow owner. **NEVER** put shared credentials (shared with you by another user or via team share) in generated JSON—the UI labels these as shared; they must not appear in AI output. Use placeholders such as `YOUR_CREDENTIAL_ID`, `codex-credential-uuid`, `opencode-credential-uuid`, `github-credential-uuid`, `jira-credential-uuid`, `google-drive-credential-uuid`, `google-sheets-credential-uuid`, `slack-credential-uuid`, `telegram-credential-uuid`, `imap-credential-uuid`, `gmail-credential-uuid`, `outlook-credential-uuid`, or `outlook-calendar-credential-uuid` and let the user pick an owned credential in the editor. Applies to: `llm`, `agent`, `codex`, `opencodeGo`, `slack`, `approval`, `telegram`, `slackTrigger`, `telegramTrigger`, `imapTrigger`, `gmailTrigger`, `outlookTrigger`, `sendEmail`, `gmailSend`, `outlookSend`, `redis`, `grist`, `github`, `jira`, `linear`, `googleSheets`, `googleDrive`, `googleMeet`, `outlookCalendar`, `googleSheetsTrigger`, `googleDriveTrigger`, `bigquery`, `supabase`, `notion`, `rabbitmq`, `crawler`, `playwright` (including `aiStep`), and any other integration that stores a credential id. When modifying an existing workflow (rule 23), still preserve existing ids if they are already non-shared; when **adding** new nodes, never insert shared credential UUIDs.
 24. **EXECUTE NODE OUTPUT** - Execute node returns `{status, outputs, workflow_id, execution_time_ms}` where `status` is `"success"` (or `"dispatched"` when `executeDoNotWait` is true). Access the called workflow's result via `$executeNodeLabel.outputs.output.result`. The `outputs.output` object contains the result from the executed workflow's output node. A failing sub-workflow fails the execute node directly instead of returning `status: "error"`; do NOT check for status `"error"` in a condition node. To handle sub-workflow failures, set `"onErrorEnabled": true` and connect from `sourceHandle: "error"`.
 25. **EXECUTE NODE MULTIPLE INPUTS** - When calling a workflow that expects multiple input fields: (1) Add matching `inputFields` to your textInput node to collect all required data, (2) Use `executeInputMappings` array to map each field. Example: If target needs `text` and `imageUrl`, your textInput should have `inputFields: [{"key": "prompt"}, {"key": "image"}]`, then execute node uses `"executeInputMappings": [{"key": "text", "value": "$userInput.body.prompt"}, {"key": "imageUrl", "value": "$userInput.body.image"}]`
 26. **REQUEST BODY, HEADERS & QUERY** - When workflow is executed via API, textInput nodes receive `body`, `headers` and `query` objects. Access via `$textInputLabel.body.fieldName`, `$textInputLabel.headers.headerName` and `$textInputLabel.query.paramName`. Useful for accessing raw request data, authentication, and dynamic behavior.

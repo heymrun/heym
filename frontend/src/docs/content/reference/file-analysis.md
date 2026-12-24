@@ -75,7 +75,7 @@ Ask for a document and Chat makes it with `create_file`, with no code: "turn the
 
 The file is saved to your Drive with the source **Chat** and comes back as a link. Turkish and other non-English characters are kept in every format. When a file needs computing first, such as totals across several spreadsheets, Chat works them out with `run_python` and then writes the file with `create_file`.
 
-Ask for a change and Chat writes the file again under the same name. The new version replaces the old one in Drive, so a link you already shared opens the current content; the old content is not kept. This covers only files Chat made in the same conversation. Files you uploaded and files a workflow run wrote are never replaced, and a different name makes a separate file.
+Ask for a change and Chat writes the file again under the same name. The new version replaces the old one in Drive, so a link you already shared opens the current content. Drive keeps the one version before it for the file's owner, see [Drive](./drive.md#earlier-version-pdf-and-google-drive). This covers only files Chat made in the same conversation. Files you uploaded and files a workflow run wrote are never replaced, and a different name makes a separate file.
 
 ### Reading web pages
 

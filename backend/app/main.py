@@ -44,6 +44,7 @@ from app.api import (
     discord,
     evals,
     expressions,
+    file_exports,
     file_intake,
     files,
     folders,
@@ -479,6 +480,7 @@ app.include_router(hitl.router, prefix="/api/hitl", tags=["HITL"])
 app.include_router(codex_followups.router, prefix="/api/codex/followups", tags=["Codex"])
 app.include_router(opencode_go.router, prefix="/api/opencode-go", tags=["OpenCode Go"])
 app.include_router(files.router, prefix="/api/files", tags=["Files"])
+app.include_router(file_exports.router, prefix="/api/files", tags=["Files"])
 app.include_router(file_intake.router, prefix="/api", tags=["File Intake"])
 app.include_router(portal.router, prefix="/api/workflows", tags=["Portal Settings"])
 app.include_router(analytics.router, prefix="/api/analytics", tags=["Analytics"])

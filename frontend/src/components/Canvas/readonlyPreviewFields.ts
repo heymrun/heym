@@ -25,6 +25,7 @@ const SKIP_FIELDS = new Set([
   "crawlerSelectors",
   "hitlEnabled",
   "hitlSummary",
+  "hitlDeciders",
   "allowDownstream",
   "jsonOutputEnabled",
   "extraBodyEnabled",

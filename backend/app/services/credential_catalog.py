@@ -51,6 +51,7 @@ def _field(name: str, *types: CredentialType, required: bool = True) -> Credenti
 # Mirrors the per-node `credentialsApi.listByType` calls in the properties panel. `llm` and
 # `agent` are left out: they take the model credential the assistant runs on.
 NODE_CREDENTIAL_FIELDS: dict[str, tuple[CredentialField, ...]] = {
+    "approval": (_field("credentialId", CredentialType.slack_bot, required=False),),
     "bigquery": (_field("credentialId", CredentialType.bigquery),),
     "clickhouse": (_field("credentialId", CredentialType.clickhouse),),
     "codex": (
@@ -139,7 +140,8 @@ CREDENTIAL_TYPE_PURPOSE: dict[CredentialType, str] = {
     CredentialType.slack_trigger: "Slack signing secret; Slack Trigger node",
     CredentialType.slack_bot: (
         "Slack app bot token (xoxb-) and signing secret; Slack node operations, Slack Trigger, "
-        "Slack Web API over http for methods the node lacks"
+        "an Approval node that also asks in Slack, Slack Web API over http for methods the node "
+        "lacks"
     ),
     CredentialType.imap: "IMAP mailbox login; IMAP Trigger node",
     CredentialType.smtp: "SMTP server login; Send Email node",

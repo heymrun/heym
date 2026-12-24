@@ -11,6 +11,7 @@ from fastapi import (
     Depends,
     File,
     Form,
+    Header,
     HTTPException,
     Query,
     Request,
@@ -36,6 +37,8 @@ from app.models.schemas import (
     FileTeamSharingRequest,
     FileTeamSharingResponse,
     GeneratedFileResponse,
+    PreviousFileVersion,
+    RestorePreviousFileRequest,
 )
 from app.services.audit_log import audit
 from app.services.drive_file_access import get_accessible_file
@@ -45,6 +48,9 @@ from app.services.file_storage import (
     delete_file,
     get_file_path,
     increment_download_count,
+    previous_file_path,
+    previous_version,
+    restore_previous,
     store_file,
     validate_access_token,
     validate_basic_auth,
@@ -72,6 +78,7 @@ def _file_to_response(
     if default_token:
         download_url = build_download_url(base_url, default_token.token)
     team_shares = getattr(f, "team_shares", None) or []
+    kept = None if is_shared else previous_version(f)
     return GeneratedFileResponse(
         id=f.id,
         filename=f.filename,
@@ -86,6 +93,13 @@ def _file_to_response(
         shared_by_team=shared_by_team,
         shared_with_my_teams=len(team_shares) > 0,
         created_at=f.created_at,
+        previous=(
+            PreviousFileVersion(
+                saved_at=kept.saved_at, size_bytes=kept.size_bytes, restored=kept.restored
+            )
+            if kept
+            else None
+        ),
     )
 
 
@@ -267,6 +281,28 @@ async def list_files(
         ],
         total=total,
     )
+
+
+@router.get("/linked", response_model=GeneratedFileResponse)
+async def get_linked_file_metadata(
+    token: Annotated[str, Header(alias="X-File-Link", max_length=255)],
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> GeneratedFileResponse:
+    """The file behind a share link, for a user who reaches that file themselves.
+
+    The link only says which file is meant. It opens the bytes for anyone, but it does not make
+    its holder somebody the file is shared with, so everyone else gets the answer of a link that
+    does not exist. The link comes in a header, which keeps it out of the access log, and looking
+    a file up does not count as a download.
+    """
+    file_id = (
+        await db.execute(select(FileAccessToken.file_id).where(FileAccessToken.token == token))
+    ).scalar_one_or_none()
+    if file_id is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
+    return await get_file_metadata(file_id, request, user, db)
 
 
 @router.get("/{file_id}", response_model=GeneratedFileResponse)
@@ -658,6 +694,69 @@ async def download_authenticated_file(
         media_type=file_row.mime_type,
         filename=file_row.filename,
     )
+
+
+@router.get("/{file_id}/previous")
+async def download_previous_version(
+    file_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> FileResponse:
+    """The earlier version of a file. Only its owner may read it: a share covers what the file
+    says now, not what the owner took out before."""
+    row = await _get_owned_file(db, file_id, user.id)
+    kept = previous_version(row) if row else None
+    if row is None or kept is None or not previous_file_path(row).is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
+    audit(
+        action="drive.download",
+        actor=user,
+        target_type="file",
+        target_id=row.id,
+        target_name=row.filename,
+        owned=True,
+        previous=True,
+    )
+    return FileResponse(
+        path=str(previous_file_path(row)), media_type=kept.mime_type, filename=row.filename
+    )
+
+
+@router.patch("/{file_id}/previous", response_model=GeneratedFileResponse)
+async def restore_previous_version(
+    file_id: uuid.UUID,
+    payload: RestorePreviousFileRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> GeneratedFileResponse:
+    """Go back to the earlier version of an owned file, or bring its last change back."""
+    row = (
+        await db.execute(
+            select(GeneratedFile)
+            .where(GeneratedFile.id == file_id, GeneratedFile.owner_id == user.id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
+    try:
+        changed = await restore_previous(db, row, restored=payload.restored)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    await db.commit()
+    if changed:
+        audit(
+            action="drive.restore_previous",
+            actor=user,
+            target_type="file",
+            target_id=row.id,
+            target_name=row.filename,
+            restored=payload.restored,
+        )
+    await db.refresh(row)
+    await _refresh_file_response_relations(db, row)
+    return _file_to_response(row, build_public_base_url(request))
 
 
 # ---- Public endpoints (no JWT) ----

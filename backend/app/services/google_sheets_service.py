@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 import httpx
 
+from app.services.credential_sign_in import note_token_answer
 from app.services.encryption import encrypt_config
 
 _SPREADSHEET_ID_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9_-]+)")
@@ -123,6 +124,7 @@ class GoogleSheetsService:
                 "client_secret": self._config["client_secret"],
             },
         )
+        note_token_answer(self._credential_id, self._config["refresh_token"], resp)
         resp.raise_for_status()
         data = resp.json()
         self._config["access_token"] = data["access_token"]

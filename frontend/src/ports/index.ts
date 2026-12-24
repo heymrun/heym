@@ -20,9 +20,9 @@ import type {
   AgentMemoryGraphResponse,
   AgentMemoryNodeDTO,
 } from "@/types/agentMemory";
-import type { HitlFilter } from "@/types/dashboard";
+import type { HitlFilter, HitlQueue } from "@/types/dashboard";
 import type { ClarifyKnowledgeBase } from "@/types/clarify";
-import type { HITLDecisionPayload, HITLInbox } from "@/types/workflow";
+import type { HITLDecisionPayload } from "@/types/workflow";
 import type { ClarifyDataTables } from "@/composables/clarifyDataTables";
 import type { InteractiveVoice } from "@/composables/interactiveVoice";
 import type { TextToSpeechPlayer } from "@/composables/textToSpeechPlayer";
@@ -51,7 +51,8 @@ export interface HitlRunTarget {
  * `inbox` narrows to one workflow (and step) when the widget has a filter.
  */
 export interface HitlPort {
-  inbox: (filter?: HitlFilter | null) => Promise<HITLInbox>;
+  /** The reviews of these workflows and steps; of every workflow of the viewer without any. */
+  inbox: (sources: readonly HitlFilter[]) => Promise<HitlQueue>;
   inboxDecide: (requestId: string, payload: HITLDecisionPayload) => Promise<unknown>;
   openRun: (target: HitlRunTarget) => void;
 }

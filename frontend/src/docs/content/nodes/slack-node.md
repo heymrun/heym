@@ -59,7 +59,7 @@ Posting operations output `channel`, `ts`, `threadTs` and `text`, so a later Sla
 
 Messages are posted in Slack's own formatting. Markdown that a model writes, such as `**bold**`, `## Heading`, `[text](url)` or `- item`, is converted before posting, so an LLM's answer can go into a message as it is.
 
-Approvals, buttons and forms pause the run. The same request appears in the Heym inbox and in Heym Work's Activity, so it can be decided there as well as in Slack. When it is answered, the step outputs the posting fields plus:
+Approvals, buttons and forms pause the run, and every answer continues it on the one output. To stop after a rejection, name who decides by Heym account, or set a reminder, use an [Approval](./approval-node.md) node, which can ask in Slack as well. The same request appears in the Heym inbox and in Heym Work's Activity, so it can be decided there as well as in Slack. When it is answered, the step outputs the posting fields plus:
 
 | Field | Description |
 |-------|-------------|
@@ -117,6 +117,7 @@ Use with [Error Handler](./error-handler-node.md) for failure notifications:
 
 - [Node Types](../reference/node-types.md) – Overview of all node types
 - [Slack Trigger](./slack-trigger-node.md) – Start a workflow from a Slack message
+- [Approval](./approval-node.md) – Ask in Heym and in Slack, with separate ways out for yes and no
 - [Human-in-the-Loop](../reference/human-in-the-loop.md) – Reviews and the inbox
 - [Error Handler](./error-handler-node.md) – Send Slack on workflow failure
 - [Credentials Tab](../tabs/credentials-tab.md) – Add Slack credentials

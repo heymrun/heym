@@ -15,11 +15,13 @@ from typing import Any
 TOOL_INPUT_HANDLE = "tool-input"
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9]+")
 
-#: Terminal mappers. Called mid-conversation they produce a response body nothing reads.
+#: Terminal mappers, which called mid-conversation produce a response body nothing reads, and the
+#: approval step, which stops the run: an agent asks through its own human review.
 BLOCKED_AS_TOOL_NODE_TYPES: frozenset[str] = frozenset(
     {
         "jsonOutputMapper",
         "htmlOutputMapper",
+        "approval",
     }
 )
 

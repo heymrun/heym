@@ -1,19 +1,35 @@
 """Service for storing, retrieving, and sharing generated files."""
 
+import asyncio
 import mimetypes
 import os
 import secrets
 import shutil
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import bcrypt
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db.models import FileAccessToken, GeneratedFile
+
+# The one earlier version of a file, described in ``metadata_json`` and kept beside it on disk.
+PREVIOUS_KEY = "previous"
+
+
+@dataclass(frozen=True)
+class PreviousVersion:
+    """The version that a file can go back to, or, when ``restored``, the change it left."""
+
+    saved_at: datetime
+    size_bytes: int
+    mime_type: str
+    restored: bool
 
 
 def _storage_root() -> Path:
@@ -224,40 +240,134 @@ def store_file_sync(
     return row, token
 
 
+def previous_file_path(row: GeneratedFile) -> Path:
+    """Where the earlier version lies. The id in the name keeps it apart from any file name."""
+    return get_file_path(row).with_name(f".{row.id}.previous")
+
+
+def previous_version(row: GeneratedFile) -> PreviousVersion | None:
+    """The earlier version of this file, or None when it has none."""
+    kept = (row.metadata_json or {}).get(PREVIOUS_KEY)
+    if not isinstance(kept, dict):
+        return None
+    try:
+        return PreviousVersion(
+            saved_at=datetime.fromisoformat(kept["saved_at"]),
+            size_bytes=int(kept["size_bytes"]),
+            mime_type=str(kept["mime_type"]),
+            restored=bool(kept.get("restored")),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _describe_current_as_previous(row: GeneratedFile, *, restored: bool) -> None:
+    row.metadata_json = {
+        **(row.metadata_json or {}),
+        PREVIOUS_KEY: {
+            "saved_at": row.created_at.isoformat(),
+            "size_bytes": row.size_bytes,
+            "mime_type": row.mime_type,
+            "restored": restored,
+        },
+    }
+
+
 def replace_file_sync(
-    db: object, row: GeneratedFile, *, file_bytes: bytes, mime_type: str, context: str = "File"
+    db: Session,
+    row: GeneratedFile,
+    *,
+    file_bytes: bytes,
+    mime_type: str,
+    context: str = "File",
+    keep_previous: bool = True,
 ) -> None:
     """Put a new version in a Drive file's place: same id, links and shares, new content.
 
     The bytes are swapped in whole, so a download never reads half a file, and a failed write
-    leaves the old version.
+    leaves the old version. That version stays beside the new one until the next replacement;
+    ``keep_previous=False`` drops it, for a draft nobody has seen.
     """
     max_bytes = settings.file_max_size_mb * 1024 * 1024
     if len(file_bytes) > max_bytes:
         raise ValueError(f"{context}: file exceeds the size limit ({settings.file_max_size_mb} MB)")
+    # Going back to the earlier version swaps the same two files.
+    db.refresh(row, with_for_update=True)
     path = get_file_path(row)
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = path.parent / f".{uuid.uuid4().hex}.tmp"
+    old = path.parent / f".{uuid.uuid4().hex}.tmp"
     try:
         fresh.write_bytes(file_bytes)
+        keep = keep_previous and path.is_file() and path.read_bytes() != file_bytes
+        if keep:
+            shutil.copyfile(path, old)
+            _describe_current_as_previous(row, restored=False)
         row.size_bytes = len(file_bytes)
         row.mime_type = mime_type
         # Drive sorts by this date, so the current version comes first.
         row.created_at = datetime.now(timezone.utc)
         db.flush()
+        if keep:
+            os.replace(old, previous_file_path(row))
         os.replace(fresh, path)
     finally:
         fresh.unlink(missing_ok=True)
+        old.unlink(missing_ok=True)
+
+
+def _swap_with_previous(path: Path, previous: Path) -> None:
+    """Exchange the two versions; ``path`` holds a whole file at every moment."""
+    current = path.parent / f".{uuid.uuid4().hex}.tmp"
+    earlier = path.parent / f".{uuid.uuid4().hex}.tmp"
+    try:
+        shutil.copyfile(path, current)
+        shutil.copyfile(previous, earlier)
+        os.replace(current, previous)
+        os.replace(earlier, path)
+    finally:
+        current.unlink(missing_ok=True)
+        earlier.unlink(missing_ok=True)
+
+
+async def restore_previous(db: AsyncSession, row: GeneratedFile, *, restored: bool) -> bool:
+    """Go back to the earlier version, or with ``restored=False`` bring the change back.
+
+    ``row`` must be locked for update. Asking twice for the same state changes nothing, so a
+    double click does not undo itself. Returns whether the file changed.
+
+    Raises:
+        ValueError: there is no earlier version.
+    """
+    kept = previous_version(row)
+    if kept is None:
+        raise ValueError("This file has no earlier version")
+    if kept.restored == restored:
+        return False
+    path, previous = get_file_path(row), previous_file_path(row)
+    if not (path.is_file() and previous.is_file()):
+        raise ValueError("The earlier version is missing from storage")
+    _describe_current_as_previous(row, restored=restored)
+    row.size_bytes = kept.size_bytes
+    row.mime_type = kept.mime_type
+    row.created_at = datetime.now(timezone.utc)
+    await db.flush()
+    await asyncio.to_thread(_swap_with_previous, path, previous)
+    return True
+
+
+def remove_stored_file(row: GeneratedFile) -> None:
+    """Delete a file's bytes, its earlier version and the directory they lie in."""
+    disk_path = get_file_path(row)
+    disk_path.unlink(missing_ok=True)
+    previous_file_path(row).unlink(missing_ok=True)
+    parent = disk_path.parent
+    if parent.exists() and not any(parent.iterdir()):
+        shutil.rmtree(parent, ignore_errors=True)
 
 
 async def delete_file(db: AsyncSession, generated_file: GeneratedFile) -> None:
-    disk_path = get_file_path(generated_file)
-    if disk_path.exists():
-        disk_path.unlink()
-        parent = disk_path.parent
-        if parent.exists() and not any(parent.iterdir()):
-            shutil.rmtree(parent, ignore_errors=True)
-
+    remove_stored_file(generated_file)
     await db.delete(generated_file)
     await db.flush()
 

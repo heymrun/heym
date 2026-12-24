@@ -12,6 +12,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.db.models import Credential
+from app.services.credential_sign_in import note_token_answer
 from app.services.encryption import encrypt_config
 
 GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
@@ -169,6 +170,7 @@ class OutlookService:
                 },
                 timeout=_TIMEOUT_SECONDS,
             )
+            note_token_answer(self._credential_id, self._config["refresh_token"], response)
             response.raise_for_status()
             tokens = response.json()
             self._config["access_token"] = tokens["access_token"]

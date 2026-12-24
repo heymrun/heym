@@ -28,6 +28,7 @@ from app.models.slack_schemas import (
 )
 from app.services import slack_service as slack
 from app.services.credential_access import get_accessible_credential
+from app.services.credential_sign_in import note_accepted_secret, noting_ended_slack_token
 from app.services.encryption import decrypt_config
 from app.services.hitl_service import resume_hitl_request_in_background
 from app.services.slack_interactions import (
@@ -186,18 +187,27 @@ async def _owned_bot_token(db: AsyncSession, credential_id: uuid.UUID, user: Use
         ) from exc
 
 
-async def _slack(token: str, method: str, params: dict) -> dict:
+async def _slack(
+    credential_id: uuid.UUID, token: str, method: str, params: dict, *, read: bool = True
+) -> dict:
+    def call() -> dict:
+        with noting_ended_slack_token(credential_id, token):
+            return slack.call_slack(token, method, params, read=read)
+
     try:
-        return await asyncio.to_thread(slack.call_slack, token, method, params, read=True)
+        return await asyncio.to_thread(call)
     except slack.SlackApiError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
-async def _paged(token: str, method: str, params: dict, key: str) -> list[dict]:
+async def _paged(
+    credential_id: uuid.UUID, token: str, method: str, params: dict, key: str
+) -> list[dict]:
     items: list[dict] = []
     cursor = ""
     for _ in range(_PAGES):
-        body = await _slack(token, method, {**params, **({"cursor": cursor} if cursor else {})})
+        page = {**params, **({"cursor": cursor} if cursor else {})}
+        body = await _slack(credential_id, token, method, page)
         items.extend(item for item in body.get(key) or [] if isinstance(item, dict))
         cursor = str((body.get("response_metadata") or {}).get("next_cursor") or "")
         if not cursor:
@@ -213,10 +223,9 @@ async def slack_workspace(
 ) -> SlackWorkspaceResponse:
     """The workspace and bot a Slack Bot credential connects to."""
     token = await _owned_bot_token(db, credential_id, current_user)
-    try:
-        body = await asyncio.to_thread(slack.call_slack, token, "auth.test", {})
-    except slack.SlackApiError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    body = await _slack(credential_id, token, "auth.test", {}, read=False)
+    # A workspace that was switched off and on again keeps its token.
+    await asyncio.to_thread(note_accepted_secret, credential_id)
     return SlackWorkspaceResponse(
         team=str(body.get("team") or ""),
         team_id=str(body.get("team_id") or ""),
@@ -238,7 +247,7 @@ async def slack_channels(
         "exclude_archived": "true",
         "limit": "1000",
     }
-    channels = await _paged(token, "conversations.list", params, "channels")
+    channels = await _paged(credential_id, token, "conversations.list", params, "channels")
     return SlackChannelListResponse(
         channels=sorted(
             (
@@ -263,7 +272,7 @@ async def slack_users(
 ) -> SlackUserListResponse:
     """People in the workspace, for person pickers."""
     token = await _owned_bot_token(db, credential_id, current_user)
-    members = await _paged(token, "users.list", {"limit": "500"}, "members")
+    members = await _paged(credential_id, token, "users.list", {"limit": "500"}, "members")
     users = [
         SlackUserItem(
             id=str(item.get("id") or ""),

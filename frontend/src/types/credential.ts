@@ -54,6 +54,8 @@ export interface Credential {
   source?: string | null;
   /** No configured ENCRYPTION_KEY decrypts it: it can only be deleted and re-created. */
   unreadable?: boolean;
+  /** The provider refused the stored sign-in: the owner has to connect the account again. */
+  sign_in_ended?: boolean;
   created_at: string;
   updated_at?: string;
 }
@@ -69,6 +71,8 @@ export interface CredentialListItem {
   source?: string | null;
   /** No configured ENCRYPTION_KEY decrypts it: it can only be deleted and re-created. */
   unreadable?: boolean;
+  /** The provider refused the stored sign-in: the owner has to connect the account again. */
+  sign_in_ended?: boolean;
   created_at: string;
   is_shared?: boolean;
   shared_by?: string | null;

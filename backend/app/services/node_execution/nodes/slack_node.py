@@ -27,9 +27,11 @@ def execute(ctx: NodeExecutionContext) -> object:
         is_bot = getattr(cred, "type", None) == CredentialType.slack_bot
 
     if is_bot:
+        from app.services.credential_sign_in import noting_ended_slack_token
         from app.services.slack_operations import run_bot_operation
 
-        return run_bot_operation(ctx, str(credential_id), config)
+        with noting_ended_slack_token(credential_id, str(config.get("bot_token") or "")):
+            return run_bot_operation(ctx, str(credential_id), config)
 
     message_template = node_data.get("message", "$input.text")
     # Blank stays blank: evaluate_message_template renders a blank template as str(inputs),

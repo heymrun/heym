@@ -9,6 +9,8 @@ import unittest
 import uuid
 from pathlib import Path
 
+from app.services.approval_step import APPROVED_HANDLE, REJECTED_HANDLE
+from app.services.review_notify import NOTIFY_HANDLE
 from app.services.workflow_dsl_prompt import WORKFLOW_DSL_SYSTEM_PROMPT
 from app.services.workflow_executor import WorkflowExecutor
 
@@ -47,6 +49,13 @@ class DocumentedBranchHandleTests(unittest.TestCase):
         ]
         self.assertEqual(_ran(nodes, edges, {"x": 5}) & {"yes", "no"}, {"yes"})
         self.assertEqual(_ran(nodes, edges, {"x": 0}) & {"yes", "no"}, {"no"})
+
+    def test_the_prompt_names_the_ways_out_of_an_approval(self) -> None:
+        edges = WORKFLOW_DSL_SYSTEM_PROMPT.partition("### Approval Node Outputs")[2]
+        self.assertEqual(
+            re.findall(r'^- `"([\w-]+)"`', edges.partition("###")[0], re.M),
+            [APPROVED_HANDLE, REJECTED_HANDLE, NOTIFY_HANDLE],
+        )
 
     def test_the_switch_docs_name_the_case_and_default_handles(self) -> None:
         doc = (DOCS / "switch-node.md").read_text()

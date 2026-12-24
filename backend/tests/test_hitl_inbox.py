@@ -372,7 +372,10 @@ class HitlInboxApiTest(IsolatedAsyncioTestCase):
                 new=AsyncMock(return_value=request),
             ) as load,
             patch("app.api.hitl.get_owned_hitl_request", new=AsyncMock()) as owned,
-            patch("app.api.hitl.claim_hitl_request_for_decision", new=AsyncMock(return_value=True)),
+            patch(
+                "app.services.review_decisions.claim_hitl_request_for_decision",
+                new=AsyncMock(return_value=True),
+            ),
             patch("app.api.hitl.resume_hitl_request_in_background"),
         ):
             response = await submit_owned_hitl_decision(

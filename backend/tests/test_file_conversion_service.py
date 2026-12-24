@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from app.services import file_conversion_service as fcs
+from app.services import pandoc_runner
 
 
 class DetectPandocFormatTests(unittest.TestCase):
@@ -138,28 +139,38 @@ class ConvertFileTests(unittest.TestCase):
 
         self.assertEqual(captured["target"], "html")
         self.assertEqual(captured["format"], "markdown")
-        self.assertEqual(captured["extra_args"], [])
+        self.assertEqual(captured["extra_args"], ["--sandbox"])
         self.assertEqual(result.filename, "doc.html")
         self.assertEqual(result.mime_type, "text/html")
         self.assertEqual(result.content, b"<h1>hi</h1>")
 
-    def test_pdf_output_uses_weasyprint(self) -> None:
+    def test_pdf_output_goes_through_a_page_that_holds_everything(self) -> None:
         captured: dict = {}
 
         def fake_convert(src, target, outputfile, format, extra_args):
-            captured["extra_args"] = extra_args
-            with open(outputfile, "wb") as handle:
-                handle.write(b"%PDF-1.7")
+            captured.update({"target": target, "extra_args": extra_args})
+            with open(outputfile, "w", encoding="utf-8") as handle:
+                handle.write("<h1>hi</h1>")
 
-        with patch("pypandoc.convert_file", side_effect=fake_convert):
-            fcs.convert_file(
+        def fake_pdf(page, out_path):
+            captured["page"] = page.read_text("utf-8")
+            out_path.write_bytes(b"%PDF-1.7")
+
+        with (
+            patch("pypandoc.convert_file", side_effect=fake_convert),
+            patch.object(pandoc_runner, "write_pdf", side_effect=fake_pdf),
+        ):
+            result = fcs.convert_file(
                 src_bytes=b"# hi",
                 src_mime="text/markdown",
                 src_filename="doc.md",
                 target_format="pdf",
             )
 
-        self.assertEqual(captured["extra_args"], ["--pdf-engine=weasyprint"])
+        self.assertEqual(captured["target"], "html5")
+        self.assertEqual(captured["extra_args"], ["--sandbox", "--standalone", "--embed-resources"])
+        self.assertEqual(captured["page"], "<h1>hi</h1>")
+        self.assertEqual(result.content, b"%PDF-1.7")
 
     def test_pdf_input_is_flattened_to_text_first(self) -> None:
         captured: dict = {}

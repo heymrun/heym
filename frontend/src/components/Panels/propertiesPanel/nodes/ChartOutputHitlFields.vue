@@ -16,15 +16,22 @@ const filter = computed<HitlFilter | null>(() => {
   return { workflow_id: workflowId, node_id: nodeId || null };
 });
 
+const sourceCount = computed(() => {
+  const sources = (selectedNode.value?.data as Record<string, unknown> | undefined)?.hitlSources;
+  return Array.isArray(sources) ? sources.length : 0;
+});
+
 function onChange(value: HitlFilter | null): void {
   updateNodeData("hitlWorkflowId", value?.workflow_id ?? undefined);
   updateNodeData("hitlNodeId", value?.node_id ?? undefined);
+  updateNodeData("hitlSources", undefined);
 }
 </script>
 
 <template>
   <HitlFilterFields
     :model-value="filter"
+    :source-count="sourceCount"
     @update:model-value="onChange"
   />
 </template>

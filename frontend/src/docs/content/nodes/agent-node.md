@@ -64,6 +64,7 @@ Use HITL when an agent may need approval at specific moments before important ac
 |-----------|------|-------------|
 | `hitlEnabled` | boolean | Adds human-review checkpoints to the agent |
 | `hitlSummary` | string | Approval guidelines that tell the agent when human review is needed |
+| `hitlDeciders` | expression | **Who decides**: email addresses of Heym users, comma separated. Left empty, everyone who can open the workflow or has the review link can answer. |
 
 When HITL is enabled, the agent receives a `request_human_review` tool. Use the system prompt and
 this guidelines field to explain which tool calls, sub-agents, sub-workflows, MCP actions, skills,
@@ -80,13 +81,16 @@ one time", or "never ask" is normalized before runtime gating is applied.
 
 Each HITL checkpoint creates a one-time public review link at `/review/{token}`. A reviewer can:
 
-- **Accept** the original Markdown review text
-- **Edit & Continue** with modified Markdown
-- **Refuse** and continue with `text: ""`
+- **Approve** the Markdown review text
+- **Request changes** with a note: the agent revises its text and asks again
+- **Edit** the text and approve their own version
+- **Reject** it, and the workflow continues with `text: ""`
+
+With `hitlDeciders`, the link asks for a sign-in and only the named people can answer.
 
 When HITL is enabled, the node also exposes a `review` output handle on the canvas. Connect that branch to Slack, email, or other notification nodes if you want to broadcast the review URL and summary as soon as the run pauses.
 
-The execution moves to `pending` until a reviewer responds. The review text is a single Markdown body, and the pending payload also includes shareable link text for external handoff. Nodes on the `review` branch run immediately when the pause is created; the normal output path continues only after approval. After approval, Heym resumes from the stored execution snapshot and the agent continues with the approved context. If a later step also needs approval, the agent can create another HITL checkpoint. See [Human-in-the-Loop](../reference/human-in-the-loop.md) for payload shape, review URL behavior, and resume semantics.
+The execution moves to `pending` until a reviewer responds. The review text is a single Markdown body, and the pending payload also includes shareable link text for external handoff. Nodes on the `review` branch run immediately when the pause is created; the normal output path continues only after approval. After approval, Heym resumes from the stored execution snapshot and the agent continues with the approved context. If a later step also needs approval, the agent can create another HITL checkpoint. To ask at a fixed point of the workflow instead, put an [Approval](./approval-node.md) node there. See [Human-in-the-Loop](../reference/human-in-the-loop.md) for payload shape, review URL behavior, and resume semantics.
 
 HITL is available for text-mode agent output only. In v1 it cannot be combined with `jsonOutputEnabled`.
 

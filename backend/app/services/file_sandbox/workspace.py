@@ -206,6 +206,16 @@ class FileWorkspace:
             self._write_manifest(entries)
         return [present[str(ref.id)] for ref in refs]
 
+    def outdated(self, refs: list[DriveFileRef]) -> set[uuid.UUID]:
+        """Files whose content changed in Drive after their copy was made here."""
+        copied = {str(entry.get("id")): entry for entry in self.inputs()}
+        changed: set[uuid.UUID] = set()
+        for ref in refs:
+            now, then = ref.public(), copied.get(str(ref.id))
+            if then and any(then.get(key) != now[key] for key in ("created_at", "size")):
+                changed.add(ref.id)
+        return changed
+
     def drop_inputs(self, ids: set[uuid.UUID]) -> None:
         """Forget the copies of these files, so the next call copies their new content in."""
         if ids & self.input_ids():

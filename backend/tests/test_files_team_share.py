@@ -69,6 +69,7 @@ def _file_row(
         storage_path="owner/file/report.txt",
         mime_type="text/plain",
         size_bytes=12,
+        metadata_json={},
         workflow_id=None,
         source_node_label="manual upload",
         access_tokens=[],

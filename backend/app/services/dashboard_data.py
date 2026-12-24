@@ -20,7 +20,7 @@ from app.services.cluster.dispatch import dispatch_workflow
 from app.services.dashboard_widget_policy import dashboard_widget_blocked_nodes_error
 from app.services.execution_cancellation import clear_execution, register_execution
 from app.services.highlight.highlight_builder import build_highlight_payload
-from app.services.hitl_widget_filter import filter_payload, hitl_widget_filter
+from app.services.hitl_widget_filter import filters_in_payload, hitl_widget_filters
 from app.services.node_analytics_rollup import pending_on_first_write
 from app.services.page_params import page_inputs
 from app.services.widget_actions import WidgetAction, WidgetActionGraph
@@ -416,13 +416,9 @@ async def compute_widget_data(
     graph = WidgetActionGraph(nodes, edges)
     render_nodes, _ = graph.render()
     if _is_hitl_chart_workflow(render_nodes):
-        hitl_payload: dict[str, Any] = {"type": "hitl"}
-        review_filter = hitl_widget_filter(render_nodes)
-        if review_filter is not None:
-            hitl_payload["filter"] = filter_payload(review_filter)
         return WidgetDataResponse(
             widget_id=widget.id,
-            payload=hitl_payload,
+            payload=filters_in_payload({"type": "hitl"}, hitl_widget_filters(render_nodes)),
             cached=False,
             computed_at=datetime.now(timezone.utc),
         )

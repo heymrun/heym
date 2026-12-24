@@ -66,6 +66,20 @@ When a skill generates files during a workflow execution through the Portal chat
 
 Generated files are stored on the server's filesystem under `data/files/`. In Docker deployments, this is mounted as a volume for persistence.
 
+## Earlier Version, PDF and Google Drive
+
+When Chat makes a file again in the same conversation, Drive keeps one earlier version beside it. Going back swaps the two, so the last change can be brought back as well. The next change replaces the earlier version. Only the owner of a file sees or restores it: a team or link share covers what the file says now. Deleting the file deletes both versions.
+
+[Heym Work](https://heym.run) shows this as **Restore previous** in its file preview. With a session, the same actions are available over the API:
+
+| Request | What it does |
+|---------|--------------|
+| `GET /api/files/{id}` | `previous` says when the earlier version was saved and whether the file is back at it (owner only) |
+| `GET /api/files/{id}/previous` | Downloads the earlier version (owner only) |
+| `PATCH /api/files/{id}/previous` | `{"restored": true}` goes back to it, `{"restored": false}` brings the change back (owner only) |
+| `GET /api/files/{id}/pdf` | Downloads a Word, Markdown, HTML or text file as PDF. Headings, lists, tables and pictures are kept, the fonts and page layout of the Word file are not |
+| `POST /api/files/{id}/google-drive` | `{"credential_id": "..."}` puts a copy into Google Drive as a Google Doc (Word, PDF, Markdown, HTML, text) or a Google Sheet (Excel, CSV) and answers with its link. The credential is a Google Drive credential you may use |
+
 ## Managing Files from Workflows
 
 The [Drive node](../nodes/drive-node.md) lets you manage Drive files programmatically from within a workflow. Use it to:

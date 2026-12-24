@@ -24,7 +24,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && node --version \
     && npm --version
 
-# Converter node file support. WeasyPrint is the pandoc PDF engine used by fileConvert; its
+# Converter node file support. WeasyPrint writes the PDFs of fileConvert; its
 # Python package comes from docker/converter-requirements.txt below, and Pango, HarfBuzz and
 # shared-mime-info are its system libraries.
 # OCR for the Converter node (imageToText/pdfToText): Tesseract plus poppler's pdftoppm,

@@ -54,6 +54,8 @@ interface Props {
   credential?: Credential | null;
   presetType?: CredentialType;
   presetName?: string;
+  // The kinds a new credential can be. With one kind there is nothing to choose.
+  types?: readonly CredentialType[];
   // Chat: finish as soon as an OAuth connection succeeds instead of waiting for Done.
   completeOnConnect?: boolean;
 }
@@ -418,7 +420,7 @@ const hasSupabaseCredentialConfigChange = computed((): boolean => {
   );
 });
 
-const typeOptions = [
+const ALL_TYPES: readonly { value: CredentialType; label: string }[] = [
   { value: "openai", label: CREDENTIAL_TYPE_LABELS.openai },
   { value: "codex", label: CREDENTIAL_TYPE_LABELS.codex },
   { value: "opencode", label: CREDENTIAL_TYPE_LABELS.opencode },
@@ -462,6 +464,9 @@ const typeOptions = [
   { value: "s3", label: CREDENTIAL_TYPE_LABELS.s3 },
   { value: "browser_session", label: CREDENTIAL_TYPE_LABELS.browser_session },
 ];
+const typeOptions = computed(() =>
+  props.types ? ALL_TYPES.filter((option) => props.types?.includes(option.value)) : [...ALL_TYPES],
+);
 
 function applyDecisionPublicFields(credential: Credential | null | undefined): void {
   const fields = credential?.type === "decision" ? credential.public_fields : undefined;
@@ -783,7 +788,7 @@ watch(
         s3SessionToken.value = "";
       } else {
         name.value = props.presetName ?? "";
-        type.value = props.presetType ?? "openai";
+        type.value = props.presetType ?? typeOptions.value[0].value;
         apiKey.value = "";
         codexAccessToken.value = "";
         codexAuthMode.value = "chatgpt";
@@ -1976,7 +1981,7 @@ async function handleSave(): Promise<void> {
       </div>
 
       <div
-        v-if="!isEditing"
+        v-if="!isEditing && typeOptions.length > 1"
         class="space-y-2"
       >
         <Label for="cred-type">Type</Label>
@@ -1988,7 +1993,7 @@ async function handleSave(): Promise<void> {
           search-placeholder="Search credential types..."
           empty-text="No credential types found."
           :disabled="saving"
-          @update:model-value="type = ($event || 'openai') as CredentialType"
+          @update:model-value="type = ($event || typeOptions[0].value) as CredentialType"
         />
         <p class="text-xs text-muted-foreground">
           {{ CREDENTIAL_TYPE_DESCRIPTIONS[type] }}
@@ -4384,8 +4389,12 @@ async function handleSave(): Promise<void> {
         </div>
       </template>
 
+      <!-- More fields of the app that shows this form, such as who else may use it. -->
+      <slot name="fields" />
+
       <p
         v-if="error"
+        role="alert"
         class="text-sm text-destructive"
       >
         {{ error }}

@@ -24,6 +24,7 @@ ACTION_CHOICE_PREFIX = "heym_choice:"
 VIEW_CHANGES = "heym_changes"
 VIEW_FORM = "heym_form"
 FIELD_ACTION = "value"
+DECLINE_LABEL = "I don't know"
 FORM_FIELD_TYPES = ("text", "multiline", "number", "email", "date", "select")
 MAX_BUTTONS = 5
 MAX_FORM_FIELDS = 10
@@ -47,8 +48,16 @@ OUTCOME_STYLES: dict[str, tuple[str, str]] = {
 }
 
 
+# Slack's answers for a token that no longer works: revoked, expired, or its app removed.
+_TOKEN_ENDED = frozenset({"account_inactive", "invalid_auth", "token_expired", "token_revoked"})
+
+
 class SlackApiError(ValueError):
     """Slack refused a call or could not be reached."""
+
+    def __init__(self, message: str, *, token_ended: bool = False) -> None:
+        super().__init__(message)
+        self.token_ended = token_ended
 
 
 @dataclass(frozen=True)
@@ -113,7 +122,9 @@ def call_slack(
         needed = body.get("needed") if isinstance(body, dict) else None
         if needed:
             detail = f"{detail} (the app needs the {needed} scope)"
-        raise SlackApiError(f"Slack API error ({method}): {detail}")
+        raise SlackApiError(
+            f"Slack API error ({method}): {detail}", token_ended=str(error) in _TOKEN_ENDED
+        )
     return body
 
 
@@ -227,6 +238,27 @@ def resolve_target(token: str, value: str) -> str:
     return _channel_id_by_name(token, name) or name
 
 
+def channel_name(token: str, value: str) -> str:
+    """The `#name` people know a channel by, or nothing for a person or an unknown channel.
+
+    Only names a request on Heym's screens, so a missing scope or a failed call is no error.
+    """
+    text = str(value or "").strip()
+    mention = _CHANNEL_MENTION.match(text)
+    channel_id = mention.group(1) if mention else text
+    if _USER_MENTION.match(text) or _USER_ID.match(text) or _EMAIL.match(text) or not text:
+        return ""
+    if not _CHANNEL_ID.match(channel_id):
+        return f"#{text.lstrip('#')}"
+    try:
+        body = call_slack(token, "conversations.info", {"channel": channel_id}, read=True)
+    except SlackApiError:
+        return ""
+    channel = body.get("channel")
+    name = channel.get("name") if isinstance(channel, dict) else None
+    return f"#{name}" if name else ""
+
+
 _BRACKET_LIST = re.compile(r"(?<![^\s,])\[[^\[\]]*\](?![^\s,])")
 
 
@@ -328,8 +360,14 @@ def context(text: str) -> dict:
     return {"type": "context", "elements": [{"type": "mrkdwn", "text": text[:_SECTION_LIMIT]}]}
 
 
-def approval_blocks(message: str, key: str) -> list[dict]:
+def approval_blocks(message: str, key: str, *, can_request_changes: bool = True) -> list[dict]:
     """The message with Approve, Request changes and Reject."""
+    request_changes = {
+        "type": "button",
+        "action_id": ACTION_CHANGES,
+        "text": _plain("Request changes"),
+        "value": key,
+    }
     return [
         *sections(message),
         {
@@ -343,12 +381,7 @@ def approval_blocks(message: str, key: str) -> list[dict]:
                     "style": "primary",
                     "value": key,
                 },
-                {
-                    "type": "button",
-                    "action_id": ACTION_CHANGES,
-                    "text": _plain("Request changes"),
-                    "value": key,
-                },
+                *([request_changes] if can_request_changes else []),
                 {
                     "type": "button",
                     "action_id": ACTION_REJECT,
@@ -359,6 +392,17 @@ def approval_blocks(message: str, key: str) -> list[dict]:
             ],
         },
     ]
+
+
+def _with_decline(blocks: list[dict], key: str) -> list[dict]:
+    """A question's blocks with a way out for somebody who cannot answer it."""
+    button = {
+        "type": "button",
+        "action_id": ACTION_REJECT,
+        "text": _plain(DECLINE_LABEL),
+        "value": key,
+    }
+    return [*blocks[:-1], {**blocks[-1], "elements": [*blocks[-1]["elements"], button]}]
 
 
 def normalize_buttons(raw: object) -> list[dict]:
@@ -461,6 +505,23 @@ def form_blocks(message: str, key: str, open_label: str) -> list[dict]:
     ]
 
 
+def question_blocks(internals: dict) -> list[dict]:
+    """The message that asks, with its buttons, from what a waiting step keeps about it."""
+    message, key = str(internals.get("message") or ""), str(internals.get("key") or "")
+    if internals.get("onlyInHeym"):
+        return sections(message)
+    kind = internals.get("kind")
+    if kind == "buttons":
+        blocks = button_blocks(message, key, internals.get("buttons") or [])
+    elif kind == "form":
+        blocks = form_blocks(message, key, f"Open {internals.get('formTitle') or 'Form'}"[:75])
+    else:
+        return approval_blocks(
+            message, key, can_request_changes=internals.get("canRequestChanges", True)
+        )
+    return _with_decline(blocks, key) if internals.get("canDecline") else blocks
+
+
 def _field_element(field: dict) -> dict:
     field_type = field["type"]
     if field_type == "select" and field["options"]:
@@ -555,6 +616,11 @@ def outcome_attachment(status: str, title: str, message: str) -> dict:
     return {"color": color, "blocks": sections(text)}
 
 
+def escape_text(text: str) -> str:
+    """Text people wrote, without the characters that make a mention or a link in Slack."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def answered_blocks(message: str, note: str) -> list[dict]:
     """The original message with its buttons replaced by who answered and how."""
     return [*sections(message), context(note)]
@@ -572,6 +638,14 @@ def message_output(body: dict, text: str) -> dict:
     }
 
 
+def post_message(token: str, channel: str, text: str, *, thread_ts: str = "", **extra: Any) -> dict:
+    """Post a message and return where it landed."""
+    payload: dict[str, Any] = {"channel": channel, "text": text[:40000], **extra}
+    if thread_ts:
+        payload["thread_ts"] = thread_ts
+    return message_output(call_slack(token, "chat.postMessage", payload), text)
+
+
 _DECISION_APPROVAL = {"accept": "approved", "edit": "changes_requested", "refuse": "rejected"}
 
 
@@ -584,7 +658,7 @@ def resolved_slack_output(
         return output
     answer = internals.get("answer") if isinstance(internals.get("answer"), dict) else {}
     kind = internals.get("kind")
-    output["answeredIn"] = "slack" if answer else "heym"
+    output["answeredIn"] = answer.get("in") or ("slack" if answer else "heym")
     output["answeredBy"] = answer.get("user")
     if kind == "approval":
         output["approval"] = answer.get("approval") or _DECISION_APPROVAL.get(

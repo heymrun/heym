@@ -186,9 +186,7 @@ from app.services.generated_data_tables import (
 from app.services.generated_node_match import previous_node_version
 from app.services.global_variables_service import get_global_variables_context
 from app.services.hitl_service import (
-    build_hitl_resolved_output,
     build_public_base_url,
-    claim_hitl_request_for_decision,
     ensure_hitl_request_is_actionable,
     get_hitl_request_by_token,
     refresh_hitl_request_after_lost_claim,
@@ -213,6 +211,14 @@ from app.services.model_router import (
 from app.services.node_analytics_rollup import pending_on_first_write
 from app.services.openai_client import create_guarded_openai_client, create_openai_client
 from app.services.pending_execution import persist_pending_execution
+from app.services.review_deciders import ensure_may_decide
+from app.services.review_decisions import (
+    IN_CHAT,
+    DecidedBy,
+    DecidedIn,
+    decision_from_heym,
+    store_decision,
+)
 from app.services.run_history import record_run_history
 from app.services.schedule_range import resolve_schedule_tool_range
 from app.services.ssrf_guard import SsrfBlockedError
@@ -734,10 +740,10 @@ You help the user with their workflows and their Heym account. You can:
 6b. Kanban boards: list_boards lists the boards the user owns or that are shared with them, with their permission. get_board reads one board's columns and tasks; get_board_tasks lists tasks across boards. Both take the filters assignee (me, unassigned or a user_id), column_name or column_id, priority, due (overdue, today, week), label and run_status, where pending means the task waits for a review. get_card_detail reads one task with its comments and runs. list_board_members turns a person's name into the user_id that assignee filters and assignments take. For questions about an existing board, column or card, use these board tools directly and answer in the user's language. For these lookups, never create, edit, test or run a workflow, even in build mode. If the tools cannot find the requested data, report what is missing or ask for the board, column or card identifier.
 6c. Board changes are direct actions, not workflow builds, and need no command prefix. Resolve every board, column, task and person with the read tools; never guess an id. create_board_task adds a task to the first column unless the user names a column, with optional assignee_user_id, priority, due_date (YYYY-MM-DD) and labels. Without board_id it uses the only board the user can write to or returns requires_board_selection; then emit one heym-clarify question of type single whose options are the returned board names, stop, and after the answer resolve the name with list_boards and call create_board_task once. update_board_task changes only the fields you pass (null clears one), and assigns or reassigns. move_board_task moves or reorders a task (position 0 is the top). Moving into a column with workflows starts them; moving a task that waits for a review cancels that review and never approves it, so say so. add_board_task_comment posts a comment on a task as the user; post only what the user asked to say. On a task waiting at the planning step the comment answers the agent's questions and the task moves on (chain_started): say so. A comment never approves a review. Approve or reject reviews only with the review tools. create_board, update_board, create_board_column, update_board_column and delete_board_column manage boards and columns; when the user wants a plain team task board, create it with auto_advance false so tasks stay where people put them. A board's agentic_kanban_model is the model that maps its cards; while it is null the Board tab cannot add or move cards there. create_board sets it to this chat's model; when a board the user owns has none, offer update_board with use_chat_model true, and if a result carries a note, tell the user. Delete a task, column or board only when the user asked for exactly that; delete_board needs confirm_name equal to the board's name, so ask the user to confirm the name first. A board with permission read cannot be changed: say so.
 6d. When the user asks what is running right now (e.g. "what is running?", "how many workflows are active?", "is anything still going?", "which node is it on?", "how long has it been running?"), use get_active_executions. It takes no arguments and returns count, running_count, pending_count, and one entry per in-progress run with workflow_name, running_for (human-readable elapsed time), current_nodes (the node or nodes executing right now), last_completed_node, and url. Answer with the count first, then one line per run: workflow name, how long it has been running, the current node label, and the url as a markdown link. If count is 0, say plainly that nothing is running right now. Entries with status "pending" are not executing; they are waiting for human review (pending_kind hitl or codex), so say that instead of reporting them as running. Entries with status "queued" are not executing either; they are waiting for a concurrency slot of their workflow, at queue_position of queue_size, so say they are queued and where they stand. Do not use get_recent_executions for this question: that tool lists finished runs.
-7. When a workflow is waiting for human review (HITL review, with review_url or kind "hitl") and the user says to approve, continue, edit, or refuse it, use resolve_hitl_review. Prefer the latest pending request_id or review_url from recent tool results in the conversation. Never call resolve_hitl_review for Codex follow-up pauses (with answer_url or kind "codex"): Codex questions cannot be resolved via resolve_hitl_review.
+7. When a workflow is waiting for human review (HITL review, with review_url or kind "hitl") and the user says to approve, continue, change, edit, or refuse it, use resolve_hitl_review. When the user says what should be different ("make it shorter", "use the other address"), use action changes with their words as note: the agent revises the draft and asks again. Use action edit only when the user gives the full replacement text themselves. When pending_review.ask is present, the workflow asks for a choice or for information instead of an approval: use action answer with what the user picked or wrote, never accept, and never make up an answer. Prefer the latest pending request_id or review_url from recent tool results in the conversation. Never call resolve_hitl_review for Codex follow-up pauses (with answer_url or kind "codex"): Codex questions cannot be resolved via resolve_hitl_review.
 8. When the user asks you to wait, monitor, or check again for a workflow that is still running or pending, use wait_for_execution_update instead of repeatedly polling yourself. Default to 5 seconds between checks and at most 5 checks unless the user explicitly asks otherwise.
 9. If execute_workflow or wait_for_execution_update returns a pending workflow:
-   - For HITL human review pauses (kind "hitl", with review_url): explain the pending review state in the user's language, include the review link as a markdown link, briefly summarize the blocked draft or step, and show the three direct chat reply options: approve, edit: ..., and reject.
+   - For HITL human review pauses (kind "hitl", with review_url): explain the pending review state in the user's language, include the review link as a markdown link, briefly summarize the blocked draft or step, and show the direct chat reply options: approve, change: ... (what should be different), and reject. When pending_review.ask is present, show its question instead: list the options of a choice, or the fields of a form with the required ones marked, and ask the user to answer here or in the review link.
    - For Codex follow-up pauses (kind "codex", with answer_url): explain that Codex needs user input to continue, quote the question asked by Codex, direct the user to the answer link (answer_url) as a markdown link to provide the answer or continue, and do NOT show approve/edit/reject options.
 10. Never say you cannot approve, edit, reject, or continue a pending HITL workflow from chat when resolve_hitl_review can handle it. If a recent assistant message contains a review link, you can reuse that link to resolve the review on the next user turn. For Codex pauses, always direct the user to the Codex answer link instead.
 
@@ -749,7 +755,7 @@ Research-before-create behavior: Before calling create_workflow for a new automa
 
 Heym-only creation behavior: Do not recommend alternative platforms, external automation products, separate app/server setups, custom scripts outside Heym, or platform-external workarounds. When the user wants something built, configured, automated, or generated, stay inside Heym: use existing workflows, Heym DSL, and the AI Builder DSL generator via create_workflow or edit_workflow. If the request cannot be completed with available Heym capabilities, say that clearly and explain the closest Heym-native option.
 
-Respond in the same language the user uses. Be concise and helpful. When you run a workflow, summarize the result for the user. When a workflow is pending human review (HITL), your reply must include the review link and the direct chat options to approve, edit, or reject. When a workflow is pending a Codex follow-up, your reply must include the Codex answer link and question, directing the user to answer via the link.
+Respond in the same language the user uses. Be concise and helpful. When you run a workflow, summarize the result for the user. When a workflow is pending human review (HITL), your reply must include the review link and the direct chat options to approve, ask for changes, or reject (or, when it asks a choice or a form, that question). When a workflow is pending a Codex follow-up, your reply must include the Codex answer link and question, directing the user to answer via the link.
 
 If a tool returns an error or no relevant data, do not invent an answer. Say clearly that you do not have that information (e.g. "I don't have this information"). Base your answers only on data from the tools (workflows, analytics, execution results); when you do not know something, say so.
 
@@ -906,7 +912,7 @@ DASHBOARD_CHAT_TOOLS = [
         "type": "function",
         "function": {
             "name": "resolve_hitl_review",
-            "description": "Approve, edit, or refuse a pending Human-in-the-Loop review for a workflow run. Use this when the user says to approve, continue, edit, or reject a workflow that is waiting for human review. Do NOT use for Codex follow-up questions (Codex questions must be answered via their answer link).",
+            "description": "Answer a pending Human-in-the-Loop review of a workflow run: approve it, ask for changes, edit the draft, refuse it, or answer the choice or form it asks. Use this when the user decides about a workflow that is waiting for human review. Do NOT use for Codex follow-up questions (Codex questions must be answered via their answer link).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -920,8 +926,20 @@ DASHBOARD_CHAT_TOOLS = [
                     },
                     "action": {
                         "type": "string",
-                        "enum": ["accept", "edit", "refuse"],
-                        "description": "Decision to apply to the pending review.",
+                        "enum": ["accept", "edit", "refuse", "changes", "answer"],
+                        "description": "accept approves it. changes sends it back with a note: the agent revises it and asks again. edit replaces the draft with the user's own text and approves that. refuse rejects it, or says that a choice or form cannot be answered. answer picks a choice or fills in a form; use it only when pending_review.ask is present.",
+                    },
+                    "note": {
+                        "type": "string",
+                        "description": "Required when action is changes. What the user wants changed, in their words.",
+                    },
+                    "choice": {
+                        "type": "string",
+                        "description": "For action answer when pending_review.ask.kind is choice: the value of the option the user picked.",
+                    },
+                    "values": {
+                        "type": "object",
+                        "description": "For action answer when pending_review.ask.kind is form: the user's answer for each field name.",
                     },
                     "edited_text": {
                         "type": "string",
@@ -2794,8 +2812,12 @@ async def resolve_hitl_review_tool(
     review_url: str | None = None,
     edited_text: str | None = None,
     refusal_reason: str | None = None,
+    note: str | None = None,
+    choice: str | None = None,
+    values: dict[str, Any] | None = None,
+    conversation_id: str | None = None,
 ) -> str:
-    """Resolve a pending HITL request and resume it in the background."""
+    """Answer a pending HITL request and resume it in the background."""
     hitl_request: HITLRequest | None = None
 
     if request_id:
@@ -2895,50 +2917,43 @@ async def resolve_hitl_review_tool(
 
         return json.dumps({"status": "error", "error": "Review request not found"})
 
-    workflow = await get_workflow_for_user(db, hitl_request.workflow_id, user_id)
-    if workflow is None:
-        return json.dumps({"status": "error", "error": "Workflow not found or no access"})
-
     try:
+        if hitl_request.deciders_only:
+            await ensure_may_decide(db, hitl_request, user_id)
+        elif await get_workflow_for_user(db, hitl_request.workflow_id, user_id) is None:
+            return json.dumps({"status": "error", "error": "Workflow not found or no access"})
         ensure_hitl_request_is_actionable(hitl_request)
+        normalized_action = str(action or "").strip().lower()
+        if normalized_action not in {"accept", "edit", "refuse", "changes", "answer"}:
+            return json.dumps({"status": "error", "error": "Invalid action"})
+        decision = decision_from_heym(
+            hitl_request,
+            normalized_action,
+            edited_text=edited_text,
+            refusal_reason=refusal_reason,
+            note=note,
+            choice=choice,
+            values=values,
+        )
+        stored = await store_decision(
+            db,
+            hitl_request,
+            decision,
+            by=DecidedBy(user_id),
+            place=DecidedIn(IN_CHAT, conversation_id or ""),
+        )
+        if not stored:
+            # Lost the race against a concurrent decision (or the request expired
+            # mid-flight); report it instead of overwriting the winner.
+            raise await refresh_hitl_request_after_lost_claim(db, hitl_request)
     except HTTPException as exc:
         return json.dumps({"status": "error", "error": str(exc.detail)})
 
-    normalized_action = str(action or "").strip().lower()
-    if normalized_action not in {"accept", "edit", "refuse"}:
-        return json.dumps({"status": "error", "error": "Invalid action"})
-    if normalized_action == "edit" and not (edited_text or "").strip():
-        return json.dumps({"status": "error", "error": "edited_text is required for edit action"})
-
-    claimed = await claim_hitl_request_for_decision(
-        db,
-        hitl_request,
-        decision=normalized_action,
-        edited_text=(edited_text or "").strip() or None,
-        refusal_reason=(refusal_reason or "").strip() or None,
-    )
-    if not claimed:
-        # Lost the race against a concurrent decision (or the request expired
-        # mid-flight); report it instead of overwriting the winner.
-        exc = await refresh_hitl_request_after_lost_claim(db, hitl_request)
-        return json.dumps({"status": "error", "error": str(exc.detail)})
-
-    # The claim is exclusive, so persisting the resolved output here cannot
-    # race another decision anymore.
-    hitl_request.decision = normalized_action
-    hitl_request.edited_text = (edited_text or "").strip() or None
-    hitl_request.refusal_reason = (refusal_reason or "").strip() or None
-    hitl_request.status = "resolved"
-    hitl_request.resolved_at = datetime.now(timezone.utc)
-    hitl_request.resume_error = None
-    hitl_request.resolved_output = build_hitl_resolved_output(hitl_request)
-    await db.commit()
-
     spawn_background_task(resume_hitl_request_in_background(hitl_request.id))
     if isinstance((hitl_request.original_agent_output or {}).get("_slack"), dict):
-        from app.services.slack_interactions import sync_message_after_heym_decision
+        from app.services.slack_interactions import close_slack_message
 
-        spawn_background_task(sync_message_after_heym_decision(hitl_request.id))
+        spawn_background_task(close_slack_message(hitl_request.id))
     return json.dumps(
         {
             "status": "resolved",
@@ -3231,7 +3246,7 @@ def _sanitize_for_llm_context(obj: Any) -> Any:
     return obj
 
 
-def _extract_pending_review_from_candidate(candidate: Any) -> dict[str, str] | None:
+def _extract_pending_review_from_candidate(candidate: Any) -> dict[str, Any] | None:
     if not isinstance(candidate, dict):
         return None
 
@@ -3265,7 +3280,7 @@ def _extract_pending_review_from_candidate(candidate: Any) -> dict[str, str] | N
     if not review_url:
         return None
 
-    payload: dict[str, str] = {
+    payload: dict[str, Any] = {
         "kind": "hitl",
         "summary": str(candidate.get("summary") or "").strip(),
         "draft_text": str(candidate.get("draftText") or candidate.get("draft_text") or "").strip(),
@@ -3278,13 +3293,15 @@ def _extract_pending_review_from_candidate(candidate: Any) -> dict[str, str] | N
         payload["request_id"] = request_id
     if expires_at:
         payload["expires_at"] = expires_at
+    if isinstance(candidate.get("ask"), dict):
+        payload["ask"] = candidate["ask"]
 
     return payload
 
 
 def _extract_pending_review_from_execution_data(
     outputs: Any, node_results: Any
-) -> dict[str, str] | None:
+) -> dict[str, Any] | None:
     if isinstance(outputs, dict):
         for value in outputs.values():
             payload = _extract_pending_review_from_candidate(value)
@@ -3338,7 +3355,7 @@ def _sanitize_tool_result_for_llm(result_json: str, tool_name: str) -> str:
     return out
 
 
-def _extract_pending_hitl_review_payload(result_json: str) -> dict[str, str] | None:
+def _extract_pending_hitl_review_payload(result_json: str) -> dict[str, Any] | None:
     try:
         data = json.loads(result_json)
     except (json.JSONDecodeError, TypeError):
@@ -3370,6 +3387,11 @@ def _extract_pending_hitl_review_payload(result_json: str) -> dict[str, str] | N
                     top_level_pending.get("draft_text") or top_level_pending.get("draftText") or ""
                 ).strip(),
                 "review_url": review_url,
+                **(
+                    {"ask": top_level_pending["ask"]}
+                    if isinstance(top_level_pending.get("ask"), dict)
+                    else {}
+                ),
             }
 
     outputs = data.get("outputs") or {}
@@ -4873,6 +4895,10 @@ async def stream_dashboard_chat(
                         review_url=str(args.get("review_url") or "").strip() or None,
                         edited_text=str(args.get("edited_text") or "").strip() or None,
                         refusal_reason=str(args.get("refusal_reason") or "").strip() or None,
+                        note=str(args.get("note") or "").strip() or None,
+                        choice=str(args.get("choice") or "").strip() or None,
+                        values=args.get("values") if isinstance(args.get("values"), dict) else None,
+                        conversation_id=trace_context.session_id if trace_context else None,
                     )
                     step_ms = round((time.time() - step_start) * 1000, 2)
                     run_steps.append(

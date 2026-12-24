@@ -24,9 +24,9 @@ const PRESENTATIONAL = [
   "components/Dashboards/ChartView.vue",
   "components/Dashboards/FileRunWidgetView.vue",
   "components/Dashboards/HitlCarousel.vue",
-  "components/Dashboards/HitlReviewActions.vue",
   "components/Dashboards/hitlFilter.ts",
   "components/Layout/QuickWorkflowRunView.vue",
+  "components/Reviews/ReviewAnswerForm.vue",
   "components/ui/ClarifyCard.vue",
   "composables/clarifyDataTables.ts",
   "composables/interactiveVoice.ts",
@@ -34,6 +34,7 @@ const PRESENTATIONAL = [
   "composables/useDictation.ts",
   "composables/useFileAttachment.ts",
   "features/assistant-yolo/components/YoloStepList.vue",
+  "lib/reviewQuestion.ts",
   "ports/index.ts",
 ];
 

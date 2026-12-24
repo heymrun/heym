@@ -130,9 +130,7 @@ class TestListDashboardsForChat(unittest.IsolatedAsyncioTestCase):
                 "shared_dashboard_permissions",
                 AsyncMock(return_value=shared or {}),
             ),
-            patch.object(
-                chat_dashboards, "hitl_filters_for_widgets", AsyncMock(return_value=filters or {})
-            ),
+            patch.object(chat_dashboards, "review_widgets", AsyncMock(return_value=filters or {})),
             patch.object(
                 chat_dashboards, "hidden_hitl_widgets", AsyncMock(return_value=hidden or set())
             ) as hidden_mock,
@@ -694,7 +692,7 @@ class TestTidyDashboardForChat(unittest.IsolatedAsyncioTestCase):
             patch.object(
                 dashboards_api, "dashboard_permission", AsyncMock(return_value=permission)
             ),
-            patch.object(chat_dashboards, "hitl_filters_for_widgets", AsyncMock(return_value={})),
+            patch.object(chat_dashboards, "review_widgets", AsyncMock(return_value={})),
             patch.object(
                 chat_dashboards, "hidden_hitl_widgets", AsyncMock(return_value=hidden or set())
             ),

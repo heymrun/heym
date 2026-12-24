@@ -651,10 +651,11 @@ class ChatBrowserTools:
                     "message": request.message,
                     "inputs": [{"name": i.name, "secret": i.secret} for i in request.inputs],
                 }
-            question.open()
+            waits = min(seconds, WAIT_SECONDS)
+            question.open(request, waits)
             try:
                 progress.emit({**event, "status": "waiting"})
-                decision = await question.wait(min(seconds, WAIT_SECONDS))
+                decision = await question.wait(waits)
                 if decision.kind != STOPPED:
                     progress.emit({**event, "status": decision.kind})
                 elif self._cancel_event is not None:

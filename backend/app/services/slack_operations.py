@@ -8,14 +8,13 @@ forms pause the run as a review: a click in Slack, or a decision in Heym, resume
 from __future__ import annotations
 
 import re
-import time
 from datetime import datetime, timezone
-from importlib import import_module
 from typing import Any
 
 from app.services import slack_files
 from app.services import slack_service as slack
 from app.services.node_execution.base import NodeExecutionContext
+from app.services.node_execution.review_pause import first_line, waiting_result
 
 DEFAULT_OPERATION = "sendMessage"
 WAITING_OPERATIONS = frozenset({"requestApproval", "sendButtons", "sendForm"})
@@ -39,7 +38,6 @@ OPERATIONS = frozenset(
 )
 # An outcome can follow an earlier approval: `$approval.approval` picks the card's color.
 APPROVAL_OUTCOMES = {"approved": "success", "rejected": "failure", "changes_requested": "warning"}
-_SUMMARY_LIMIT = 280
 _PROSE_KEYS = frozenset({"message", "slackOutcomeTitle"})
 _MAX_HISTORY = 200
 _MAX_NAME_LOOKUPS = 25
@@ -62,59 +60,6 @@ def _required(ctx: NodeExecutionContext, key: str, label: str) -> str:
     return value
 
 
-def _first_line(text: str) -> str:
-    line = next((part.strip() for part in text.splitlines() if part.strip()), "")
-    return line[:_SUMMARY_LIMIT]
-
-
-def _post(token: str, channel: str, text: str, *, thread_ts: str = "", **extra: Any) -> dict:
-    payload: dict[str, Any] = {"channel": channel, "text": text[:40000], **extra}
-    if thread_ts:
-        payload["thread_ts"] = thread_ts
-    return slack.message_output(slack.call_slack(token, "chat.postMessage", payload), text)
-
-
-def _pause(
-    ctx: NodeExecutionContext,
-    *,
-    kind: str,
-    summary: str,
-    draft_text: str,
-    posted: dict,
-    internals: dict,
-) -> object:
-    node_result_class = import_module("app.services.workflow_executor").NodeResult
-    pending_output = {
-        "decision": None,
-        "summary": summary,
-        "draftText": draft_text,
-        "reviewUrl": None,
-        "requestId": None,
-        "expiresAt": None,
-        "shareText": None,
-        "shareMarkdown": None,
-        **posted,
-    }
-    original = {**posted, "_slack": {"kind": kind, **internals}}
-    return node_result_class(
-        node_id=ctx.node_id,
-        node_label=ctx.node_label,
-        node_type=ctx.node_type,
-        status="pending",
-        output=pending_output,
-        execution_time_ms=(time.time() - ctx.start_time) * 1000,
-        metadata={
-            "hitl": {
-                "summary": summary,
-                "draft_text": draft_text,
-                "original_agent_output": original,
-                "resume_mode": "inject_output",
-                "review_mode": f"slack_{kind}",
-            }
-        },
-    )
-
-
 def _allowed_users(ctx: NodeExecutionContext, token: str) -> list[str]:
     """Slack user ids allowed to answer; empty only when the field itself is empty."""
     raw = ctx.node_data.get("slackAllowedUsers")
@@ -130,76 +75,44 @@ def _allowed_users(ctx: NodeExecutionContext, token: str) -> list[str]:
 
 
 def _waiting(ctx: NodeExecutionContext, token: str, credential_id: str, operation: str) -> object:
-    channel = slack.resolve_target(token, _required(ctx, "slackChannel", "channel or person"))
+    target = _required(ctx, "slackChannel", "channel or person")
+    channel = slack.resolve_target(token, target)
     message = _required(ctx, "message", "message")
     thread_ts = _text(ctx, "slackThreadTs").strip()
-    allowed = _allowed_users(ctx, token)
-    key = slack.new_action_key()
     internals: dict[str, Any] = {
-        "key": key,
+        "kind": "approval",
         "credentialId": str(credential_id),
-        "allowedUsers": allowed,
+        "allowedUsers": _allowed_users(ctx, token),
+        "key": slack.new_action_key(),
         "message": message,
+        "channelName": slack.channel_name(token, target),
     }
-    if operation == "requestApproval":
-        posted = _post(
-            token,
-            channel,
-            message,
-            thread_ts=thread_ts,
-            blocks=slack.approval_blocks(message, key),
-        )
-        return _pause(
-            ctx,
-            kind="approval",
-            summary=_first_line(message) or "Approval requested in Slack",
-            draft_text=message,
-            posted=posted,
-            internals=internals,
-        )
+    summary = first_line(message) or "Approval requested in Slack"
+    draft_text = message
     if operation == "sendButtons":
         buttons = slack.normalize_buttons(ctx.node_data.get("slackButtons"))
-        internals["buttons"] = buttons
-        posted = _post(
-            token,
-            channel,
-            message,
-            thread_ts=thread_ts,
-            blocks=slack.button_blocks(message, key, buttons),
-        )
+        internals.update(kind="buttons", buttons=buttons)
         choices = ", ".join(button["label"] for button in buttons)
-        return _pause(
-            ctx,
-            kind="buttons",
-            summary=f"Waiting for a choice in Slack: {_first_line(message)}",
-            draft_text=f"{message}\n\nChoices: {choices}",
-            posted=posted,
-            internals=internals,
-        )
-    fields = slack.normalize_form_fields(ctx.node_data.get("slackFormFields"))
-    title = _text(ctx, "slackFormTitle").strip() or "Form"
-    internals.update(
-        {
-            "fields": fields,
-            "formTitle": title,
-            "submitLabel": _text(ctx, "slackSubmitLabel").strip(),
-        }
+        summary = f"Waiting for a choice in Slack: {first_line(message)}"
+        draft_text = f"{message}\n\nChoices: {choices}"
+    elif operation == "sendForm":
+        fields = slack.normalize_form_fields(ctx.node_data.get("slackFormFields"))
+        title = _text(ctx, "slackFormTitle").strip() or "Form"
+        submit_label = _text(ctx, "slackSubmitLabel").strip()
+        internals.update(kind="form", fields=fields, formTitle=title, submitLabel=submit_label)
+        labels = ", ".join(field["label"] for field in fields)
+        summary = f"Waiting for a form in Slack: {title}"
+        draft_text = f"{message}\n\nFields: {labels}"
+    posted = slack.post_message(
+        token, channel, message, thread_ts=thread_ts, blocks=slack.question_blocks(internals)
     )
-    posted = _post(
-        token,
-        channel,
-        message,
-        thread_ts=thread_ts,
-        blocks=slack.form_blocks(message, key, f"Open {title}"[:75]),
-    )
-    labels = ", ".join(field["label"] for field in fields)
-    return _pause(
+    return waiting_result(
         ctx,
-        kind="form",
-        summary=f"Waiting for a form in Slack: {title}",
-        draft_text=f"{message}\n\nFields: {labels}",
+        summary=summary,
+        draft_text=draft_text,
+        review_mode=f"slack_{internals['kind']}",
         posted=posted,
-        internals=internals,
+        kept={"_slack": internals},
     )
 
 
@@ -299,7 +212,7 @@ def run_bot_operation(ctx: NodeExecutionContext, credential_id: str, config: dic
 
     if operation == "sendMessage":
         channel = slack.resolve_target(token, _required(ctx, "slackChannel", "channel"))
-        return _post(
+        return slack.post_message(
             token,
             channel,
             _required(ctx, "message", "message"),
@@ -308,12 +221,15 @@ def run_bot_operation(ctx: NodeExecutionContext, credential_id: str, config: dic
     if operation == "sendDirectMessage":
         user_id = slack.resolve_user_id(token, _required(ctx, "slackUser", "person"))
         channel = slack.open_direct_message(token, user_id)
-        return {**_post(token, channel, _required(ctx, "message", "message")), "user": user_id}
+        return {
+            **slack.post_message(token, channel, _required(ctx, "message", "message")),
+            "user": user_id,
+        }
     if operation == "replyInThread":
         channel = slack.resolve_target(token, _required(ctx, "slackChannel", "channel"))
         thread_ts = _required(ctx, "slackThreadTs", "thread timestamp")
         extra = {"reply_broadcast": True} if ctx.node_data.get("slackBroadcast") else {}
-        return _post(
+        return slack.post_message(
             token, channel, _required(ctx, "message", "message"), thread_ts=thread_ts, **extra
         )
     if operation == "postOutcome":
@@ -323,7 +239,7 @@ def run_bot_operation(ctx: NodeExecutionContext, credential_id: str, config: dic
         title = _text(ctx, "slackOutcomeTitle")
         message = _text(ctx, "message")
         fallback = f"{title}\n{message}".strip() or "Outcome"
-        posted = _post(
+        posted = slack.post_message(
             token,
             channel,
             fallback,

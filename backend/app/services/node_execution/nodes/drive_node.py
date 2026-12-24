@@ -58,17 +58,17 @@ def execute(ctx: NodeExecutionContext) -> object:
     inputs = ctx.inputs
     node_data = ctx.node_data
 
-    import shutil as _shutil
-
     import bcrypt as _bcrypt
 
     from app.db.models import FileAccessToken, FileTeamShare, GeneratedFile, Team, TeamMember, User
     from app.db.session import SessionLocal
     from app.services.file_storage import (
+        PREVIOUS_KEY,
         _normalize_storage_filename,
         _safe_storage_path,
         _storage_root,
         build_download_url,
+        remove_stored_file,
     )
 
     operation = node_data.get("driveOperation", "")
@@ -163,7 +163,11 @@ def execute(ctx: NodeExecutionContext) -> object:
             "shared_by": shared_by,
             "shared_by_team": shared_by_team,
             "shared_with_my_teams": bool(getattr(row, "team_shares", None) or []),
-            "metadata": metadata if isinstance(metadata, dict) else {},
+            "metadata": (
+                {key: value for key, value in metadata.items() if key != PREVIOUS_KEY}
+                if isinstance(metadata, dict)
+                else {}
+            ),
             "created_at": (
                 created_at.isoformat()
                 if hasattr(created_at, "isoformat")
@@ -472,12 +476,7 @@ def execute(ctx: NodeExecutionContext) -> object:
                 }
 
             elif operation == "delete":
-                disk_path = _storage_root() / file_row.storage_path
-                if disk_path.exists():
-                    disk_path.unlink()
-                    parent = disk_path.parent
-                    if parent.exists() and not any(parent.iterdir()):
-                        _shutil.rmtree(parent, ignore_errors=True)
+                remove_stored_file(file_row)
                 db.delete(file_row)
                 db.commit()
                 output = {

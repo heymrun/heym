@@ -28,6 +28,7 @@ Credentials store API keys and secrets used by workflow nodes. You add them in t
 | [Discord Trigger](../nodes/discord-trigger-node.md) | Discord Trigger (Public Key) | Application public key for signature verification |
 | [RAG](../nodes/rag-node.md) | RAG: Qdrant + OpenAI, RAG: Psql + OpenAI, RAG: Custom Embeddings | Vector store connection (external Qdrant, or Heym's own Postgres via pgvector), with OpenAI or any OpenAI-compatible embedding endpoint |
 | [Slack](../nodes/slack-node.md) | Slack Webhook, Slack Bot (Token) | Incoming webhook URL, or a bot token and signing secret for every operation |
+| [Approval](../nodes/approval-node.md) | Slack Bot (Token) | Optional, to ask in Slack too |
 | [IMAP Trigger](../nodes/imap-trigger-node.md) | IMAP | Inbound mailbox connection |
 | [Gmail Trigger](../nodes/gmail-trigger-node.md), [Gmail Send](../nodes/gmail-send-node.md) | Gmail (OAuth2) | Client ID + Client Secret + OAuth2 consent |
 | [Outlook Trigger](../nodes/outlook-trigger-node.md), [Outlook Send](../nodes/outlook-send-node.md) | Outlook Mail (OAuth2) | Application (client) ID + Client Secret + Tenant + OAuth2 consent (`Mail.Send` for sending), or an [Exchange Server sign-in](./integrations.md#exchange-server-on-premises): email, `DOMAIN\user` and password |
@@ -67,6 +68,12 @@ Notion setup details.
 The **AI Defaults** tab in [Settings](./user-settings.md) shows remaining coding-package usage for your Codex credentials (owned and shared). For each Codex credential it renders a horizontal bar per active rate-limit window — typically a **5 hours** and/or **Weekly** window, depending on your plan — with the percentage of quota left and a reset countdown. The data comes from the Codex backend's rate-limit response headers, fetched on demand.
 
 OpenCode Go credentials are listed there too, but marked **"usage unavailable"**: the OpenCode zen gateway does not expose remaining-quota data, so no bar can be shown.
+
+## When an Account Has to Sign In Again
+
+A connected account can lose its sign-in: somebody removes Heym's access, changes the password, or the provider ends a sign-in that was unused for a long time. Google, Microsoft and Linear say so when Heym renews the access token, Slack when Heym uses the bot token. The run fails with that error, and Heym remembers it on the credential.
+
+The credential endpoints then answer `sign_in_ended: true` for it, to its owner and to everybody it is shared with. Open the credential and press **Reconnect**, or enter a new Slack bot token. The workflows keep the same credential. The mark belongs to the refused token only, so it is gone as soon as the credential holds a new one.
 
 ## In Expressions
 

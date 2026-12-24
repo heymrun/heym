@@ -1499,6 +1499,7 @@ class LLMService:
         repair_json_output: bool = False,
         continue_from: ToolLoopProgress | None = None,
         initial_messages_from_another_model: bool = False,
+        keep_final_history: bool = False,
     ) -> dict[str, Any]:
         """Execute LLM with tool calling loop.
 
@@ -1510,6 +1511,9 @@ class LLMService:
         ``initial_messages_from_another_model`` marks ``initial_messages`` (a review resume) as
         written by another model, the primary when this is its fallback: the reasoning only
         that model can read is left out, as for ``continue_from``.
+
+        ``keep_final_history`` hands back ``_final_history``, the history with the final answer in
+        it, so that a review of that answer can continue from there.
         """
         # With a router there is no credential to bind yet: every turn binds its own
         # client, provider and model from the decision model's answer. Without one this
@@ -1666,6 +1670,18 @@ class LLMService:
                 binding=binding,
             )
             return self._attach_routing_summary(result)
+
+        def _with_final_history(
+            result: dict[str, Any], turn: Any, remaining_tool_iterations: int
+        ) -> dict[str, Any]:
+            # After the trace row: a history can be large, and a trace has its own copy.
+            if keep_final_history:
+                transport.append_turn(history, turn)
+                result["_final_history"] = {
+                    "messages": copy.deepcopy(transport.dump(history)),
+                    "remaining_tool_iterations": max(remaining_tool_iterations, 1),
+                }
+            return result
 
         def _abort_reason_from_tool_result(tool_result: Any, *, trusted: bool) -> str | None:
             """Return an abort reason only for explicit cancelled tool outcomes.
@@ -1948,7 +1964,9 @@ class LLMService:
                     total_tokens=inv_total,
                     binding=binding,
                 )
-                return self._attach_routing_summary(result)
+                return self._attach_routing_summary(
+                    _with_final_history(result, turn, max_tool_iterations - iteration - 1)
+                )
 
             def _refused_tool_call(
                 tc: Any, reason: str, refusal: str
@@ -2583,7 +2601,9 @@ class LLMService:
                             total_tokens=inv_total,
                             binding=binding,
                         )
-                        return self._attach_routing_summary(result)
+                        return self._attach_routing_summary(
+                            _with_final_history(result, grace_turn, 1)
+                        )
 
         text = "Tool iteration limit reached."
         result = {
@@ -3443,6 +3463,7 @@ async def execute_llm_with_tools(
     repair_json_output: bool = False,
     continue_from: ToolLoopProgress | None = None,
     initial_messages_from_another_model: bool = False,
+    keep_final_history: bool = False,
 ) -> dict[str, Any]:
     cred_type = CredentialType(credential_type)
     service = LLMService(
@@ -3480,6 +3501,7 @@ async def execute_llm_with_tools(
         extra_body=extra_body,
         continue_from=continue_from,
         initial_messages_from_another_model=initial_messages_from_another_model,
+        keep_final_history=keep_final_history,
     )
 
 

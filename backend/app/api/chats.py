@@ -898,6 +898,7 @@ async def _run_chat_turn(
             if agents_block:
                 parts = replace(parts, full_system_prompt=parts.full_system_prompt + agents_block)
             workspace_block = await asyncio.to_thread(files.workspace_block)
+            workspace_block += await asyncio.to_thread(files.restored_block)
             if workspace_block:
                 parts = replace(
                     parts, full_system_prompt=parts.full_system_prompt + workspace_block

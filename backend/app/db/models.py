@@ -1258,6 +1258,9 @@ class Credential(Base):
     # `k8s:<namespace>/<secret-name>` for a credential declared as a Kubernetes Secret.
     # Such a row is read-only, and its value lives in memory only (services/k8s_credentials).
     source: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    # The hash of the refresh or bot token its provider last refused. The sign-in has ended
+    # while the config still holds that token (services/credential_sign_in.py).
+    refused_secret_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -1627,10 +1630,58 @@ class HITLRequest(Base):
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    kind: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="approval", server_default="approval"
+    )
+    # What is asked beyond the draft; see services/review_question.py. NULL on older rows.
+    question: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # A column, not "has deciders": a deleted account must not open the request to everyone.
+    deciders_only: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    answer: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    decided_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_by_name: Mapped[str | None] = mapped_column(TruncatedString(255), nullable=True)
+    decided_in: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    decided_in_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The chat the run was started from. No foreign key: the request outlives the chat.
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    # Later than created_at once somebody asks again; NULL on older rows.
+    asked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    remind_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     workflow: Mapped["Workflow"] = relationship("Workflow", back_populates="hitl_requests")
     execution_history: Mapped["ExecutionHistory"] = relationship(
         "ExecutionHistory", back_populates="hitl_requests"
+    )
+
+    __table_args__ = (
+        Index(
+            "ix_hitl_requests_remind_at",
+            "remind_at",
+            postgresql_where=literal_column("remind_at IS NOT NULL AND reminded_at IS NULL"),
+        ),
+    )
+
+
+class HITLRequestDecider(Base):
+    """Somebody a request names; with ``deciders_only`` nobody else may answer it."""
+
+    __tablename__ = "hitl_request_deciders"
+
+    request_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("hitl_requests.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
     )
 
 
@@ -2844,7 +2895,10 @@ class BoardCardRun(Base):
     chain_length: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="running", index=True)
     execution_history_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("execution_history.id", ondelete="SET NULL"), nullable=True
+        UUID(as_uuid=True),
+        ForeignKey("execution_history.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
     active_execution_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True, index=True

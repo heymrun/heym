@@ -205,6 +205,8 @@ class TestNodeFlagPlumbing(unittest.TestCase):
         captured: dict = {}
 
         class _Executor:
+            revisions: dict = {}
+
             def _visible_inputs(self, inputs):
                 return inputs
 

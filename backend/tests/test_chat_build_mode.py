@@ -117,6 +117,9 @@ class BuildModeInstructionsTests(unittest.TestCase):
 
         self.assertIn("A request for a bot is not yet a request for a workflow", rules)
 
+    def test_a_run_that_waits_for_a_person_is_no_failure(self) -> None:
+        self.assertIn("status pending stopped to ask a person", build_mode_instructions(None, None))
+
     def test_names_the_target_workflow(self) -> None:
         target = uuid.uuid4()
 

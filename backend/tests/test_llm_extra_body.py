@@ -349,6 +349,7 @@ class AgentNodeExtraBodyTests(unittest.TestCase):
         ex._sub_agent_call_depth = 0
         ex.check_cancelled = MagicMock()
         ex.hitl_resume_context = {}
+        ex.revisions = {}
         ex.conversation_history = None
         ex.workflow_cache = {}
         ex.trace_user_id = None
