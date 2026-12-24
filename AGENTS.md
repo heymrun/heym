@@ -230,6 +230,12 @@ Heym Work renders some of Heym's frontend components inside its own app, where `
 - Where a store supplies the props, Heym keeps a thin wrapper (`ChartRenderer` over `ChartView`, `QuickWorkflowRunPanel` over `QuickWorkflowRunView`). Put UI changes in the presentational component so both apps get them.
 - Types these components need belong in `frontend/src/types/`, not in `services/api.ts`.
 
+### Dashboard menu cards
+Resting on a tab of `DashboardNav.vue` shows a card with a picture of its page and the tab's `preview` sentence. A tab has no `title`, which would open a second tooltip.
+
+- The pictures live in `frontend/public/features/nav/`, one for each theme, made from fictional data by `bun run nav-previews` (no backend needed; `-g "board"` makes one tab). Run it again when a page changes its look.
+- A new tab needs a `preview` sentence, its data in `frontend/e2e/nav-previews.data.ts` and an entry in `TABS` of `nav-previews.capture.ts`. Look at the pictures before committing: `DashboardNav.test.ts` only checks that they exist.
+
 ### PropertiesPanel modularity
 `frontend/src/components/Panels/PropertiesPanel.vue` must stay a thin shell, not a node-specific implementation file. Node configuration UI belongs under `frontend/src/components/Panels/propertiesPanel/nodes/`, with one component per node type or shared paired node form (for example, `SetJsonOutputMapperNodeProperties.vue`). Node-specific helper state, computed values, API loading, and handlers should live with that node component or a sibling composable in the same `propertiesPanel/` module. Keep only cross-node panel orchestration, shared output/run handling, and context wiring in shared properties panel composables. When adding or changing a node property field, update the node-specific component instead of adding `selectedNode.type` branches to `PropertiesPanel.vue`.
 
