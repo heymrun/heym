@@ -1633,12 +1633,12 @@ The http node ALWAYS returns a structured response object:
 4. For modulo/math on set node output: `$generateRandom.randomNumber % 2 == 0` (use the key name, e.g., "randomNumber")
 
 ### 13b. converter (Data Format Conversion)
-- **Purpose**: Convert data between formats without writing code. CSV text <-> JSON rows, XML text <-> JSON objects, Tesseract OCR from an image or PDF to plain text, voice transcription (speech-to-text) from an audio file, and file format conversion of a stored Drive file.
+- **Purpose**: Convert data between formats without writing code. CSV text <-> JSON rows, XML text <-> JSON objects, Tesseract OCR from an image or PDF to plain text, voice transcription (speech-to-text) from an audio file, speech synthesis (text-to-speech) into an audio file, and file format conversion of a stored Drive file.
 - **Inputs**: 1 | **Outputs**: 1
 - **Data fields**:
   - `label`: Node identifier
-  - `conversion`: `"csvToJson"` (CSV text -> array of row objects), `"jsonToCsv"` (array of objects/rows -> CSV text), `"xmlToJson"` (XML text -> object), `"jsonToXml"` (object -> XML text), `"imageToText"` (OCR an image file), `"pdfToText"` (OCR every selected PDF page), `"audioToText"` (voice transcribe: speech in an mp3, wav, ogg, opus (WhatsApp voice notes), or flac file -> text), or `"fileConvert"` (rewrite a stored file in another format)
-  - `source`: Expression for the input to convert (e.g. `"$previousNode.body"` or `"$userInput.body.text"`). If empty, the first input is used. Text conversions only.
+  - `conversion`: `"csvToJson"` (CSV text -> array of row objects), `"jsonToCsv"` (array of objects/rows -> CSV text), `"xmlToJson"` (XML text -> object), `"jsonToXml"` (object -> XML text), `"imageToText"` (OCR an image file), `"pdfToText"` (OCR every selected PDF page), `"audioToText"` (voice transcribe: speech in an mp3, wav, ogg, opus (WhatsApp voice notes), or flac file -> text), `"textToAudio"` (text to speech: speak a text into an mp3 or wav file in Heym Drive), or `"fileConvert"` (rewrite a stored file in another format)
+  - `source`: Expression for the input to convert (e.g. `"$previousNode.body"` or `"$userInput.body.text"`). If empty, the first input is used. Text conversions and `textToAudio` only; for `textToAudio` it is the text to speak and may mix words and expressions (`"Hello $userInput.body.name, your order is ready."`).
   - `delimiter`: Single-character field delimiter (default `,`). Use `"\\t"` for tab-separated values.
   - `hasHeader`: Boolean, `csvToJson` only — first row is the header (default true). When false each row is an array of cell values instead of an object.
   - `trimValues`: Boolean, `csvToJson` only — strip whitespace around header names and cell values (default true). Set false to keep whitespace inside quoted fields exactly as written.
@@ -1657,7 +1657,10 @@ The http node ALWAYS returns a structured response object:
   - `ocrPageRange`: `pdfToText` only — `"3"` or `"2-5"`. Empty means every page.
   - `sttLanguage`: `audioToText` only: `"auto"` (default) lets the model detect the spoken language; one multilingual model covers about a hundred languages. Otherwise a Whisper language code such as `"en"`, `"tr"`, `"de"`, `"es"`, `"zh"`. Use `"custom"` together with `sttLanguageCustom` when the UI select does not list the code. The `ocr*` fields do not apply to `audioToText`.
   - `sttLanguageCustom`: Free-text language code used when `sttLanguage` is `"custom"`.
-- **Output**: `$label.result` — parsed rows for `csvToJson`, CSV string for `jsonToCsv`, parsed object for `xmlToJson`, XML string for `jsonToXml`, extracted text for `imageToText`/`pdfToText`, the transcript for `audioToText`, new file metadata for `fileConvert`. `$label.conversion` echoes the conversion that ran. OCR conversions also expose `$label.language` (the model actually used), `$label.encoding`, `$label.page_count`, `$label.pages` (array of `{page, text}`), and `$label.file` (id, filename, mime_type, size_bytes). `audioToText` also exposes `$label.language` (the detected or chosen language code), `$label.duration_seconds`, `$label.segments` (array of `{start, end, text}` with times in seconds), and `$label.file`. `fileConvert` stores the output as a new Drive file and exposes `$label.id`, `$label.filename`, `$label.mime_type`, `$label.size_bytes`, `$label.download_url`, and `$label.source_file`; the original file is left untouched.
+  - `ttsLanguage`: `textToAudio` only: `"auto"` (default) works out the language from the text. Otherwise one of `"ar"`, `"bg"`, `"cs"`, `"da"`, `"de"`, `"el"`, `"en"`, `"es"`, `"et"`, `"fi"`, `"fr"`, `"hi"`, `"hr"`, `"hu"`, `"id"`, `"it"`, `"ja"`, `"ko"`, `"lt"`, `"lv"`, `"nl"`, `"pl"`, `"pt"`, `"ro"`, `"ru"`, `"sk"`, `"sl"`, `"sv"`, `"tr"`, `"uk"`, `"vi"`. Chinese is not available.
+  - `ttsVoice`: `textToAudio` only: `"F1"` (default) to `"F5"` are female voices, `"M1"` to `"M5"` are male voices. Every voice speaks every language.
+  - `ttsFormat`: `textToAudio` only: `"mp3"` (default) or `"wav"`.
+- **Output**: `$label.result` — parsed rows for `csvToJson`, CSV string for `jsonToCsv`, parsed object for `xmlToJson`, XML string for `jsonToXml`, extracted text for `imageToText`/`pdfToText`, the transcript for `audioToText`, new file metadata for `fileConvert`. `$label.conversion` echoes the conversion that ran. OCR conversions also expose `$label.language` (the model actually used), `$label.encoding`, `$label.page_count`, `$label.pages` (array of `{page, text}`), and `$label.file` (id, filename, mime_type, size_bytes). `audioToText` also exposes `$label.language` (the detected or chosen language code), `$label.duration_seconds`, `$label.segments` (array of `{start, end, text}` with times in seconds), and `$label.file`. `fileConvert` stores the output as a new Drive file and exposes `$label.id`, `$label.filename`, `$label.mime_type`, `$label.size_bytes`, `$label.download_url`, and `$label.source_file`; the original file is left untouched. `textToAudio` stores the audio as a new Drive file and exposes `$label.id`, `$label.filename`, `$label.mime_type`, `$label.size_bytes`, `$label.download_url`, `$label.duration_seconds`, `$label.voice`, and `$label.language` (empty when the text was too short to tell).
 
 **Example** (CSV text -> rows):
 ```json
@@ -1706,6 +1709,22 @@ Downstream nodes read `$readInvoice.result` for the whole document or `$readInvo
 ```
 Downstream nodes read `$transcribe.result` for the transcript, `$transcribe.language` for the detected language, and `$transcribe.segments` for timestamped parts.
 
+**Example** (LLM summary -> spoken mp3):
+```json
+{
+  "type": "converter",
+  "data": {
+    "label": "speak",
+    "conversion": "textToAudio",
+    "source": "$summarize.text",
+    "ttsLanguage": "auto",
+    "ttsVoice": "F1",
+    "ttsFormat": "mp3"
+  }
+}
+```
+Downstream nodes share `$speak.download_url` or keep working with `$speak.id`.
+
 **⚠️ USE `converter` INSTEAD OF `execute`/`llm` FOR CSV**: When the user asks to parse, read, or build CSV/TSV, use a `converter` node. Do NOT write Python in an `execute` node and do NOT ask an LLM to reformat the rows — quoting, embedded newlines, and BOM handling are already correct here. Loop over `$label.result` with a `loop` node to process rows one by one.
 
 **⚠️ USE `converter` FOR XML**: When the user asks to parse XML or create XML from an object, use `xmlToJson` or `jsonToXml`. Do NOT write XML parsing code in an `execute` node. XML results preserve repeated elements as arrays and attributes as `@attribute` keys.
@@ -1729,6 +1748,8 @@ Access the converted file downstream with `$convertDoc.id` and `$convertDoc.down
 **⚠️ USE `converter` FOR OCR**: When the user asks to read text out of a scan, screenshot, receipt, or image-only PDF, use `imageToText`/`pdfToText`. Do NOT send the raw file to an `llm` node for transcription and do NOT shell out to OCR tools from an `execute` node. The file has to live in Heym Drive first: chain `fileUploadTrigger` -> `converter`, or `drive` (`downloadUrl`) -> `converter`. Leave `ocrLanguage` at `"auto"` unless the user names a language.
 
 **⚠️ USE `converter` FOR VOICE TRANSCRIPTION**: When the user asks to transcribe a voice note, call recording, meeting audio, or any mp3/wav/ogg file, use `audioToText`. It runs locally and needs no credential. Do NOT send the audio to an `llm` node and do NOT call an external speech-to-text API from an `http` node unless the user asks for a specific provider. The file has to live in Heym Drive first: chain `fileUploadTrigger` -> `converter`, or `drive` (`downloadUrl`) -> `converter`, then pass `$label.result` to an `llm` or `agent` node to summarize or act on it. Recordings up to 30 minutes are supported; leave `sttLanguage` at `"auto"` unless the user names a language.
+
+**⚠️ USE `converter` FOR TEXT TO SPEECH**: When the user asks to read a text aloud, make a voice message, a voice-over, or an audio version of something, use `textToAudio`. It runs locally, is free, and needs no credential. Do NOT call an external text-to-speech API from an `http` node unless the user asks for a specific provider. It speaks up to 10,000 characters (about ten minutes) at once and drops Markdown marks and code blocks by itself. Leave `ttsLanguage` at `"auto"` unless the user names a language.
 
 ### 13c. code (Run Python)
 - **Purpose**: Run Python that Heym has no dedicated node for — custom maths, bespoke parsing, algorithms, or reshaping data in a way `set` cannot express. The code runs in a disposable, network-isolated container that is created and destroyed for every execution.

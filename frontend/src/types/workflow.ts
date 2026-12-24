@@ -667,6 +667,9 @@ export interface NodeData {
   ocrPageRange?: string;
   sttLanguage?: string;
   sttLanguageCustom?: string;
+  ttsLanguage?: string;
+  ttsVoice?: string;
+  ttsFormat?: string;
   pinnedData?: Record<string, unknown> | null;
   credentialId?: string;
   githubCredentialId?: string;

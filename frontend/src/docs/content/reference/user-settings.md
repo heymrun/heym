@@ -97,7 +97,7 @@ Two-factor sign-in cannot be turned off from here while the instance requires it
 
 ## Voice Tab
 
-The Voice tab configures spoken voice for the [Chat tab](../tabs/chat-tab.md): pick an **ElevenLabs credential** (or add one inline), choose a **Voice** from your ElevenLabs account, and **Save Voice Settings**. This enables per-message read-aloud and interactive voice mode. See [Chat Voice (TTS & STT)](./chat-voice.md) for the full flow.
+The Voice tab configures spoken voice for the [Chat tab](../tabs/chat-tab.md): choose the built-in **Heym** voice, which is free and runs offline on your instance with female and male voices, or **ElevenLabs** with a credential and a **Voice** from your account, then **Save Voice Settings**. This enables per-message read-aloud and interactive voice mode. See [Chat Voice (TTS & STT)](./chat-voice.md) for the full flow.
 
 ## AI Defaults Tab
 
@@ -166,7 +166,7 @@ The panel also reports how many of the last 24 hours' runs could only execute on
 
 - [AI Assistant](./ai-assistant.md) – Workflow builder chat that uses User Rules
 - [Chat Tab](../tabs/chat-tab.md) – Dashboard chat that uses User Rules
-- [Chat Voice (TTS & STT)](./chat-voice.md) – ElevenLabs voice configured in the Voice tab
+- [Chat Voice (TTS & STT)](./chat-voice.md) – The built-in or ElevenLabs voice configured in the Voice tab
 - [MCP Tab](../tabs/mcp-tab.md) – MCP server API key and workflow tool exposure
 - [Credentials Tab](../tabs/credentials-tab.md) – API keys for AI nodes and integrations
 - [Security](./security.md) – Session management, rate limiting, credential encryption

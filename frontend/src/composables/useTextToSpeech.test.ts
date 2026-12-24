@@ -123,6 +123,11 @@ describe("isConfigured", () => {
     expect(useTextToSpeech().isConfigured.value).toBe(true);
   });
 
+  it("is true for a built-in voice, which needs no credential", () => {
+    authUserState.current = { tts_credential_id: null, tts_voice_id: "heym:F1" };
+    expect(useTextToSpeech().isConfigured.value).toBe(true);
+  });
+
   it("is false when tts_credential_id is missing", () => {
     authUserState.current = { tts_credential_id: null, tts_voice_id: "voice-1" };
     expect(useTextToSpeech().isConfigured.value).toBe(false);

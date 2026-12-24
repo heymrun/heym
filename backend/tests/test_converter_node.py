@@ -3,7 +3,12 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from app.services import file_conversion_service, ocr_service, speech_to_text_service
+from app.services import (
+    file_conversion_service,
+    ocr_service,
+    speech_to_text_service,
+    text_to_speech_service,
+)
 from app.services.node_execution.base import NodeExecutionContext
 from app.services.node_execution.nodes import converter_node
 from app.services.workflow_dsl_prompt import WORKFLOW_DSL_SYSTEM_PROMPT
@@ -791,6 +796,117 @@ class AudioToTextTests(unittest.TestCase):
         with self.assertRaises(ValueError) as raised:
             converter_node.execute(ctx)
         self.assertIn("no owner context", str(raised.exception))
+
+
+class TextToAudioTests(unittest.TestCase):
+    """Runs the node in the real executor with the voice and the DB stubbed out."""
+
+    def _run(self, *, owner: uuid.UUID | None = _OWNER_UUID, **data: object) -> tuple[object, dict]:
+        calls: dict = {}
+
+        def fake_speak(text, **kwargs):
+            calls["speech"] = {"text": text, **kwargs}
+            return text_to_speech_service.TtsResult(
+                content=b"ID3-audio",
+                mime_type="audio/mpeg",
+                audio_format=kwargs["audio_format"],
+                language="tr",
+                voice=kwargs["voice"],
+                duration_seconds=2.5,
+            )
+
+        def fake_store(_db, **kwargs):
+            calls["store"] = kwargs
+            return SimpleNamespace(id=_NEW_FILE_UUID), "tok_abc"
+
+        nodes = [
+            {
+                "id": "set_1",
+                "type": "set",
+                "data": {
+                    "label": "Order",
+                    "mappings": [
+                        {"key": "text", "value": "Siparişiniz hazır"},
+                        {"key": "count", "value": "3"},
+                    ],
+                },
+            },
+            {
+                "id": "conv_1",
+                "type": "converter",
+                "data": {"label": "speak", "conversion": "textToAudio", **data},
+            },
+        ]
+        edges = [{"id": "e1", "source": "set_1", "target": "conv_1"}]
+        executor = WorkflowExecutor(nodes=nodes, edges=edges, trace_user_id=owner)
+        with (
+            patch("app.db.session.SessionLocal", return_value=_FakeSession()),
+            patch("app.services.file_storage.store_file_sync", side_effect=fake_store),
+            patch.object(text_to_speech_service, "text_to_audio", side_effect=fake_speak),
+        ):
+            result = executor.execute(_WORKFLOW_UUID, {})
+        return next(r for r in result.node_results if r["node_id"] == "conv_1"), calls
+
+    def test_words_and_expressions_are_spoken_into_a_drive_file(self) -> None:
+        node, calls = self._run(
+            source="$Order.text, $Order.count adet.",
+            ttsLanguage="tr",
+            ttsVoice="M2",
+            ttsFormat="mp3",
+        )
+
+        self.assertEqual(node["status"], "success", node)
+        self.assertEqual(
+            calls["speech"],
+            {
+                "text": "Siparişiniz hazır, 3 adet.",
+                "language": "tr",
+                "voice": "M2",
+                "audio_format": "mp3",
+            },
+        )
+        store = calls["store"]
+        self.assertEqual(store["owner_id"], _OWNER_UUID)
+        self.assertEqual(store["file_bytes"], b"ID3-audio")
+        self.assertEqual((store["filename"], store["mime_type"]), ("speak.mp3", "audio/mpeg"))
+        output = node["output"]
+        self.assertEqual(output["id"], str(_NEW_FILE_UUID))
+        self.assertIn("tok_abc", output["download_url"])
+        self.assertEqual(output["size_bytes"], 9)
+        self.assertEqual(output["result"]["id"], output["id"])
+        self.assertEqual(
+            (output["language"], output["voice"], output["duration_seconds"]), ("tr", "M2", 2.5)
+        )
+
+    def test_blank_fields_detect_the_language_and_use_the_first_input(self) -> None:
+        node, calls = self._run(source="", ttsLanguage="", ttsVoice="", ttsFormat="")
+        self.assertEqual(node["status"], "success", node)
+        self.assertEqual(
+            calls["speech"],
+            {
+                "text": "Siparişiniz hazır",
+                "language": "auto",
+                "voice": "F1",
+                "audio_format": "mp3",
+            },
+        )
+
+    def test_unknown_choices_fail_before_anything_is_spoken(self) -> None:
+        for field, value in (("ttsLanguage", "zh"), ("ttsVoice", "X9"), ("ttsFormat", "ogg")):
+            with self.subTest(field=field):
+                node, calls = self._run(source="Hello", **{field: value})
+                self.assertEqual(node["status"], "error")
+                self.assertEqual(calls, {})
+
+    def test_a_run_without_an_owner_has_no_drive_to_store_in(self) -> None:
+        node, calls = self._run(owner=None, source="Hello")
+        self.assertEqual(node["status"], "error")
+        self.assertIn("no owner context", str(node.get("error")))
+        self.assertEqual(calls, {})
+
+    def test_the_prompt_names_every_field_and_voice(self) -> None:
+        for name in ("textToAudio", "ttsLanguage", "ttsVoice", "ttsFormat", "F1", "M5"):
+            self.assertIn(name, WORKFLOW_DSL_SYSTEM_PROMPT)
 
 
 class FileConvertTests(unittest.TestCase):

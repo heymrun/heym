@@ -1,6 +1,7 @@
 import { computed, type ComputedRef } from "vue";
 
 import { createTextToSpeechPlayer, type TextToSpeechPlayer } from "@/composables/textToSpeechPlayer";
+import { isBuiltInVoiceId } from "@/lib/builtInVoices";
 import { voiceApi } from "@/services/api";
 import { useAuthStore } from "@/stores/auth";
 
@@ -12,7 +13,9 @@ interface UseTextToSpeech extends TextToSpeechPlayer {
 export function useTextToSpeech(): UseTextToSpeech {
   const authStore = useAuthStore();
   const isConfigured = computed(
-    () => !!authStore.user?.tts_credential_id && !!authStore.user?.tts_voice_id,
+    () =>
+      isBuiltInVoiceId(authStore.user?.tts_voice_id) ||
+      (!!authStore.user?.tts_credential_id && !!authStore.user?.tts_voice_id),
   );
   const player = createTextToSpeechPlayer({
     streamUrl: (text) => voiceApi.streamUrl(text),

@@ -141,6 +141,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY docker/install-stt-model.sh /tmp/install-stt-model.sh
 RUN sh /tmp/install-stt-model.sh /opt/heym/stt && rm /tmp/install-stt-model.sh
 
+# Supertonic model for the textToAudio conversion and Chat's built-in voice, baked in the
+# same way. Its own license is installed next to it, see THIRD-PARTY-NOTICES.md.
+COPY docker/install-tts-model.sh /tmp/install-tts-model.sh
+RUN sh /tmp/install-tts-model.sh /opt/heym/tts && rm /tmp/install-tts-model.sh
+
 # OpenAI Codex CLI (required by the Codex node). Pin via the HEYM_CODEX_CLI_VERSION build arg.
 ARG HEYM_CODEX_CLI_VERSION=latest
 RUN npm install -g @openai/codex@${HEYM_CODEX_CLI_VERSION}
@@ -234,6 +239,7 @@ COPY --from=frontend-builder /app/package.json /app/frontend/package.json
 COPY --from=frontend-runtime-deps /app/node_modules /app/frontend/node_modules
 COPY --from=frontend-builder /app/vite.config.ts /app/frontend/vite.config.ts
 COPY docker/release-entrypoint.sh /app/release-entrypoint.sh
+COPY LICENSE COMMONS-CLAUSE.md THIRD-PARTY-NOTICES.md /app/
 COPY docker/heym-codex-docker /usr/local/bin/heym-codex-docker
 COPY docker/heym-opencode-docker /usr/local/bin/heym-opencode-docker
 

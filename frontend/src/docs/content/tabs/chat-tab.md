@@ -289,7 +289,7 @@ They are also Chat's memory. Ask Chat to remember something, or state a lasting 
 - [Scheduled Tab](./scheduled-tab.md) – Calendar of upcoming cron runs (same data Chat can summarize)
 - [Alerts Tab](./alerts-tab.md) – Threshold alerts Chat can list and explain
 - [Contextual Showcase](../reference/contextual-showcase.md) – Compact in-app orientation for this page
-- [Chat Voice (TTS & STT)](../reference/chat-voice.md) – Read messages aloud and talk hands-free with ElevenLabs
+- [Chat Voice (TTS & STT)](../reference/chat-voice.md) – Read messages aloud and talk hands-free, with the built-in voice or ElevenLabs
 
 ## Tool calls and context size
 

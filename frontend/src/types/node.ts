@@ -348,7 +348,7 @@ export const NODE_DEFINITIONS: Record<NodeType, NodeDefinition> = {
   converter: {
     type: "converter",
     label: "Converter",
-    description: "Convert data and files between formats (CSV, JSON, XML, documents, images), OCR images or PDFs to text, and transcribe audio to text",
+    description: "Convert data and files between formats (CSV, JSON, XML, documents, images), OCR images or PDFs to text, transcribe audio to text, and speak text as audio",
     color: "node-set",
     icon: "Repeat",
     inputs: 1,
@@ -373,6 +373,9 @@ export const NODE_DEFINITIONS: Record<NodeType, NodeDefinition> = {
       ocrPageRange: "",
       sttLanguage: "auto",
       sttLanguageCustom: "",
+      ttsLanguage: "auto",
+      ttsVoice: "F1",
+      ttsFormat: "mp3",
     },
   },
   code: {

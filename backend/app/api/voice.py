@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
@@ -8,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.db.models import Credential, CredentialType, User
 from app.db.session import get_db
+from app.services import speech_to_text_service, text_to_speech_service
 from app.services.credential_access import get_accessible_credential
 from app.services.elevenlabs_service import (
     ElevenLabsError,
@@ -60,6 +62,26 @@ async def _resolve_credential(
     return config["api_key"], credential
 
 
+def _built_in_voice(
+    user: User, credential_id: uuid.UUID | None, voice_id: str | None = None
+) -> str | None:
+    """Return Heym's own voice when the request or the user chose one over ElevenLabs."""
+    if credential_id is not None:
+        return None
+    try:
+        return text_to_speech_service.built_in_voice(voice_id or user.tts_voice_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+async def _prepare_speech(text: str) -> tuple[str, str]:
+    """Return the words Heym's own voice says and the language they are in."""
+    try:
+        return await asyncio.to_thread(text_to_speech_service.prepare, text)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
 @router.get("/voices", response_model=list[VoiceInfo])
 async def get_voices(
     credential_id: uuid.UUID | None = None,
@@ -83,6 +105,16 @@ async def synthesize(
     text = body.text.strip()
     if not text:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="text is required")
+    built_in = _built_in_voice(current_user, body.credential_id, body.voice_id)
+    if built_in:
+        await _prepare_speech(text)
+        try:
+            speech = await asyncio.to_thread(
+                text_to_speech_service.text_to_audio, text, voice=built_in
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+        return Response(content=speech.content, media_type=speech.mime_type)
     api_key, _ = await _resolve_credential(db, current_user, body.credential_id)
     voice_id = body.voice_id or current_user.tts_voice_id
     if not voice_id:
@@ -110,6 +142,13 @@ async def synthesize_stream(
     cleaned = text.strip()
     if not cleaned:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="text is required")
+    built_in = _built_in_voice(current_user, credential_id, voice_id)
+    if built_in:
+        spoken, language = await _prepare_speech(cleaned)
+        return StreamingResponse(
+            text_to_speech_service.stream_speech(spoken, language, built_in),
+            media_type="audio/mpeg",
+        )
     api_key, _ = await _resolve_credential(db, current_user, credential_id)
     resolved_voice = voice_id or current_user.tts_voice_id
     if not resolved_voice:
@@ -127,6 +166,15 @@ async def transcribe(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
+    if _built_in_voice(current_user, credential_id):
+        audio = await read_upload_file_limited(file)
+        try:
+            heard = await asyncio.to_thread(
+                speech_to_text_service.audio_to_text, audio, filename=file.filename or "audio.wav"
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+        return {"text": heard.text, "language_code": heard.language}
     api_key, _ = await _resolve_credential(db, current_user, credential_id)
     audio = await read_upload_file_limited(file)
     try:

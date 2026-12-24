@@ -5761,7 +5761,7 @@ export function usePropertiesPanelController() {
     ) {
       return [{ key: "converterFileId", label: "File" }];
     }
-    return [{ key: "source", label: "Source" }];
+    return [{ key: "source", label: conversion === "textToAudio" ? "Text" : "Source" }];
   });
 
   const converterExpressionFieldCount = computed((): number => {

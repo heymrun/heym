@@ -16,6 +16,7 @@ _DELIMITER_ESCAPES = {"\\t": "\t", "\\n": "\n", "\\r": "\r"}
 
 OCR_CONVERSIONS = ("imageToText", "pdfToText")
 AUDIO_CONVERSION = "audioToText"
+SPEECH_CONVERSION = "textToAudio"
 # Conversions that read a stored Drive file instead of an expression value.
 FILE_CONVERSIONS = ("imageToText", "pdfToText", AUDIO_CONVERSION, "fileConvert")
 
@@ -466,6 +467,74 @@ def _audio_to_text(ctx: NodeExecutionContext, source_value: object) -> dict:
     }
 
 
+def _speech_text(ctx: NodeExecutionContext) -> str:
+    """Resolve the text to speak; ``source`` may mix words and expressions."""
+    template = ctx.node_data.get("source", "")
+    if isinstance(template, str) and template.strip():
+        return str(
+            ctx.executor.evaluate_message_template(
+                template, ctx.inputs, ctx.node_id, preserve_type=True
+            )
+        )
+    value = ctx.executor._first_visible_input(ctx.inputs)
+    if isinstance(value, dict):
+        value = value.get("text", value.get("result", ""))
+    if not isinstance(value, (str, int, float)):
+        raise ValueError("Converter node: Text to Audio needs a text. Point Source at one.")
+    return str(value)
+
+
+def _text_to_audio(ctx: NodeExecutionContext) -> dict:
+    """Speak a text and store the audio as a new Drive file."""
+    from app.db.session import SessionLocal
+    from app.services import text_to_speech_service
+    from app.services.file_storage import build_download_url, store_file_sync
+
+    self = ctx.executor
+    node_data = ctx.node_data
+    owner_id = _owner_id(ctx)
+
+    speech = text_to_speech_service.text_to_audio(
+        _speech_text(ctx),
+        language=text_to_speech_service.parse_language(node_data.get("ttsLanguage")),
+        voice=text_to_speech_service.parse_voice(node_data.get("ttsVoice")),
+        audio_format=text_to_speech_service.parse_format(node_data.get("ttsFormat")),
+    )
+
+    filename = f"{node_data.get('label') or 'speech'}.{speech.audio_format}"
+    with SessionLocal() as db:
+        row, token = store_file_sync(
+            db,
+            owner_id=owner_id,
+            file_bytes=speech.content,
+            filename=filename,
+            mime_type=speech.mime_type,
+            workflow_id=getattr(self, "workflow_id", None),
+            source_node_id=ctx.node_id,
+            source_node_label=node_data.get("label"),
+            context="Converter node",
+        )
+        file_id = str(row.id)
+        db.commit()
+
+    result = {
+        "id": file_id,
+        "filename": filename,
+        "mime_type": speech.mime_type,
+        "size_bytes": len(speech.content),
+        "download_url": build_download_url(self._base_url, token),
+    }
+    return {
+        "result": result,
+        "conversion": SPEECH_CONVERSION,
+        "status": "success",
+        "language": speech.language,
+        "voice": speech.voice,
+        "duration_seconds": speech.duration_seconds,
+        **result,
+    }
+
+
 def execute(ctx: NodeExecutionContext) -> object:
     """Execute the converter node.
 
@@ -474,8 +543,9 @@ def execute(ctx: NodeExecutionContext) -> object:
     CSV text), ``xmlToJson`` (XML text -> object), and ``jsonToXml`` (an object
     -> XML text). File conversions read a stored Drive file: ``imageToText`` and
     ``pdfToText`` run Tesseract OCR, ``audioToText`` transcribes speech with
-    Whisper, and ``fileConvert`` writes the file back out in another format. The ``conversion`` field leaves room for more formats
-    later without changing the node's contract.
+    Whisper, and ``fileConvert`` writes the file back out in another format.
+    ``textToAudio`` speaks a text into a new Drive file. The ``conversion`` field
+    leaves room for more formats later without changing the node's contract.
     """
     self = ctx.executor
     node_id = ctx.node_id
@@ -483,6 +553,9 @@ def execute(ctx: NodeExecutionContext) -> object:
     node_data = ctx.node_data
 
     conversion = node_data.get("conversion", "csvToJson")
+    if conversion == SPEECH_CONVERSION:
+        return _text_to_audio(ctx)
+
     delimiter = _resolve_delimiter(node_data.get("delimiter"))
     source_template = node_data.get("source", "")
 
