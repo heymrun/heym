@@ -167,7 +167,7 @@
 
   
   <g transform="translate(64,56)">
-    <text font-size="11" font-family="&#39;JetBrains Mono&#39;, monospace" fill="#6B7280" letter-spacing="3">FULL FEATURE SET · CORE PRIMITIVES</text>
+    <text font-size="11" font-family="&#39;JetBrains Mono&#39;, monospace" fill="#6B7280" letter-spacing="3">AI AGENTS IN PRODUCTION · FULL FEATURE SET</text>
     <text y="36" font-size="32" font-weight="800" fill="url(#ff-title-grad)" letter-spacing="-1">Build agentic systems. Run them with confidence.</text>
   </g>
   <g transform="translate(1146,44) scale(1.75)">
@@ -210,7 +210,7 @@
 
     
     <g class="ff-scene s01">
-      <text font-size="11" font-family="&#39;JetBrains Mono&#39;, monospace" fill="#7C3AED" letter-spacing="2">01 · VISUAL WORKFLOW EDITOR</text>
+      <text font-size="11" font-family="&#39;JetBrains Mono&#39;, monospace" fill="#7C3AED" letter-spacing="2">01 · VISUAL AGENT EDITOR</text>
       <text y="64" font-size="64" font-weight="800" fill="#F3F4F6" letter-spacing="-2">Build it.</text>
       <text y="124" font-size="64" font-weight="800" fill="#A78BFA" letter-spacing="-2">It runs.</text>
       <text y="172" font-size="16" fill="#9CA3AF">Build and inspect agentic systems through a visual interface to the runtime.</text>
@@ -235,7 +235,7 @@
         <g transform="translate(180,80)">
           <rect width="100" height="48" rx="10" fill="#0A0E1A" stroke="#22D3EE"></rect>
           <rect width="100" height="3" rx="1.5" fill="#22D3EE"></rect>
-          <text x="50" y="30" text-anchor="middle" font-size="11" fill="#F3F4F6" font-weight="600">LLM</text>
+          <text x="50" y="30" text-anchor="middle" font-size="11" fill="#F3F4F6" font-weight="600">Agent</text>
         </g>
         <path d="M 280 104 L 320 104" stroke="#22D3EE" stroke-width="1.6" class="ff-flow" fill="none"></path>
         <g transform="translate(320,80)">
@@ -277,7 +277,7 @@
       <text font-size="11" font-family="&#39;JetBrains Mono&#39;, monospace" fill="#22D3EE" letter-spacing="2">02 · AI ASSISTANT</text>
       <text y="64" font-size="64" font-weight="800" fill="#F3F4F6" letter-spacing="-2">Tell it.</text>
       <text y="124" font-size="64" font-weight="800" fill="#22D3EE" letter-spacing="-2">It builds.</text>
-      <text y="172" font-size="16" fill="#9CA3AF">Describe a workflow in plain text or voice · nodes wire themselves.</text>
+      <text y="172" font-size="16" fill="#9CA3AF">Describe the job in plain text or voice · agents and tools wire themselves.</text>
 
       <g transform="translate(640,40)">
         
@@ -289,7 +289,7 @@
         
         <g transform="translate(0,140)">
           <g><rect width="100" height="42" rx="9" fill="#0A0E1A" stroke="#22D3EE"></rect><text x="50" y="26" text-anchor="middle" font-size="10.5" fill="#F3F4F6" font-weight="600">IMAP</text></g>
-          <g transform="translate(110,0)"><rect width="100" height="42" rx="9" fill="#0A0E1A" stroke="#22D3EE"></rect><text x="50" y="26" text-anchor="middle" font-size="10.5" fill="#F3F4F6" font-weight="600">LLM</text></g>
+          <g transform="translate(110,0)"><rect width="100" height="42" rx="9" fill="#0A0E1A" stroke="#22D3EE"></rect><text x="50" y="26" text-anchor="middle" font-size="10.5" fill="#F3F4F6" font-weight="600">Agent</text></g>
           <g transform="translate(220,0)"><rect width="100" height="42" rx="9" fill="#0A0E1A" stroke="#22D3EE"></rect><text x="50" y="26" text-anchor="middle" font-size="10.5" fill="#F3F4F6" font-weight="600">Slack</text></g>
           <g transform="translate(330,0)"><rect width="100" height="42" rx="9" fill="#0A0E1A" stroke="#22D3EE"></rect><text x="50" y="26" text-anchor="middle" font-size="10.5" fill="#F3F4F6" font-weight="600">Output</text></g>
         </g>
@@ -535,7 +535,7 @@
       <text font-size="11" font-family="&#39;JetBrains Mono&#39;, monospace" fill="#22D3EE" letter-spacing="2">09 · BUILT-IN RAG</text>
       <text y="64" font-size="64" font-weight="800" fill="#F3F4F6" letter-spacing="-2">Drop docs.</text>
       <text y="124" font-size="64" font-weight="800" fill="#22D3EE" letter-spacing="-2">Search them.</text>
-      <text y="172" font-size="16" fill="#9CA3AF">Insert and search company knowledge with Qdrant or PostgreSQL/pgvector.</text>
+      <text y="172" font-size="16" fill="#9CA3AF">Give your agents company knowledge with Qdrant or PostgreSQL/pgvector.</text>
 
       <g transform="translate(660,40)">
         
@@ -609,7 +609,7 @@
     
     <g class="ff-scene s11">
       <text font-size="11" font-family="&#39;JetBrains Mono&#39;, monospace" fill="#22D3EE" letter-spacing="2">11 · PORTAL</text>
-      <text y="64" font-size="64" font-weight="800" fill="#F3F4F6" letter-spacing="-2">Any workflow,</text>
+      <text y="64" font-size="64" font-weight="800" fill="#F3F4F6" letter-spacing="-2">Any agent,</text>
       <text y="124" font-size="64" font-weight="800" fill="#22D3EE" letter-spacing="-2">a chat UI.</text>
       <text y="172" font-size="16" fill="#9CA3AF">Public at /chat/{slug} · streaming, file uploads, no frontend code.</text>
 
@@ -675,7 +675,7 @@
       <text font-size="11" font-family="&#39;JetBrains Mono&#39;, monospace" fill="#7C3AED" letter-spacing="2">13 · DATA TABLES · TEMPLATES</text>
       <text y="64" font-size="64" font-weight="800" fill="#F3F4F6" letter-spacing="-2">Tables &amp; starts</text>
       <text y="124" font-size="64" font-weight="800" fill="#7C3AED" letter-spacing="-2">included.</text>
-      <text y="172" font-size="16" fill="#9CA3AF">Structured storage out of the box. Pre-built workflows to launch from.</text>
+      <text y="172" font-size="16" fill="#9CA3AF">Structured storage for your agents. Ready-made templates to launch from.</text>
 
       <g transform="translate(660,30)">
         
@@ -776,7 +776,7 @@
       <text font-size="11" font-family="&#39;JetBrains Mono&#39;, monospace" fill="#22D3EE" letter-spacing="2">15 · LLM TRACES · EVALS</text>
       <text y="64" font-size="64" font-weight="800" fill="#F3F4F6" letter-spacing="-2">Every call.</text>
       <text y="124" font-size="64" font-weight="800" fill="#22D3EE" letter-spacing="-2">Every test.</text>
-      <text y="172" font-size="16" fill="#9CA3AF">Inspect requests, responses, tools, and timing. Run repeatable prompt evals.</text>
+      <text y="172" font-size="16" fill="#9CA3AF">Inspect requests, responses, tools, and timing. Evaluate prompts and agents.</text>
 
       <g transform="translate(660,30)">
         
@@ -1010,7 +1010,7 @@
       <text font-size="11" font-family="&#39;JetBrains Mono&#39;, monospace" fill="#10D9A0" letter-spacing="2">20 · AGENTIC KANBAN BOARD</text>
       <text y="64" font-size="64" font-weight="800" fill="#F3F4F6" letter-spacing="-2">Move it.</text>
       <text y="124" font-size="64" font-weight="800" fill="#10D9A0" letter-spacing="-2">It works.</text>
-      <text y="172" font-size="16" fill="#9CA3AF">Cards are agentic jobs · columns run workflow chains with full card context.</text>
+      <text y="172" font-size="16" fill="#9CA3AF">Cards are agentic jobs · columns put agents to work with full card context.</text>
       <g transform="translate(620,36)">
         <rect width="500" height="216" rx="14" fill="#0B1020" stroke="#1F2937"></rect>
 
