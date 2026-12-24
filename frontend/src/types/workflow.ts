@@ -87,6 +87,8 @@ export interface WorkflowListItem {
   trigger_status: WorkflowTriggerStatus;
   scheduled_for_deletion: string | null;
   owner_email?: string | null;
+  /** Sent by the workflow list only. */
+  is_owner?: boolean | null;
   created_at: string;
   updated_at: string;
 }

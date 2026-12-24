@@ -2,10 +2,18 @@ import { expect, request, test, type Page } from "@playwright/test";
 
 import { heymClientHeaders } from "../src/constants/httpIdentity";
 import { E2E_ADMIN } from "./auth-fixtures";
-import { acceptNextDialog, createWorkflow, E2E_USER, expectOk, prepareAuthenticatedPage } from "./support";
+import {
+  acceptNextDialog,
+  createWorkflow,
+  E2E_USER,
+  expectOk,
+  prepareAuthenticatedPage,
+  welcomeTourDoneKey,
+} from "./support";
 
 async function signInAsAdmin(page: Page): Promise<void> {
   await expectOk(await page.request.post("/api/auth/login", { data: E2E_ADMIN }));
+  await page.addInitScript((key) => localStorage.setItem(key, "1"), await welcomeTourDoneKey(page.request));
 }
 
 /** Other people's workflows sit under Heym Users, collapsed until these folders are opened. */

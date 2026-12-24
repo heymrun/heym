@@ -476,6 +476,8 @@ class WorkflowListResponse(BaseModel):
     scheduled_for_deletion: datetime | None = None
     shared_by_team: str | None = None
     owner_email: str | None = None
+    # Set by GET /workflows only, like owner_email.
+    is_owner: bool | None = None
     created_at: datetime
     updated_at: datetime
 

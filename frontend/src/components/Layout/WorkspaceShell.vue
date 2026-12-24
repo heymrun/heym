@@ -18,12 +18,15 @@ interface Props {
   enabled?: boolean;
   showcaseContext?: ShowcaseContext | null;
   showcaseEnabled?: boolean;
+  /** Holds back the intro video that opens by itself on the first visit to a screen. */
+  introVideoEnabled?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   enabled: true,
   showcaseContext: null,
   showcaseEnabled: true,
+  introVideoEnabled: true,
 });
 
 const quickDrawerStore = useQuickDrawerStore();
@@ -45,7 +48,7 @@ const showcaseIntroContent = computed(() => {
   return getShowcaseIntroContent(props.showcaseContext);
 });
 const showcaseIntroEnabled = computed(() => {
-  return props.showcaseEnabled && !isMobile.value;
+  return props.showcaseEnabled && props.introVideoEnabled && !isMobile.value;
 });
 const shouldShiftForQuickDrawer = computed(() => canRenderDrawer.value && isDrawerOpen.value);
 const shouldShiftForShowcase = computed(() => {

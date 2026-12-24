@@ -236,6 +236,12 @@ Resting on a tab of `DashboardNav.vue` shows a card with a picture of its page a
 - The pictures live in `frontend/public/features/nav/`, one for each theme, made from fictional data by `bun run nav-previews` (no backend needed; `-g "board"` makes one tab). Run it again when a page changes its look.
 - A new tab needs a `preview` sentence, its data in `frontend/e2e/nav-previews.data.ts` and an entry in `TABS` of `nav-previews.capture.ts`. Look at the pictures before committing: `DashboardNav.test.ts` only checks that they exist.
 
+### Welcome tour
+`frontend/src/features/welcome-tour/` introduces Heym to people who have not created a workflow yet. It opens each time the home page opens, until the workflow list has a row with `is_owner`; the browser remembers that per user. On the home page, the intro video and the automatic release tour wait until then.
+
+- A new headline feature gets a step: its text in `welcomeTourSlides.ts` and an SVG scene in `components/scenes/`, built from the shared parts there and driven by `useSceneSteps`. The last step of a scene must be the finished picture, because people with reduced motion see only that one.
+- The shared E2E user counts as having created a workflow (`e2e/global-setup.ts`). A spec that signs in as somebody else stores `welcomeTourDoneKey` first, or the tour covers the page.
+
 ### PropertiesPanel modularity
 `frontend/src/components/Panels/PropertiesPanel.vue` must stay a thin shell, not a node-specific implementation file. Node configuration UI belongs under `frontend/src/components/Panels/propertiesPanel/nodes/`, with one component per node type or shared paired node form (for example, `SetJsonOutputMapperNodeProperties.vue`). Node-specific helper state, computed values, API loading, and handlers should live with that node component or a sibling composable in the same `propertiesPanel/` module. Keep only cross-node panel orchestration, shared output/run handling, and context wiring in shared properties panel composables. When adding or changing a node property field, update the node-specific component instead of adding `selectedNode.type` branches to `PropertiesPanel.vue`.
 

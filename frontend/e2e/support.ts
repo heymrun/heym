@@ -1,8 +1,15 @@
-import { expect, type APIResponse, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  type APIRequestContext,
+  type APIResponse,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 import { RELEASE_REGISTRY } from "../src/features/release-tour/releaseRegistry";
 import { buildReleaseTours } from "../src/features/release-tour/releaseTourMapper";
 import { RELEASE_TOUR_STORAGE_KEY } from "../src/features/release-tour/releaseTourStorage";
+import { firstWorkflowKey } from "../src/features/welcome-tour/firstWorkflow";
 
 export const E2E_USER = {
   email: "playwright@heym.example.com",
@@ -93,6 +100,17 @@ export async function prepareAuthenticatedPage(
       seenReleaseId: NEWEST_SEEN_RELEASE_ID,
     },
   );
+}
+
+/**
+ * The welcome tour covers the home page until its user has created a workflow. Storing "1"
+ * under this key says that the signed-in user has.
+ */
+export async function welcomeTourDoneKey(request: APIRequestContext): Promise<string> {
+  const response = await request.get("/api/auth/me");
+  await expectOk(response);
+  const user = (await response.json()) as { id: string };
+  return firstWorkflowKey(user.id);
 }
 
 export async function createWorkflow(

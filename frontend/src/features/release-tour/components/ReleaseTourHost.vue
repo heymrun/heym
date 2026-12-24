@@ -9,12 +9,15 @@ import { useReleaseTour } from "@/features/release-tour/useReleaseTour";
 interface Props {
   /** Whether the host page allows the tour panel to open over its content. */
   eligible?: boolean;
+  /** Whether the panel may open by itself; the header button works either way. */
+  autoOpen?: boolean;
   /** CSS selector for the header slot the launcher button renders into. */
   launcherTarget?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   eligible: true,
+  autoOpen: true,
   launcherTarget: "#release-tour-launcher-slot",
 });
 
@@ -39,7 +42,9 @@ useMutationObserver(
 const featureAvailable = computed(() => props.eligible && !isMobile.value);
 // The per-screen intro video owns the screen, so only the *auto* open waits it
 // out. The header button stays available the whole time.
-const autoOpenAllowed = computed(() => featureAvailable.value && !isShowcaseIntroOpen.value);
+const autoOpenAllowed = computed(
+  () => featureAvailable.value && props.autoOpen && !isShowcaseIntroOpen.value,
+);
 
 const { activeTour, isOpen, hasUnseenRelease, openTour, completeTour } =
   useReleaseTour(autoOpenAllowed);
