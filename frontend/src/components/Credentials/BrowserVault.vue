@@ -27,6 +27,8 @@ const deleting = ref(false);
 const error = ref("");
 /** What the open form is for: a new entry or a saved one. */
 const editing = ref<"new" | BrowserVaultEntry | null>(null);
+/** The entry the host's dialog asks about. */
+const removing = ref<BrowserVaultEntry | null>(null);
 const form = ref<{ savePending: () => Promise<boolean> } | null>(null);
 
 watch(
@@ -34,6 +36,7 @@ watch(
   async (credentialId): Promise<void> => {
     entries.value = [];
     editing.value = null;
+    removing.value = null;
     error.value = "";
     if (!credentialId) return;
     loading.value = true;
@@ -63,13 +66,25 @@ async function save(data: BrowserVaultEntryInput): Promise<void> {
   entries.value = [...entries.value.filter((item) => item.id !== saved.id), saved].sort((a, b) => a.key.localeCompare(b.key));
 }
 
+function askToRemove(entry: BrowserVaultEntry): void {
+  error.value = "";
+  if (props.api.deleteDialog) removing.value = entry;
+  else if (confirm(`Delete "${entry.key}" from the vault? Its value cannot be restored.`)) void remove(entry);
+}
+
+function keep(): void {
+  removing.value = null;
+  error.value = "";
+}
+
 async function remove(entry: BrowserVaultEntry): Promise<void> {
-  if (!props.credentialId || !confirm(`Delete "${entry.key}" from the vault? Its value cannot be restored.`)) return;
+  if (!props.credentialId) return;
   deleting.value = true;
   error.value = "";
   try {
     await props.api.delete(props.credentialId, entry.id);
     entries.value = entries.value.filter((item) => item.id !== entry.id);
+    removing.value = null;
   } catch (failure) {
     error.value = responseDetail(failure) ?? "This could not be deleted. Try again.";
   } finally {
@@ -164,7 +179,7 @@ defineExpose({
           class="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
           :aria-label="`Delete ${entry.key}`"
           :disabled="disabled || deleting"
-          @click="remove(entry)"
+          @click="askToRemove(entry)"
         >
           <Trash2 class="h-3.5 w-3.5" />
         </Button>
@@ -181,8 +196,19 @@ defineExpose({
       @close="editing = null"
     />
 
+    <component
+      :is="api.deleteDialog"
+      v-if="api.deleteDialog"
+      :open="removing !== null"
+      :name="removing?.key ?? ''"
+      :busy="deleting"
+      :error="error"
+      @confirm="removing && remove(removing)"
+      @cancel="keep"
+    />
+
     <p
-      v-if="error"
+      v-if="error && !removing"
       role="alert"
       class="text-xs text-destructive"
     >
