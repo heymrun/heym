@@ -71,6 +71,7 @@ import { aiApi, chatApi, getErrorDetail } from "@/services/api";
 import { canRegenerate } from "@/lib/replyVersions";
 import { useBubbleWidths } from "@/composables/useBubbleWidths";
 import { useChatFollow } from "@/composables/useChatFollow";
+import { useTabReturn } from "@/composables/useTabReturn";
 import { useNextPromptSuggestion } from "@/composables/useNextPromptSuggestion";
 import { useChatModelSelection } from "@/composables/useChatModelSelection";
 import { useDictation } from "@/composables/useDictation";
@@ -124,11 +125,14 @@ const isWelcomeShown = computed(
 // The list follows new text only while the reader is at its end; the arrow brings them back.
 const {
   away: scrolledAway,
+  fresh: newMessagesBelow,
   onScroll: onFollowScroll,
   onReaderInput,
   open: openMessages,
   follow: followMessages,
   toEnd: scrollToLatest,
+  hold: holdMessages,
+  release: releaseMessages,
 } = useChatFollow(messagesScrollRef, messagesContentRef, isWelcomeShown);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 
@@ -610,6 +614,18 @@ async function loadConversationForRoute(id: string): Promise<void> {
     _applyConversationSession();
   }
 }
+
+useTabReturn({
+  list: () => ({ hold: holdMessages, release: releaseMessages }),
+  thread: () => chatStore.activeConversation?.id ?? null,
+  messages: () => messages.value,
+  sending: () => chatStore.isSendingMessage,
+  refresh: async () => {
+    const id = props.conversationId;
+    const result = await chatStore.refreshConversation(id);
+    if (result === "not_found" && props.conversationId === id) await router.replace("/chats");
+  },
+});
 
 onMounted(() => {
   void loadConversationForRoute(props.conversationId);
@@ -1588,6 +1604,7 @@ onUnmounted(() => {
       </div>
       <ChatScrollDownButton
         :visible="scrolledAway"
+        :fresh="newMessagesBelow"
         @click="scrollToLatest"
       />
       <div

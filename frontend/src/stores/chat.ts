@@ -76,6 +76,8 @@ export const useChatStore = defineStore("chat", () => {
   const isSidebarOpen = ref(getInitialSidebarOpen());
   const isLoadingConversations = ref(false);
   const isLoadingMessages = ref(false);
+  /** A message is on its way to the server and not in the thread yet. */
+  const isSendingMessage = ref(false);
   interface StreamState {
     messageId: string | null;
     content: string;
@@ -303,6 +305,25 @@ export const useChatStore = defineStore("chat", () => {
     }
   }
 
+  /** Read the open conversation again, as when the reader comes back to the browser tab. */
+  async function refreshConversation(id: string): Promise<ConversationLoadResult> {
+    // A followed turn brings its own news, and while it regenerates, the server has the old reply.
+    if (foregroundSubscribedConvIds.has(id)) return "loaded";
+    const before = activeConversation.value?.messages.at(-1)?.id;
+    const result = await loadConversation(id);
+    const last = activeConversation.value?.messages.at(-1);
+    // The reply a lost connection cut off here was finished on the server.
+    if (
+      result === "loaded" &&
+      last?.role === "assistant" &&
+      last.id !== before &&
+      !getStreamState(id).isStreaming
+    ) {
+      _clearStreamState(id);
+    }
+    return result;
+  }
+
   async function createConversation(title?: string): Promise<Conversation> {
     const conv = await chatApi.createConversation(title ? { title } : {});
     latestConversationLoadId = conv.id;
@@ -375,6 +396,7 @@ export const useChatStore = defineStore("chat", () => {
     const wasStreaming = getStreamState(conversationId).isStreaming;
     userCancelledConvIds.delete(conversationId);
     _noteMessageSent(conversationId, content, isFirstMessage);
+    isSendingMessage.value = true;
 
     try {
       const response = await chatApi.sendMessage(conversationId, content, credentialId, model, attachments);
@@ -413,6 +435,8 @@ export const useChatStore = defineStore("chat", () => {
       if (!wasStreaming) {
         _clearStreamState(conversationId);
       }
+    } finally {
+      isSendingMessage.value = false;
     }
   }
 
@@ -1155,6 +1179,7 @@ export const useChatStore = defineStore("chat", () => {
     isSidebarOpen,
     isLoadingConversations,
     isLoadingMessages,
+    isSendingMessage,
     streamStatesByConv,
     contextUsageByConv,
     getStreamState,
@@ -1164,6 +1189,7 @@ export const useChatStore = defineStore("chat", () => {
     closeSidebar,
     loadConversations,
     loadConversation,
+    refreshConversation,
     createConversation,
     renameConversation,
     togglePin,

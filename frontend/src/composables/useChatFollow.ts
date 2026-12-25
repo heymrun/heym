@@ -6,6 +6,8 @@ const AWAY_PX = 48;
 export interface ChatFollow {
   /** The reader is far enough from the end to be offered the arrow. */
   away: Ref<boolean>;
+  /** Messages arrived while the reader was away and they have not been to the end since. */
+  fresh: Ref<boolean>;
   /** Bind to the list's `scroll` event. */
   onScroll: () => void;
   /** Bind to the list's `pointerdown` and `keydown`: what the reader opens grows in place. */
@@ -16,6 +18,10 @@ export interface ChatFollow {
   follow: (force?: boolean) => Promise<void>;
   /** The arrow: back to the latest message, following again. */
   toEnd: () => void;
+  /** The browser tab is out of sight or just came back: the list stays where the reader left it. */
+  hold: () => void;
+  /** Ends `hold`. With `arrived` the list stays there and the arrow is marked; else it goes on as before. */
+  release: (arrived: boolean) => Promise<void>;
 }
 
 /**
@@ -32,7 +38,11 @@ export function useChatFollow(
   empty: Readonly<Ref<boolean>> = ref(false),
 ): ChatFollow {
   const away = ref(false);
+  const fresh = ref(false);
   let following = true;
+  let held = false;
+  // Since `hold` the reader sent a message or used the arrow: the end is where they want to be.
+  let chosen = false;
   // Until the reader clicks or types in the list, late rendering keeps it at its end.
   let settling = true;
   let last = 0;
@@ -53,6 +63,7 @@ export function useChatFollow(
     if (el.scrollTop < last) following = false;
     last = el.scrollTop;
     measure();
+    if (!away.value) fresh.value = false;
   }
 
   function onReaderInput(): void {
@@ -65,13 +76,14 @@ export function useChatFollow(
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     last = el.scrollTop;
+    fresh.value = false;
     measure();
   }
 
   async function follow(force = false): Promise<void> {
-    if (force) following = settling = true;
+    if (force) following = settling = chosen = true;
     await nextTick();
-    if (following && !empty.value) jump();
+    if (following && (force || !held) && !empty.value) jump();
     else measure();
   }
 
@@ -85,11 +97,26 @@ export function useChatFollow(
   }
 
   function toEnd(): void {
-    following = true;
+    following = chosen = true;
+    fresh.value = false;
     const el = box.value;
     if (!el) return;
     const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     el.scrollTo({ top: el.scrollHeight, behavior: still ? "auto" : "smooth" });
+  }
+
+  function hold(): void {
+    held = true;
+    chosen = false;
+  }
+
+  async function release(arrived: boolean): Promise<void> {
+    held = false;
+    if (!arrived || chosen) return await follow();
+    following = false;
+    fresh.value = true;
+    await nextTick();
+    measure();
   }
 
   // The list may come and go (a panel that opens and closes); observe whichever is there.
@@ -101,7 +128,7 @@ export function useChatFollow(
       if (!el || typeof ResizeObserver === "undefined") return;
       resize = new ResizeObserver((entries) => {
         const room = entries.some((entry) => entry.target === box.value);
-        if (following && !empty.value && (room || settling)) jump();
+        if (following && !held && !empty.value && (room || settling)) jump();
         else measure();
       });
       resize.observe(el);
@@ -112,5 +139,5 @@ export function useChatFollow(
   );
   onBeforeUnmount(() => resize?.disconnect());
 
-  return { away, onScroll, onReaderInput, open, follow, toEnd };
+  return { away, fresh, onScroll, onReaderInput, open, follow, toEnd, hold, release };
 }
