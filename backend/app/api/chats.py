@@ -5,7 +5,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from threading import Event
@@ -49,6 +49,7 @@ from app.db.models import (
     LLM_CREDENTIAL_TYPES,
     DashboardChatQueueItem,
     DashboardChatQuickPrompts,
+    DashboardChatTurn,
     DashboardConversation,
     DashboardMessage,
     DashboardMessageVersion,
@@ -87,6 +88,7 @@ from app.models.chat_schemas import (
     SendMessageResponse,
 )
 from app.services import chat_task_registry as registry
+from app.services import chat_turns
 from app.services.board_access import reachable_board_ids
 from app.services.chat_access import (
     SPACE_CONVERSATION_SOURCE,
@@ -98,7 +100,6 @@ from app.services.chat_browser.approval import stop_questions
 from app.services.chat_browser.frames import read_frame
 from app.services.chat_build_mode import BuildRequest
 from app.services.chat_cleanup import AskedReply, saved_workflow_ids
-from app.services.chat_eval_mode import EVAL_SUITE_SAVED_EVENT
 from app.services.chat_history import INTERRUPTED_TURN_INSTRUCTIONS, messages_for_chat_turn
 from app.services.chat_history_search import (
     SEARCH_QUERY_MAX_CHARS,
@@ -123,6 +124,12 @@ from app.services.chat_progress_summary import (
     summary_prompt,
     write_progress_summary,
 )
+from app.services.chat_reply_record import (
+    RECOVERED_EVENT,
+    ReplyRecord,
+    event_payload,
+    stop_running_steps,
+)
 from app.services.chat_reply_versions import (
     REGENERATE_WHILE_RUNNING,
     REPLY_NOT_FOUND,
@@ -145,6 +152,7 @@ from app.services.chat_title import (
     fallback_title,
     generate_intent_title,
 )
+from app.services.chat_turns import TurnJournal, TurnProgress, TurnSettings, TurnTakenOver
 from app.services.credential_access import get_accessible_credential
 from app.services.credential_catalog import CredentialPromptMode, build_credentials_prompt
 from app.services.credential_setup import CredentialFormTool
@@ -230,6 +238,20 @@ class ChatTurn:
     browser_input: bool = False
     # The client shows a browser task the reply offers, and sends it on a yes.
     browser_offer: bool = False
+    # The turn's row (`chat_turns.py`), which lets it continue after a restart, and the reply's id.
+    turn_id: uuid.UUID | None = None
+    reply_id: uuid.UUID | None = None
+    # Set when the turn goes on after a restart.
+    resumed: ResumedTurn | None = None
+
+
+@dataclass(frozen=True)
+class ResumedTurn:
+    """How far a turn was when the process that ran it went away."""
+
+    progress: TurnProgress
+    reply: ReplyRecord
+    started_at: datetime
 
 
 @dataclass(frozen=True)
@@ -241,77 +263,6 @@ class ChatTurnResult:
     saved_workflow_ids: tuple[str, ...] = ()
     # Ids from this turn's own `eval_suite_saved` events, never from the model's text.
     saved_eval_suite_ids: tuple[str, ...] = ()
-
-
-def _build_hidden_workflow_context_marker(workflow_id: str, workflow_name: str) -> str:
-    safe_name = workflow_name.replace("--", "").strip()
-    return f"\n<!-- heym-workflow-id:{workflow_id} heym-workflow-name:{safe_name} -->"
-
-
-def _build_hidden_eval_suite_marker(suite_id: str, suite_name: str) -> str:
-    """Keeps the suite's id in the history, so a later turn can change or run it."""
-    safe_name = suite_name.replace("--", "").strip()
-    return f"\n<!-- heym-eval-suite-id:{suite_id} heym-eval-suite-name:{safe_name} -->"
-
-
-class _RoundNarration:
-    """Text a model round wrote before its tool calls, kept with the round's first call."""
-
-    def __init__(self) -> None:
-        self._round: object = None
-        self._parts: list[str] = []
-
-    def add(self, payload: dict) -> None:
-        if payload.get("round") != self._round:
-            self._round, self._parts = payload.get("round"), []
-        self._parts.append(str(payload.get("text") or ""))
-
-    def take(self) -> str:
-        text = "".join(self._parts).split("```heym-clarify")[0].strip()
-        self._parts = []
-        return text
-
-
-def _ingest_tool_event(
-    tool_calls_for_message: list[dict], payload: dict, narration: str = ""
-) -> None:
-    """Update tool_calls_for_message in place from a parsed SSE payload."""
-    ptype = payload.get("type")
-    if ptype == "tool_start":
-        entry = {
-            "id": str(payload.get("id") or ""),
-            "name": str(payload.get("name") or ""),
-            "label": str(payload.get("label") or ""),
-            "args": payload.get("args") or {},
-            "status": "running",
-        }
-        if narration:
-            entry["narration"] = narration
-        tool_calls_for_message.append(entry)
-    elif ptype == "tool_end":
-        tc_id = str(payload.get("id") or "")
-        for entry in tool_calls_for_message:
-            if entry.get("id") == tc_id:
-                entry["response_summary"] = str(payload.get("response_summary") or "")
-                entry["elapsed_ms"] = payload.get("elapsed_ms")
-                entry["status"] = str(payload.get("status") or "success")
-                break
-    elif ptype == "compressed":
-        tokens_before = int(payload.get("tokens_before") or 0)
-        tokens_after = int(payload.get("tokens_after") or 0)
-        tool_calls_for_message.append(
-            {
-                "id": f"cmp_{len(tool_calls_for_message)}",
-                "name": "_context_compression",
-                "label": "Context compressed",
-                "args": {"messages_compressed": int(payload.get("messages_compressed") or 0)},
-                "response_summary": (
-                    f"~{tokens_before // 1000}k → ~{tokens_after // 1000}k tokens"
-                ),
-                "elapsed_ms": payload.get("elapsed_ms"),
-                "status": "compressed",
-            }
-        )
 
 
 def _queued_message_response(item: DashboardChatQueueItem) -> QueuedMessageResponse:
@@ -513,6 +464,11 @@ async def _require_team_member(db: AsyncSession, team_id: uuid.UUID, user_id: uu
 # Postgres-backed registry.
 _cancel_events: dict[str, Event] = {}
 _chat_tasks: dict[str, "asyncio.Task[None]"] = {}
+# Conversations whose worker stops here because the turn goes on in another process. It then
+# leaves everything as it is: the reply, the queue and the stream belong to the other one.
+_handed_over: set[str] = set()
+# Conversations an agent client's turn runs in. Its client waits here, so it is never handed over.
+_agent_turns: set[str] = set()
 # Workers still stopping their predecessor and claiming the requested queue item.
 _queue_interrupt_tasks: set[asyncio.Task[None]] = set()
 
@@ -536,6 +492,35 @@ def request_chat_cancel(conv_id: str) -> bool:
         task.cancel()
         found = True
     return found
+
+
+async def hand_over(conv_ids: Collection[str], timeout: float) -> None:
+    """Stop these conversations' workers without a trace, for another process to go on."""
+    stopping: set[asyncio.Task[None]] = set()
+    for conv_id in conv_ids:
+        task = _chat_tasks.get(conv_id)
+        if task is None or task.done() or conv_id in _agent_turns:
+            continue
+        stopping.add(task)
+        if task.cancelling():
+            # The user stopped it, and it is saving what it wrote.
+            continue
+        _handed_over.add(conv_id)
+        event = _cancel_events.get(conv_id)
+        if event is not None:
+            event.set()
+        task.cancel()
+    if stopping:
+        await asyncio.wait(stopping, timeout=timeout)
+
+
+def running_here() -> list[str]:
+    """The conversations a worker of this process runs."""
+    return [conv_id for conv_id, task in _chat_tasks.items() if not task.done()]
+
+
+def _gives_way(conv_id: str, stopped: asyncio.CancelledError) -> bool:
+    return isinstance(stopped, TurnTakenOver) or conv_id in _handed_over
 
 
 async def _stop_turn_before_delete(*conv_ids: str) -> None:
@@ -753,13 +738,13 @@ async def _run_chat_turn(
     and saves the answer as that reply's newest version, under the reply's own id.
     """
     conv_uuid = uuid.UUID(conv_id)
-    assistant_message_id = turn.regenerate_of or uuid.uuid4()
-    assistant_chunks: list[str] = []
-    workflow_context_markers: list[str] = []
-    tool_calls_for_message: list[dict] = []
-    narration = _RoundNarration()
+    assistant_message_id = turn.regenerate_of or turn.reply_id or uuid.uuid4()
+    reply_record = turn.resumed.reply if turn.resumed is not None else ReplyRecord()
+    journal = TurnJournal(
+        conv_uuid, turn.turn_id, turn.resumed.progress if turn.resumed is not None else None
+    )
     started = time.monotonic()
-    started_at = datetime.now(timezone.utc)
+    started_at = turn.resumed.started_at if turn.resumed is not None else datetime.now(timezone.utc)
     stream_started = False
     trace_context = LLMTraceContext(
         user_id=user_id,
@@ -832,8 +817,6 @@ async def _run_chat_turn(
             if cancel_event is None:
                 cancel_event = Event()
                 _cancel_events[conv_id] = cancel_event
-            workflow_note_ids: list[str] = []
-            eval_suite_ids: list[str] = []
 
             build: ChatBuildSession | None = None
             if turn.build is not None:
@@ -854,12 +837,18 @@ async def _run_chat_turn(
                         message.content for message in all_messages if message.role == "user"
                     ),
                     team_id=team_id,
-                    saved_workflow_ids=saved_workflow_ids(
-                        message.content for message in all_messages if message.role == "assistant"
-                    ),
+                    saved_workflow_ids=[
+                        *saved_workflow_ids(
+                            message.content
+                            for message in all_messages
+                            if message.role == "assistant"
+                        ),
+                        *reply_record.workflow_ids,
+                    ],
                     asked=_asked_before(all_messages),
                     offer_cleanup=turn.offer_cleanup,
                 )
+                build.follow(journal)
             files = ChatFileTools(
                 user=user,
                 conversation_id=conv_uuid,
@@ -969,45 +958,19 @@ async def _run_chat_turn(
                 ),
                 repeat_guard=earlier,
                 team_id=team_id,
+                journal=journal,
             ):
-                if chunk.startswith("data: "):
-                    try:
-                        payload = json.loads(chunk[6:].strip())
-                    except json.JSONDecodeError:
-                        payload = {}
-                    ptype = payload.get("type")
-                    if ptype == "content":
-                        assistant_chunks.append(str(payload.get("text") or ""))
-                    elif ptype == "draft":
-                        narration.add(payload)
-                    elif ptype == "workflow_created":
-                        w_id = str(payload.get("workflow_id") or "").strip()
-                        w_name = str(payload.get("workflow_name") or "").strip()
-                        if w_id and w_id not in workflow_note_ids:
-                            workflow_note_ids.append(w_id)
-                            workflow_context_markers.append(
-                                _build_hidden_workflow_context_marker(w_id, w_name or "Workflow")
-                            )
-                    elif ptype == EVAL_SUITE_SAVED_EVENT:
-                        s_id = str(payload.get("suite_id") or "").strip()
-                        s_name = str(payload.get("suite_name") or "").strip()
-                        if s_id and s_id not in eval_suite_ids:
-                            eval_suite_ids.append(s_id)
-                            workflow_context_markers.append(
-                                _build_hidden_eval_suite_marker(s_id, s_name or "Eval suite")
-                            )
-                    elif ptype in ("tool_start", "tool_end", "compressed"):
-                        lead = narration.take() if ptype == "tool_start" else ""
-                        _ingest_tool_event(tool_calls_for_message, payload, lead)
-                    if turn.on_event is not None and payload:
-                        await _notify_turn_event(turn.on_event, payload)
+                payload = event_payload(chunk)
+                reply_record.add(payload)
+                if turn.on_event is not None and payload:
+                    await _notify_turn_event(turn.on_event, payload)
                 await _publish_payload_with_message_id(conv_id, chunk, assistant_message_id)
 
-            assistant_content = "".join(assistant_chunks)
-            for marker in workflow_context_markers:
-                if marker and marker not in assistant_content:
-                    assistant_content += marker
-
+            if conv_id in _handed_over:
+                # A tool caught the cancellation; the reply is not finished.
+                raise TurnTakenOver
+            assistant_content = reply_record.content
+            tool_calls_for_message = reply_record.tool_calls
             paused_for_clarification = _has_clarify_block(assistant_content)
             saved_at: datetime | None = None
             reply_fields: dict[str, Any] = {}
@@ -1035,6 +998,10 @@ async def _run_chat_turn(
                 if paused_for_clarification:
                     conversation.is_running = False
                     conversation.queue_paused_by_message_id = assistant_message_id
+            if turn.turn_id is not None:
+                await db.flush()
+                if not await chat_turns.reply_saved(db, conv_uuid, turn.turn_id):
+                    raise TurnTakenOver
             await db.commit()
             await _wait_for_title(conv_id)
             await registry.publish(
@@ -1050,11 +1017,13 @@ async def _run_chat_turn(
             return ChatTurnResult(
                 paused_for_clarification,
                 assistant_message_id,
-                saved_workflow_ids=tuple(workflow_note_ids),
-                saved_eval_suite_ids=tuple(eval_suite_ids),
+                saved_workflow_ids=tuple(reply_record.workflow_ids),
+                saved_eval_suite_ids=tuple(reply_record.eval_suite_ids),
             )
 
-    except asyncio.CancelledError:
+    except asyncio.CancelledError as stopped:
+        if _gives_way(conv_id, stopped):
+            raise
         if not stream_started:
             elapsed_ms = round((time.monotonic() - started) * 1000, 2)
             record_llm_trace(
@@ -1078,15 +1047,9 @@ async def _run_chat_turn(
                 execution_time_ms=elapsed_ms,
                 trigger_source="dashboard_chat",
             )
-        assistant_content = "".join(assistant_chunks)
-        for marker in workflow_context_markers:
-            if marker and marker not in assistant_content:
-                assistant_content += marker
-        for entry in tool_calls_for_message:
-            if entry.get("status") == "running":
-                entry["status"] = "cancelled"
-                if not entry.get("response_summary"):
-                    entry["response_summary"] = "Cancelled"
+        assistant_content = reply_record.content
+        tool_calls_for_message = reply_record.tool_calls
+        stop_running_steps(tool_calls_for_message, "Cancelled")
         cancelled_saved_at: datetime | None = None
         cancelled_fields: dict[str, Any] = {}
         async with async_session_maker() as cancel_db:
@@ -1114,6 +1077,7 @@ async def _run_chat_turn(
                 conversation.queue_paused_by_message_id = None
                 await cancel_db.flush()
                 stop_event = await _stop_queue(cancel_db, conversation)
+                await chat_turns.end_turn(cancel_db, conv_uuid)
             elif owns_worker:
                 await _clear_queue_items(cancel_db, conv_uuid)
             await cancel_db.commit()
@@ -1190,8 +1154,13 @@ async def _dequeue_next_turn(conv_id: str, item_id: uuid.UUID | None = None) -> 
         conversation = conv_result.scalar_one_or_none()
         if conversation is None:
             return None
+        row = await chat_turns.lock_turn(db, conv_uuid)
+        if chat_turns.runs_elsewhere(row):
+            raise TurnTakenOver
         if conversation.queue_paused_by_message_id is not None:
             conversation.is_running = False
+            if row is not None:
+                await db.delete(row)
             await db.commit()
             return None
 
@@ -1208,6 +1177,8 @@ async def _dequeue_next_turn(conv_id: str, item_id: uuid.UUID | None = None) -> 
         item = item_result.scalar_one_or_none()
         if item is None:
             conversation.is_running = False
+            if row is not None:
+                await db.delete(row)
             await db.commit()
             return None
 
@@ -1246,7 +1217,12 @@ async def _dequeue_next_turn(conv_id: str, item_id: uuid.UUID | None = None) -> 
             browser_approval=item.browser_approval,
             browser_input=item.browser_input,
             browser_offer=item.browser_offer,
+            reply_id=uuid.uuid4(),
+            # Picked by hand, it starts right after the reply it interrupted.
+            interrupted=item_id is not None,
         )
+        if row is not None:
+            turn = await _with_turn_row(db, turn, conv_uuid, row.user_id, row.public_base_url)
         queued_item_id = item.id
         await db.delete(item)
         conversation.is_running = True
@@ -1267,6 +1243,52 @@ async def _dequeue_next_turn(conv_id: str, item_id: uuid.UUID | None = None) -> 
     return turn
 
 
+async def _with_turn_row(
+    db: AsyncSession,
+    turn: ChatTurn,
+    conversation_id: uuid.UUID,
+    user_id: uuid.UUID,
+    public_base_url: str,
+) -> ChatTurn:
+    """Record the turn in the transaction that starts it, so a restart can continue it."""
+    settings = TurnSettings(
+        credential_id=turn.credential_id,
+        model=turn.model,
+        allow_build=turn.build is not None and not turn.build.skill_only,
+        skill_only=turn.build is not None and turn.build.skill_only,
+        build_target_workflow_id=turn.build.target_workflow_id if turn.build else None,
+        author_id=turn.author_id,
+        regenerate_of=turn.regenerate_of,
+        interrupted=turn.interrupted,
+        browser_approval=turn.browser_approval,
+        browser_input=turn.browser_input,
+        browser_offer=turn.browser_offer,
+    ).with_files(turn.attachments)
+    turn_id = await chat_turns.begin_turn(
+        db,
+        conversation_id=conversation_id,
+        user_id=user_id,
+        public_base_url=public_base_url,
+        message_id=turn.regenerate_of or turn.reply_id or uuid.uuid4(),
+        settings=settings,
+    )
+    return replace(turn, turn_id=turn_id)
+
+
+async def _begin_queue(
+    db: AsyncSession, conversation_id: uuid.UUID, user_id: uuid.UUID, public_base_url: str
+) -> None:
+    """Record a worker with no turn a restart could continue: only the queue goes on then."""
+    await chat_turns.begin_turn(
+        db,
+        conversation_id=conversation_id,
+        user_id=user_id,
+        public_base_url=public_base_url,
+        message_id=uuid.uuid4(),
+        settings=None,
+    )
+
+
 def _worker_has_ownership(conv_id: str) -> bool:
     """Return True if the current task owns the conversation worker slot."""
     current = asyncio.current_task()
@@ -1274,7 +1296,8 @@ def _worker_has_ownership(conv_id: str) -> bool:
     return active_task is None or active_task is current
 
 
-async def _finish_worker_state(conv_id: str) -> None:
+async def _finish_worker_state(conv_id: str) -> bool:
+    """Free the conversation. False when another process runs it by now."""
     async with async_session_maker() as db:
         conv_uuid = uuid.UUID(conv_id)
         result = await db.execute(
@@ -1283,10 +1306,34 @@ async def _finish_worker_state(conv_id: str) -> None:
             .with_for_update()
         )
         conversation = result.scalar_one_or_none()
-        if conversation is not None and conversation.queue_paused_by_message_id is None:
-            if _worker_has_ownership(conv_id):
+        if conversation is not None and _worker_has_ownership(conv_id):
+            if not await chat_turns.end_turn(db, conv_uuid):
+                return False
+            if conversation.queue_paused_by_message_id is None:
                 conversation.is_running = False
         await db.commit()
+    return True
+
+
+async def _fail_worker(conv_id: str) -> None:
+    """After a worker crashed: free the conversation, clear its queue and tell the stream."""
+    async with async_session_maker() as err_db:
+        conv_uuid = uuid.UUID(conv_id)
+        await err_db.execute(
+            sa.text(
+                "UPDATE dashboard_conversations SET is_running = false WHERE id = CAST(:id AS uuid)"
+            ),
+            {"id": conv_id},
+        )
+        if not await chat_turns.end_turn(err_db, conv_uuid):
+            return
+        await _clear_queue_items(err_db, conv_uuid)
+        await err_db.commit()
+    await registry.publish(
+        conv_id, f"data: {json.dumps({'type': 'error', 'text': 'Processing failed'})}\n\n"
+    )
+    await registry.publish(conv_id, {"type": "queue_cleared"})
+    await registry.finish(conv_id)
 
 
 async def _process_chat(
@@ -1302,17 +1349,14 @@ async def _process_chat(
     browser_approval: bool = False,
     browser_input: bool = False,
     browser_offer: bool = False,
+    turn_id: uuid.UUID | None = None,
+    reply_id: uuid.UUID | None = None,
 ) -> None:
     """Background coroutine: streams assistant replies and drains queued messages.
 
     With `regenerate_of`, the first turn answers the request before that reply again.
     """
-    if not await registry.has_task(conv_id) or not _worker_has_ownership(conv_id):
-        return
-
-    cancel_event = Event()
-    _cancel_events[conv_id] = cancel_event
-    turn: ChatTurn | None = ChatTurn(
+    turn = ChatTurn(
         content=content,
         credential_id=credential_id,
         model=model,
@@ -1322,8 +1366,21 @@ async def _process_chat(
         browser_approval=browser_approval,
         browser_input=browser_input,
         browser_offer=browser_offer,
+        turn_id=turn_id,
+        reply_id=reply_id,
     )
+    await _process_turns(conv_id, user_id, turn, public_base_url)
 
+
+async def _process_turns(
+    conv_id: str, user_id: uuid.UUID, turn: ChatTurn | None, public_base_url: str
+) -> None:
+    """Run a turn, then the queued ones."""
+    if not await registry.has_task(conv_id) or not _worker_has_ownership(conv_id):
+        return
+
+    cancel_event = Event()
+    _cancel_events[conv_id] = cancel_event
     last_turn: ChatTurn | None = None
     result: ChatTurnResult | None = None
     try:
@@ -1333,33 +1390,19 @@ async def _process_chat(
             if result.stop_worker or result.paused_for_clarification:
                 break
             turn = await _dequeue_next_turn(conv_id)
-        await _finish_worker_state(conv_id)
+        if not await _finish_worker_state(conv_id):
+            raise TurnTakenOver
         _suggest_after_worker(conv_id, last_turn, result, user_id)
         if _worker_has_ownership(conv_id):
             await registry.finish(conv_id)
-    except asyncio.CancelledError:
-        if _worker_has_ownership(conv_id):
+    except asyncio.CancelledError as stopped:
+        if _worker_has_ownership(conv_id) and not _gives_way(conv_id, stopped):
             await registry.finish(conv_id)
         return
     except Exception:
         logger.exception("Background chat task failed for conv_id=%s", conv_id)
         if _worker_has_ownership(conv_id):
-            async with async_session_maker() as err_db:
-                conv_uuid = uuid.UUID(conv_id)
-                await err_db.execute(
-                    sa.text(
-                        "UPDATE dashboard_conversations "
-                        "SET is_running = false WHERE id = CAST(:id AS uuid)"
-                    ),
-                    {"id": conv_id},
-                )
-                await _clear_queue_items(err_db, conv_uuid)
-                await err_db.commit()
-            await registry.publish(
-                conv_id, f"data: {json.dumps({'type': 'error', 'text': 'Processing failed'})}\n\n"
-            )
-            await registry.publish(conv_id, {"type": "queue_cleared"})
-            await registry.finish(conv_id)
+            await _fail_worker(conv_id)
     finally:
         if _worker_has_ownership(conv_id):
             if (
@@ -1369,6 +1412,7 @@ async def _process_chat(
                 _cancel_events.pop(conv_id, None)
             if _chat_tasks.get(conv_id) is asyncio.current_task():
                 _chat_tasks.pop(conv_id, None)
+            _handed_over.discard(conv_id)
 
 
 async def _process_chat_queue(
@@ -1400,8 +1444,6 @@ async def _process_chat_queue(
             if first_item_id is not None
             else await _dequeue_next_turn(conv_id)
         )
-        if turn is not None and first_item_id is not None:
-            turn = replace(turn, interrupted=True)
         _queue_interrupt_tasks.discard(asyncio.current_task())
         last_turn: ChatTurn | None = None
         result: ChatTurnResult | None = None
@@ -1413,12 +1455,13 @@ async def _process_chat_queue(
             if result.stop_worker or result.paused_for_clarification:
                 break
             turn = await _dequeue_next_turn(conv_id)
-        await _finish_worker_state(conv_id)
+        if not await _finish_worker_state(conv_id):
+            raise TurnTakenOver
         _suggest_after_worker(conv_id, last_turn, result, user_id)
         if _worker_has_ownership(conv_id):
             await registry.finish(conv_id)
-    except asyncio.CancelledError:
-        if _worker_has_ownership(conv_id):
+    except asyncio.CancelledError as stopped:
+        if _worker_has_ownership(conv_id) and not _gives_way(conv_id, stopped):
             if not turn_started:
                 # Stop can arrive while the previous worker is persisting its partial reply.
                 async with async_session_maker() as cancel_db:
@@ -1430,6 +1473,7 @@ async def _process_chat_queue(
                         conversation.is_running = False
                         conversation.queue_paused_by_message_id = None
                         stop_event = await _stop_queue(cancel_db, conversation)
+                        await chat_turns.end_turn(cancel_db, conversation.id)
                     await cancel_db.commit()
                 await registry.publish(conv_id, {"type": stop_event})
             await registry.finish(conv_id)
@@ -1437,22 +1481,7 @@ async def _process_chat_queue(
     except Exception:
         logger.exception("Background queued chat task failed for conv_id=%s", conv_id)
         if _worker_has_ownership(conv_id):
-            async with async_session_maker() as err_db:
-                conv_uuid = uuid.UUID(conv_id)
-                await err_db.execute(
-                    sa.text(
-                        "UPDATE dashboard_conversations "
-                        "SET is_running = false WHERE id = CAST(:id AS uuid)"
-                    ),
-                    {"id": conv_id},
-                )
-                await _clear_queue_items(err_db, conv_uuid)
-                await err_db.commit()
-            await registry.publish(
-                conv_id, f"data: {json.dumps({'type': 'error', 'text': 'Processing failed'})}\n\n"
-            )
-            await registry.publish(conv_id, {"type": "queue_cleared"})
-            await registry.finish(conv_id)
+            await _fail_worker(conv_id)
     finally:
         _queue_interrupt_tasks.discard(asyncio.current_task())
         if _worker_has_ownership(conv_id):
@@ -1463,6 +1492,149 @@ async def _process_chat_queue(
                 _cancel_events.pop(conv_id, None)
             if _chat_tasks.get(conv_id) is asyncio.current_task():
                 _chat_tasks.pop(conv_id, None)
+            _handed_over.discard(conv_id)
+
+
+async def _save_unfinished_reply(
+    db: AsyncSession, row: DashboardChatTurn, record: ReplyRecord, note: str = ""
+) -> None:
+    """Save what the user already saw of a reply whose process is gone and that ends here."""
+    stop_running_steps(record.tool_calls, "Cancelled")
+    content = record.content + note
+    if row.settings is None or not (content or record.tool_calls):
+        return
+    regenerate_of = row.settings.get("regenerate_of")
+    await _store_reply(
+        db,
+        ChatTurn(
+            content="",
+            credential_id=uuid.UUID(row.settings["credential_id"]),
+            model=row.settings["model"],
+            attachments=[],
+            regenerate_of=uuid.UUID(regenerate_of) if regenerate_of else None,
+        ),
+        row.message_id,
+        row.conversation_id,
+        content,
+        record.tool_calls or None,
+        datetime.now(timezone.utc),
+        None,
+        row.started_at,
+    )
+
+
+async def _recorded_reply(row: DashboardChatTurn) -> ReplyRecord:
+    chunks = await registry.stored_events(str(row.conversation_id))
+    return ReplyRecord.replay(chunks, str(row.message_id))
+
+
+async def continue_turn(conversation_id: uuid.UUID) -> None:
+    """Go on with a conversation whose process is gone; this one has claimed its row.
+
+    The model gets everything it had asked its tools and learned, so it goes on from there. A
+    call the restart cut off is answered with that, and the model decides whether to repeat it.
+    """
+    conv_id = str(conversation_id)
+    async with async_session_maker() as db:
+        conversation = await db.get(DashboardConversation, conversation_id, with_for_update=True)
+        row = await chat_turns.lock_turn(db, conversation_id)
+        if conversation is None or row is None or chat_turns.runs_elsewhere(row):
+            return
+        user_id, public_base_url = row.user_id, row.public_base_url
+        stop_questions(conv_id)
+        await registry.drop_finished_events(conv_id)
+        if not conversation.is_running:
+            # Stopped after its process had gone.
+            await _save_unfinished_reply(db, row, await _recorded_reply(row))
+            await db.delete(row)
+            await db.commit()
+            await registry.finish(conv_id)
+            return
+        turn: ChatTurn | None = None
+        if row.settings is not None:
+            record = await _recorded_reply(row)
+            try:
+                turn = await _interrupted_turn(db, row, record)
+            except chat_turns.UNREADABLE:
+                logger.warning("Could not read the interrupted turn of %s", conv_id, exc_info=True)
+            if turn is None:
+                await _give_up_turn(db, conversation, row, record)
+                return
+        await db.commit()
+
+    if turn is None:
+        worker = _process_chat_queue(conv_id, user_id, public_base_url)
+    else:
+        recovered = {
+            "type": RECOVERED_EVENT,
+            "message_id": str(turn.regenerate_of or turn.reply_id),
+        }
+        turn.resumed.reply.add(recovered)
+        await registry.publish(conv_id, recovered)
+        worker = _process_turns(conv_id, user_id, turn, public_base_url)
+    _chat_tasks[conv_id] = asyncio.create_task(worker)
+
+
+async def _interrupted_turn(
+    db: AsyncSession, row: DashboardChatTurn, record: ReplyRecord
+) -> ChatTurn | None:
+    """The turn as it was, with what it had done. None when it cannot or should not go on."""
+    if chat_turns.is_given_up(row):
+        return None
+    settings = TurnSettings.model_validate(row.settings)
+    messages = await _ordered_messages(db, row.conversation_id)
+    if settings.regenerate_of is not None:
+        position = next(
+            (i for i, message in enumerate(messages) if message.id == settings.regenerate_of), 0
+        )
+        messages = messages[:position]
+    question = next((message for message in reversed(messages) if message.role == "user"), None)
+    if question is None:
+        return None
+    progress = await chat_turns.read_progress(db, row.conversation_id, row.turn_id)
+    progress.answer_open_calls({str(call.get("id")) for call in record.tool_calls})
+    drive_files = await _request_drive_files(
+        db, settings.author_id or row.user_id, question.content
+    )
+    return ChatTurn(
+        content=split_attachment_block(question.content)[0],
+        credential_id=settings.credential_id,
+        model=settings.model,
+        attachments=[*drive_files, *settings.open_files()],
+        build=BuildRequest(
+            target_workflow_id=settings.build_target_workflow_id, skill_only=settings.skill_only
+        )
+        if settings.allow_build or settings.skill_only
+        else None,
+        interrupted=settings.interrupted,
+        author_id=settings.author_id,
+        regenerate_of=settings.regenerate_of,
+        browser_approval=settings.browser_approval,
+        browser_input=settings.browser_input,
+        browser_offer=settings.browser_offer,
+        turn_id=row.turn_id,
+        reply_id=row.message_id,
+        resumed=ResumedTurn(progress, record, row.started_at),
+    )
+
+
+async def _give_up_turn(
+    db: AsyncSession,
+    conversation: DashboardConversation,
+    row: DashboardChatTurn,
+    record: ReplyRecord,
+) -> None:
+    """End a turn that cannot go on: keep what the user saw and say that it stopped there."""
+    conv_id = str(row.conversation_id)
+    await _save_unfinished_reply(db, row, record, chat_turns.GIVEN_UP_NOTE)
+    conversation.is_running = False
+    conversation.has_unread = True
+    await db.flush()
+    stop_event = await _stop_queue(db, conversation)
+    await db.delete(row)
+    await db.commit()
+    await registry.publish(conv_id, {"type": stop_event})
+    await registry.finish(conv_id)
 
 
 MCP_CONVERSATION_SOURCE = "mcp"
@@ -1581,6 +1753,8 @@ async def run_agent_chat_turn(
         conversation.queue_paused_by_message_id = None
         conversation.last_credential_id = credential_id
         conversation.last_model = model
+        await db.flush()
+        await _begin_queue(db, conv_uuid, user_id, public_base_url)
         await db.commit()
 
     conv_id = str(conv_uuid)
@@ -1609,6 +1783,7 @@ async def run_agent_chat_turn(
         _start_intent_title(conv_id, user_id, credential_id, model, title_text, provisional)
     turn_task = asyncio.create_task(_run_chat_turn(conv_id, user_id, turn, public_base_url))
     _chat_tasks[conv_id] = turn_task
+    _agent_turns.add(conv_id)
     cancelled = False
     try:
         result = await turn_task
@@ -1621,8 +1796,9 @@ async def run_agent_chat_turn(
         if _chat_tasks.get(conv_id) is turn_task:
             _chat_tasks.pop(conv_id, None)
         _cancel_events.pop(conv_id, None)
-        await _finish_worker_state(conv_id)
-        await registry.finish(conv_id)
+        _agent_turns.discard(conv_id)
+        if await _finish_worker_state(conv_id):
+            await registry.finish(conv_id)
 
     if cancelled:
         return AgentTurnResult(
@@ -2230,12 +2406,23 @@ async def cancel_conversation_stream(
     conversation = await _get_conversation_or_404(
         conversation_id, current_user.id, db, for_update=True
     )
-    request_chat_cancel(str(conversation_id))
+    found = request_chat_cancel(str(conversation_id))
     event = await _stop_queue(db, conversation)
     if conversation.is_running:
         conversation.is_running = False
+    row = await chat_turns.lock_turn(db, conversation_id)
+    # Its process is gone and none has taken over yet, so nobody else saves and ends the reply.
+    abandoned = not found and row is not None and chat_turns.is_silent(row)
+    if abandoned:
+        await _save_unfinished_reply(db, row, await _recorded_reply(row))
+    # Otherwise the row stays: the process that runs the turn ends it, or `continue_turn` does
+    # when that process turns out to be gone.
+    if row is not None and (found or abandoned):
+        await db.delete(row)
     await db.commit()
     await registry.publish(str(conversation_id), {"type": event})
+    if abandoned:
+        await registry.finish(str(conversation_id))
 
 
 async def _resolve_build_request(
@@ -2423,13 +2610,15 @@ async def send_message(
         locked_conv = conv_result.scalar_one_or_none()
         if locked_conv is not None and not locked_conv.is_running:
             locked_conv.is_running = True
+            public_base_url = build_public_base_url(http_request)
+            await _begin_queue(db, conversation_id, current_user.id, public_base_url)
             await db.commit()
             await registry.create_task(conv_id_str)
             task = asyncio.create_task(
                 _process_chat_queue(
                     conv_id=conv_id_str,
                     user_id=current_user.id,
-                    public_base_url=build_public_base_url(http_request),
+                    public_base_url=public_base_url,
                 )
             )
             _chat_tasks[conv_id_str] = task
@@ -2472,6 +2661,24 @@ async def send_message(
         conversation.title = fallback_title(content)
         named_now = conversation.title != DEFAULT_CONVERSATION_TITLE
     provisional_title = conversation.title
+    public_base_url = build_public_base_url(http_request)
+    turn = await _with_turn_row(
+        db,
+        ChatTurn(
+            content=content,
+            credential_id=credential.id,
+            model=body.model,
+            attachments=attachments_data,
+            build=build,
+            browser_approval=body.browser_approval,
+            browser_input=body.browser_input,
+            browser_offer=body.browser_offer,
+            reply_id=uuid.uuid4(),
+        ),
+        conversation_id,
+        current_user.id,
+        public_base_url,
+    )
     await db.commit()
     await db.refresh(message)
 
@@ -2482,7 +2689,6 @@ async def send_message(
         _start_intent_title(
             conv_id_str, current_user.id, credential.id, body.model, content, provisional_title
         )
-    public_base_url = build_public_base_url(http_request)
 
     task = asyncio.create_task(
         _process_chat(
@@ -2497,6 +2703,8 @@ async def send_message(
             browser_approval=body.browser_approval,
             browser_input=body.browser_input,
             browser_offer=body.browser_offer,
+            turn_id=turn.turn_id,
+            reply_id=turn.reply_id,
         )
     )
     _chat_tasks[conv_id_str] = task
@@ -2591,6 +2799,24 @@ async def regenerate_reply(
     conversation.queue_paused_by_message_id = None
     conversation.last_credential_id = credential.id
     conversation.last_model = body.model
+    public_base_url = build_public_base_url(http_request)
+    turn = await _with_turn_row(
+        db,
+        ChatTurn(
+            content=split_attachment_block(request.content)[0],
+            credential_id=credential.id,
+            model=body.model,
+            attachments=drive_files,
+            build=build,
+            regenerate_of=reply.id,
+            browser_approval=body.browser_approval,
+            browser_input=body.browser_input,
+            browser_offer=body.browser_offer,
+        ),
+        conversation_id,
+        current_user.id,
+        public_base_url,
+    )
     await db.commit()
 
     conv_id_str = str(conversation_id)
@@ -2599,16 +2825,17 @@ async def regenerate_reply(
         _process_chat(
             conv_id=conv_id_str,
             user_id=current_user.id,
-            content=split_attachment_block(request.content)[0],
+            content=turn.content,
             credential_id=credential.id,
             model=body.model,
             attachments=drive_files,
-            public_base_url=build_public_base_url(http_request),
+            public_base_url=public_base_url,
             build=build,
             regenerate_of=reply.id,
             browser_approval=body.browser_approval,
             browser_input=body.browser_input,
             browser_offer=body.browser_offer,
+            turn_id=turn.turn_id,
         )
     )
     _chat_tasks[conv_id_str] = task
@@ -2787,13 +3014,15 @@ async def send_queued_message_now(
     conversation.is_running = True
     conversation.has_unread = False
     conversation.queue_paused_by_message_id = None
+    public_base_url = build_public_base_url(http_request)
+    await _begin_queue(db, conversation_id, current_user.id, public_base_url)
 
     def launch_worker() -> None:
         task = asyncio.create_task(
             _process_chat_queue(
                 conv_id=conv_id,
                 user_id=current_user.id,
-                public_base_url=build_public_base_url(http_request),
+                public_base_url=public_base_url,
                 first_item_id=item_id,
                 interrupted_task=previous,
             )

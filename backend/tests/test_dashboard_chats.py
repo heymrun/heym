@@ -788,10 +788,10 @@ class IngestToolEventTests(unittest.TestCase):
         self.assertEqual(run_steps[0]["request"], {"workflow_id": "wf-1"})
 
     def test_tool_start_appends_running_entry(self) -> None:
-        from app.api.chats import _ingest_tool_event
+        from app.services.chat_reply_record import ingest_tool_event
 
         bucket: list[dict] = []
-        _ingest_tool_event(
+        ingest_tool_event(
             bucket,
             {
                 "type": "tool_start",
@@ -807,18 +807,18 @@ class IngestToolEventTests(unittest.TestCase):
         self.assertEqual(bucket[0]["args"], {"k": "v"})
 
     def test_text_between_tool_calls_stays_with_the_next_call(self) -> None:
-        from app.api.chats import _ingest_tool_event, _RoundNarration
         from app.models.chat_schemas import ToolCallRecord
+        from app.services.chat_reply_record import RoundNarration, ingest_tool_event
 
-        narration = _RoundNarration()
+        narration = RoundNarration()
         bucket: list[dict] = []
         narration.add({"type": "draft", "round": 1, "text": "Checking the "})
         narration.add({"type": "draft", "round": 1, "text": "file first."})
-        _ingest_tool_event(bucket, {"type": "tool_start", "id": "a"}, narration.take())
-        _ingest_tool_event(bucket, {"type": "tool_start", "id": "b"}, narration.take())
+        ingest_tool_event(bucket, {"type": "tool_start", "id": "a"}, narration.take())
+        ingest_tool_event(bucket, {"type": "tool_start", "id": "b"}, narration.take())
         narration.add({"type": "draft", "round": 2, "text": "stale"})
         narration.add({"type": "draft", "round": 3, "text": "Fixing it with `converter`:"})
-        _ingest_tool_event(bucket, {"type": "tool_start", "id": "c"}, narration.take())
+        ingest_tool_event(bucket, {"type": "tool_start", "id": "c"}, narration.take())
 
         self.assertEqual(bucket[0]["narration"], "Checking the file first.")
         self.assertNotIn("narration", bucket[1])
@@ -829,15 +829,15 @@ class IngestToolEventTests(unittest.TestCase):
         )
 
     def test_a_questions_block_is_not_kept_as_narration(self) -> None:
-        from app.api.chats import _RoundNarration
+        from app.services.chat_reply_record import RoundNarration
 
-        narration = _RoundNarration()
+        narration = RoundNarration()
         narration.add({"round": 1, "text": "One question:\n```heym-clarify\n{}\n```"})
         self.assertEqual(narration.take(), "One question:")
         self.assertEqual(narration.take(), "")
 
     def test_tool_end_updates_matching_entry(self) -> None:
-        from app.api.chats import _ingest_tool_event
+        from app.services.chat_reply_record import ingest_tool_event
 
         bucket: list[dict] = [
             {
@@ -848,7 +848,7 @@ class IngestToolEventTests(unittest.TestCase):
                 "status": "running",
             }
         ]
-        _ingest_tool_event(
+        ingest_tool_event(
             bucket,
             {
                 "type": "tool_end",
@@ -863,10 +863,10 @@ class IngestToolEventTests(unittest.TestCase):
         self.assertEqual(bucket[0]["elapsed_ms"], 42.0)
 
     def test_compressed_appends_compression_entry(self) -> None:
-        from app.api.chats import _ingest_tool_event
+        from app.services.chat_reply_record import ingest_tool_event
 
         bucket: list[dict] = []
-        _ingest_tool_event(
+        ingest_tool_event(
             bucket,
             {
                 "type": "compressed",

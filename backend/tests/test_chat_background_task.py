@@ -459,6 +459,7 @@ class TestWorkerOwnershipExceptionCleanup(unittest.IsolatedAsyncioTestCase):
         _chat_tasks[self.conv_id] = current_task
 
         mock_db = AsyncMock()
+        mock_db.get.return_value = None
         mock_db_context = AsyncMock()
         mock_db_context.__aenter__.return_value = mock_db
         mock_db_maker = MagicMock(return_value=mock_db_context)
@@ -581,6 +582,7 @@ class TestWorkerOwnershipExceptionCleanup(unittest.IsolatedAsyncioTestCase):
         _chat_tasks[self.conv_id] = current_task
 
         mock_db = AsyncMock()
+        mock_db.get.return_value = None
         mock_db_context = AsyncMock()
         mock_db_context.__aenter__.return_value = mock_db
         mock_db_maker = MagicMock(return_value=mock_db_context)

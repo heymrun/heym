@@ -2713,6 +2713,62 @@ class DashboardChatQueueItem(Base):
     )
 
 
+class DashboardChatTurn(Base):
+    """The turn a conversation runs now: there is a row while `is_running` is set.
+
+    It lets another process continue the turn when the one that runs it goes away, as in an
+    update (`app/services/chat_turns.py`). It repeats nothing of the chat: the question is the
+    conversation's last user message and the steps so far are in `chat_stream_events`.
+    """
+
+    __tablename__ = "dashboard_chat_turns"
+
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("dashboard_conversations.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    turn_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # The reply's id, the same before and after a restart.
+    message_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # Who the conversation's worker runs as when a message has no author.
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    public_base_url: Mapped[str] = mapped_column(Text, nullable=False)
+    # The model and what the turn may do. Null when only the queue is left to work through.
+    settings: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    # The process that runs it. It refreshes heartbeat_at; a stale one means it is gone.
+    worker_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    recoveries: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    heartbeat_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class DashboardChatTurnStep(Base):
+    """What the model asked for or got back in a running turn, in order.
+
+    Tool results are stored nowhere else in full. Each is written once, compressed and encrypted,
+    and all of them go with the turn's row when the reply is done.
+    """
+
+    __tablename__ = "dashboard_chat_turn_steps"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("dashboard_chat_turns.conversation_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    turn_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    sealed: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class DashboardChatQuickPrompts(Base):
     __tablename__ = "dashboard_chat_quick_prompts"
 

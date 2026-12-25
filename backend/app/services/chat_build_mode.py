@@ -9,7 +9,7 @@ the instructions added to the system prompt. `app/api/chat_build.py` runs the to
 
 import json
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 # The same budget as the editor's YOLO loop (MAX_YOLO_ATTEMPTS in yoloProtocol.ts).
@@ -59,6 +59,15 @@ class BuildProgress:
     runs_used: int = 0
     passed_revision: int | None = None
     run_statuses: list[str] = field(default_factory=list)
+
+    def state(self) -> dict[str, Any]:
+        """The progress as JSON, for a turn that continues after a restart."""
+        return {**asdict(self), "workflow_id": str(self.workflow_id) if self.workflow_id else None}
+
+    @classmethod
+    def from_state(cls, state: dict[str, Any]) -> "BuildProgress":
+        workflow_id = state.get("workflow_id")
+        return cls(**{**state, "workflow_id": uuid.UUID(workflow_id) if workflow_id else None})
 
     @property
     def budget_spent(self) -> bool:

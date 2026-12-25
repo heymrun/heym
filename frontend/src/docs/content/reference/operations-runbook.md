@@ -263,6 +263,7 @@ Read actual settings from the deployed manifest. Example files override some def
 2. Reduce new intake. For a worker, turn **On** off under **Settings > Instances** and wait for assigned queued work to move and claimed/active runs to finish. Disabling assignment does not immediately cancel existing work or remove leadership eligibility.
 3. For main, plan an interruption and coordinate ingress/producer intake. Main cannot be disabled through the Instances toggle; main-only work can still target it at weight zero. Inspect all its active runs and claimed queue rows before proceeding.
 4. Inspect `auto_recover_runs` and external side effects. Eligible interrupted recoverable runs can rerun from the beginning once, with the same execution ID. This is not checkpoint resume or exactly-once delivery. A successful HTTP cancellation request also is not proof a run has finished.
+5. Chat replies need no draining. A reply that main was writing in Chat, or in Heym Work's Chat and Spaces, continues after main is back, usually within half a minute, and the conversation shows a line where it was interrupted. A reply that has already continued three times, or that began more than 24 hours ago, ends with a note instead.
 
 **Restart one service with unchanged configuration**
 

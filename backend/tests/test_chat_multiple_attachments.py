@@ -244,6 +244,7 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
             id=item.conversation_id, queue_paused_by_message_id=None, is_running=True
         )
         db = AsyncMock()
+        db.get.return_value = None
         db.add = MagicMock()
         conv_result = MagicMock()
         conv_result.scalar_one_or_none.return_value = conversation

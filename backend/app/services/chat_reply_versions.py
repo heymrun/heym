@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import DashboardMessage, DashboardMessageVersion
 from app.services.chat_cleanup import CLEANUP_TOOL_NAMES, PENDING
+from app.services.chat_steps import INTERNAL_STEPS
 
 # Tools that only read. Everything else, including every `work_*` tool and any tool added
 # later, is an action that a regenerated reply must not run again.
@@ -74,8 +75,6 @@ READ_ONLY_CHAT_TOOLS = frozenset(
         "offer_browser_task",
     }
 )
-# Steps the chat records that are not tool calls.
-_INTERNAL_STEPS = frozenset({"_context_compression"})
 
 REGENERATE_WHILE_RUNNING = "Wait for the reply to finish, or stop it, before regenerating it."
 SWITCH_WHILE_RUNNING = "Wait for the reply to finish, or stop it, before switching versions."
@@ -107,7 +106,7 @@ MessageT = TypeVar("MessageT", bound=StoredMessage)
 
 def is_action_tool(name: str) -> bool:
     """Whether a tool can change something; anything not listed as read-only can."""
-    return name not in READ_ONLY_CHAT_TOOLS and name not in _INTERNAL_STEPS
+    return name not in READ_ONLY_CHAT_TOOLS and name not in INTERNAL_STEPS
 
 
 def _took_action(call: Mapping[str, Any]) -> bool:

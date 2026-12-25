@@ -8,6 +8,7 @@ import { DRIVE_ATTACHMENT_MARKER } from "@/lib/chatAttachment";
 import { CHAT_CONTEXT_HEADER } from "@/lib/chatContext";
 import { messagesBeforeEdit } from "@/lib/chatMessageEdit";
 import { applyChatLiveEvent, visibleDraft } from "@/lib/chatLive";
+import { followStream, isProxyFailure, StreamLostError } from "@/lib/chatReconnect";
 import { mergeEvalSuite } from "@/lib/evalSuitePreview";
 import { withServerTimes } from "@/lib/messageTime";
 import { withServerVersions } from "@/lib/replyVersions";
@@ -201,7 +202,7 @@ export const useChatStore = defineStore("chat", () => {
     backgroundSubscribedConvIds.add(conversationId);
     const controller = new AbortController();
     try {
-      await chatApi.subscribeStream(
+      await followStream((opened) => chatApi.subscribeStream(
         conversationId,
         () => {},
         () => {
@@ -237,7 +238,8 @@ export const useChatStore = defineStore("chat", () => {
         (change) => {
           widgetReverts.receive(change);
         },
-      );
+        opened,
+      ), () => {}, controller.signal);
     } catch {
       backgroundSubscribedConvIds.delete(conversationId);
       _patchConversationFlag(conversationId, "is_running", false);
@@ -640,7 +642,7 @@ export const useChatStore = defineStore("chat", () => {
     _setStreamState(conversationId, _emptyStreamingPatch(true));
 
     try {
-      await chatApi.subscribeStream(
+      await followStream((opened) => chatApi.subscribeStream(
         conversationId,
         (payload) => {
           const current = getStreamState(conversationId);
@@ -797,6 +799,7 @@ export const useChatStore = defineStore("chat", () => {
           const current = getStreamState(conversationId);
           const next = applyChatLiveEvent(current, event);
           _setStreamState(conversationId, {
+            content: next.content,
             draft: next.draft,
             draftRound: next.draftRound,
             progress: next.progress,
@@ -806,7 +809,14 @@ export const useChatStore = defineStore("chat", () => {
         (change) => {
           widgetReverts.receive(change);
         },
-      );
+        () => {
+          opened();
+          // The stream starts over, so nothing it already brought may show twice.
+          _setStreamState(conversationId, _emptyStreamingPatch(true));
+        },
+      ), () => {
+        _setStreamState(conversationId, { progress: "Reconnecting" });
+      }, controller.signal);
     } catch {
       if (!controller.signal.aborted) {
         _setStreamState(conversationId, {
@@ -879,10 +889,22 @@ export const useChatStore = defineStore("chat", () => {
       _settleRegeneration(conversationId);
     }
     // Tell the backend to stop the running agent task, not just the local reader.
-    void chatApi
-      .cancelStream(conversationId)
+    void _stopOnServer(conversationId)
       .then(() => (regenerating ? _syncReply(conversationId, regenerating.id) : undefined))
       .catch(() => {});
+  }
+
+  /** Stop the turn; while the server restarts, ask again, or it would go on with the turn. */
+  async function _stopOnServer(conversationId: string): Promise<void> {
+    await followStream(async () => {
+      if (!userCancelledConvIds.has(conversationId)) return;
+      try {
+        await chatApi.cancelStream(conversationId);
+      } catch (error) {
+        const status = _getHttpStatus(error);
+        throw status === null || isProxyFailure(status) ? new StreamLostError() : error;
+      }
+    }, () => {}, new AbortController().signal);
   }
 
   /** Take a reply's stored copy, after a stopped regenerate saved what it had written. */

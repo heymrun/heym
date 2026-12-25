@@ -98,6 +98,7 @@ from app.models.schemas import AppVersionResponse
 from app.observability.tracing import setup_tracing, shutdown_tracing
 from app.services.app_loop import set_app_loop
 from app.services.chat_stream_bus import chat_stream_bus
+from app.services.chat_turn_recovery import chat_turn_recovery_service, settle_unknown_turns
 from app.services.clickhouse_pool import close_all_clients as close_clickhouse_clients
 from app.services.clickhouse_pool import warm_up_pools as warm_up_clickhouse_pools
 from app.services.cluster import registry as cluster_registry
@@ -221,11 +222,7 @@ async def lifespan(app: FastAPI):
     # Before anything that reads credentials; it never waits for the first sync.
     await k8s_credentials_lifecycle.start()
 
-    async with async_session_maker() as _startup_db:
-        await _startup_db.execute(
-            sa.text("UPDATE dashboard_conversations SET is_running = false WHERE is_running = true")
-        )
-        await _startup_db.commit()
+    await settle_unknown_turns()
 
     await _reinstall_plugin_dependencies()
 
@@ -250,6 +247,7 @@ async def lifespan(app: FastAPI):
     await active_execution_registry.start()
     await execution_cancel_listener.start()
     await chat_stream_bus.start()
+    await chat_turn_recovery_service.start()
     await heartbeat_service.start()
     await run_result_bus.start()
     await run_queue_worker.start()
@@ -282,6 +280,7 @@ async def lifespan(app: FastAPI):
     sandbox_janitor = asyncio.create_task(run_janitor())
     chat_workspace_sweeper = asyncio.create_task(run_idle_sweeper())
     yield
+    await chat_turn_recovery_service.stop()
     sandbox_janitor.cancel()
     chat_workspace_sweeper.cancel()
     shutdown_tracing()

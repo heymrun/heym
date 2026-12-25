@@ -90,6 +90,15 @@ class CleanupProposal:
         for item in items:
             self.items[item.id] = item
 
+    @classmethod
+    def from_state(cls, state: Mapping[str, Any]) -> CleanupProposal:
+        """A proposal read back from `dataclasses.asdict`."""
+        items = {
+            item_id: CleanupItem(item["id"], item["name"], tuple(item["details"]))
+            for item_id, item in state["items"].items()
+        }
+        return cls(state["tool"], state["question"], state["suggested"], items)
+
     def labels(self) -> list[str]:
         """One option per item; items that would read the same also show their id."""
         plain = [item.label() for item in self.items.values()]

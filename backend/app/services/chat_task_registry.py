@@ -129,6 +129,33 @@ async def finish(conv_id: str) -> None:
         await session.commit()
 
 
+async def stored_events(conv_id: str) -> list[str]:
+    """The events of the conversation's current stream, oldest first."""
+    async with async_session_maker() as session:
+        result = await session.execute(
+            sa.text(
+                "SELECT payload FROM chat_stream_events "
+                "WHERE conversation_id = CAST(:cid AS uuid) AND NOT is_done ORDER BY sequence"
+            ),
+            {"cid": conv_id},
+        )
+        return list(result.scalars())
+
+
+async def drop_finished_events(conv_id: str) -> None:
+    """Remove streams that ended before the current one, whose process died before it did."""
+    async with async_session_maker() as session:
+        await session.execute(
+            sa.text(
+                "DELETE FROM chat_stream_events WHERE conversation_id = CAST(:cid AS uuid) "
+                "AND sequence <= (SELECT max(sequence) FROM chat_stream_events "
+                "                 WHERE conversation_id = CAST(:cid AS uuid) AND is_done)"
+            ),
+            {"cid": conv_id},
+        )
+        await session.commit()
+
+
 async def subscriber_count(conv_id: str) -> int:
     """Not tracked across workers under the Postgres-backed registry.
 

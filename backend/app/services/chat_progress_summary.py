@@ -16,6 +16,7 @@ from fastapi import HTTPException, status
 
 from app.db.models import Credential
 from app.services.chat_instructions_draft import clean_draft
+from app.services.chat_steps import INTERNAL_STEPS
 from app.services.chat_title import strip_reasoning, visible_text
 from app.services.encryption import decrypt_config
 from app.services.llm_provider import is_reasoning_model
@@ -32,7 +33,6 @@ EMPTY_SUMMARY = "The model answered without a summary. Try again or pick another
 _MESSAGE_CHARS = 3_000
 _CONVERSATION_CHARS = 90_000
 _CUT = "\n[...]\n"
-_SKIPPED_STEPS = frozenset({"_context_compression"})
 
 SYSTEM_PROMPT = "\n".join(
     [
@@ -95,7 +95,7 @@ def _steps(message: StoredMessage) -> list[str]:
     lines: list[str] = []
     for call in message.tool_calls or []:
         name = str(call.get("name") or "")
-        if not name or name in _SKIPPED_STEPS:
+        if not name or name in INTERNAL_STEPS:
             continue
         outcome = str(call.get("response_summary") or call.get("status") or "").strip()
         lines.append(f"- {name}: {outcome[:200]}")

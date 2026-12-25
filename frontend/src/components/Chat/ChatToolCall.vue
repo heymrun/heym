@@ -3,6 +3,7 @@ import { ref } from "vue";
 import { Ban, Check, ChevronDown, ChevronRight, Clock3, Loader2, TriangleAlert, Zap } from "lucide-vue-next";
 
 import type { ToolCall } from "@/types/chat";
+import { RESTART_STEP } from "@/lib/chatLive";
 
 interface Props {
   toolCall: ToolCall;
@@ -33,7 +34,15 @@ function prettyArgs(args: Record<string, unknown>): string {
 </script>
 
 <template>
+  <p
+    v-if="toolCall.name === RESTART_STEP"
+    class="my-2 flex items-center gap-3 text-center text-xs text-muted-foreground before:h-px before:min-w-4 before:flex-1 before:bg-muted-foreground/30 after:h-px after:min-w-4 after:flex-1 after:bg-muted-foreground/30"
+    data-testid="chat-restart-line"
+  >
+    {{ toolCall.label }}
+  </p>
   <div
+    v-else
     class="chat-tool-call rounded-lg border text-xs"
     :class="{
       'border-border/40 bg-muted/40': toolCall.status === 'running' || toolCall.status === 'success' || toolCall.status === 'cancelled' || toolCall.status === 'pending',

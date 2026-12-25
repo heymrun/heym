@@ -4,13 +4,30 @@ import { applyBrowserEvent } from "@/lib/chatBrowser";
 
 /** What a running chat turn shows before its answer: the text being written and a progress line. */
 export interface ChatLiveState {
+  content: string;
   draft: string;
   draftRound: number;
   progress: string | null;
   toolCalls: ToolCall[];
 }
 
-/** The live state after one `draft`, `progress`, `tool_progress` or browser event. */
+/** The step a reply keeps where a restart of the server cut it off (`chat_steps.py`). */
+export const RESTART_STEP = "_restart_recovery";
+export const RESTART_LABEL = "Recovered after a restart, continuing from here";
+
+/** The steps so far with the restart after them; what was running did not get its result. */
+function afterRestart(toolCalls: ToolCall[]): ToolCall[] {
+  const steps = toolCalls.map((call): ToolCall =>
+    call.status === "running"
+      ? { ...call, status: "cancelled", response_summary: "Interrupted by a restart", progress: undefined }
+      : call,
+  );
+  if (steps.at(-1)?.name === RESTART_STEP) return steps;
+  const id = `rst_${steps.length}`;
+  return [...steps, { id, name: RESTART_STEP, label: RESTART_LABEL, args: {}, status: "success" }];
+}
+
+/** The live state after one `draft`, `progress`, `tool_progress`, `recovered` or browser event. */
 export function applyChatLiveEvent<T extends ChatLiveState>(state: T, event: ChatLiveEvent): T {
   if (event.type === "draft") {
     // Each model round writes a new draft; text from an earlier round was its narration.
@@ -19,6 +36,9 @@ export function applyChatLiveEvent<T extends ChatLiveState>(state: T, event: Cha
   }
   if (event.type === "progress") {
     return { ...state, progress: event.message || null };
+  }
+  if (event.type === "recovered") {
+    return { ...state, content: "", draft: "", progress: null, toolCalls: afterRestart(state.toolCalls) };
   }
   if (event.type !== "tool_progress") {
     return { ...state, toolCalls: applyBrowserEvent(state.toolCalls, event) };

@@ -14,6 +14,7 @@ import json
 import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
+from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
@@ -616,6 +617,15 @@ class ChatCleanupTools:
         for workflow_id, count in people.all():
             shares[workflow_id].append(f"{count} {'person' if count == 1 else 'people'}")
         return shares
+
+    def state(self) -> list[dict[str, Any]]:
+        """The proposals as JSON, so the closing question survives a restart."""
+        return [asdict(proposal) for proposal in self.proposals.values()]
+
+    def restore(self, state: Sequence[dict[str, Any]]) -> None:
+        for saved in state:
+            proposal = CleanupProposal.from_state(saved)
+            self.proposals[proposal.tool] = proposal
 
     async def closing_question(self, reply_text: str) -> str:
         """The question Heym adds at the end of the reply, or an empty string.
