@@ -24,6 +24,7 @@ import type {
   TeamSharedEntities,
 } from "@/types/team";
 
+import { buildTeamUpdatePayload } from "@/components/Teams/teamUpdatePayload";
 import Button from "@/components/ui/Button.vue";
 import Card from "@/components/ui/Card.vue";
 import Dialog from "@/components/ui/Dialog.vue";
@@ -149,14 +150,18 @@ function openEditDialog(): void {
 }
 
 async function saveEdit(): Promise<void> {
-  if (!selectedTeam.value) return;
+  if (!selectedTeam.value || !editTeamName.value.trim()) return;
   editing.value = true;
   editError.value = "";
   try {
-    const updated = await teamsApi.update(selectedTeam.value.id, {
-      name: editTeamName.value.trim(),
-      description: editTeamDescription.value.trim() || null,
-    });
+    const updated = await teamsApi.update(
+      selectedTeam.value.id,
+      buildTeamUpdatePayload(
+        selectedTeam.value.description,
+        editTeamName.value,
+        editTeamDescription.value,
+      ),
+    );
     selectedTeam.value = {
       ...selectedTeam.value,
       name: updated.name,
@@ -474,7 +479,7 @@ function hasAnySharedEntities(entities: TeamSharedEntities | null): boolean {
               Cancel
             </Button>
             <Button
-              :disabled="editing"
+              :disabled="!editTeamName.trim() || editing"
               @click="saveEdit"
             >
               Save

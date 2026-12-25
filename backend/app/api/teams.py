@@ -389,7 +389,7 @@ async def update_team(
 
     if data.name is not None:
         team.name = data.name
-    if data.description is not None:
+    if "description" in data.model_fields_set:
         team.description = data.description
 
     await db.commit()
