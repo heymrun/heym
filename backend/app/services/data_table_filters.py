@@ -2,6 +2,8 @@
 
 from decimal import Decimal
 
+from app.db.json_codec import replace_lone_surrogates
+
 # Text PostgreSQL can cast to NUMERIC; a blank or non-numeric cell compares as NULL instead.
 _NUMBER_PATTERN = r"^\s*[-+]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?\s*$"
 
@@ -62,7 +64,7 @@ def build_data_table_filter_clauses(filter_dict: dict, columns: list) -> list:
                 return value
             if is_boolean and isinstance(value, bool):
                 return "true" if value else "false"
-            return str(value)
+            return replace_lone_surrogates(str(value))
 
         # Cast only text that is a number: one blank cell would otherwise fail the whole query.
         number_field = case((field.op("~")(_NUMBER_PATTERN), cast(field, Numeric)))
@@ -91,7 +93,12 @@ def build_data_table_filter_clauses(filter_dict: dict, columns: list) -> list:
                         clauses.append(left <= right)
                 elif op == "$contains":
                     target = field if is_json else cast(field, String)
-                    text = str(raw_value).replace("/", "//").replace("%", "/%").replace("_", "/_")
+                    text = (
+                        _coerce(str(raw_value))
+                        .replace("/", "//")
+                        .replace("%", "/%")
+                        .replace("_", "/_")
+                    )
                     clauses.append(target.ilike(f"%{text}%", escape="/"))
                 elif op == "$in" and isinstance(raw_value, list):
                     in_clause = field.in_([_coerce(v) for v in raw_value if v is not None])

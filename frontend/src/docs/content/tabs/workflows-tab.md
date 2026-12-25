@@ -105,6 +105,8 @@ badge is hidden on mobile screens.
 
 Use the workflow search field beside **Status**, or press **Ctrl+F** (or **Cmd+F**), to filter workflows by title or description, or folders by name. Matching workflows inside folders are shown with their folder branches expanded, and a folder whose name matches is shown with everything inside it. Press **Escape** to clear the search.
 
+**Only mine**, beside the search field, hides the workflows other people own, with or without a search. It appears when your list has workflows from others, such as shared ones or, for instance administrators, the **Heym Users** folder.
+
 ## Folders
 
 - Organize workflows into [folders and sub-folders](../reference/workflow-organization.md)

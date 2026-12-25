@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.api.download_headers import attachment_disposition
+from app.db.json_codec import replace_lone_surrogates
 from app.db.models import (
     LLM_CREDENTIAL_TYPES,
     DataTable,
@@ -443,7 +444,7 @@ def _normalize_unique_value(value: Any, col_type: str = "string") -> str:
             if number == number.to_integral_value():
                 return str(int(number))
             return format(number.normalize(), "f")
-    return str(value)
+    return replace_lone_surrogates(str(value))
 
 
 def _prepare_unique_checks(

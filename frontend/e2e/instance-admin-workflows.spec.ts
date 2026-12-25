@@ -5,6 +5,7 @@ import { E2E_ADMIN } from "./auth-fixtures";
 import {
   acceptNextDialog,
   createWorkflow,
+  deleteWorkflow,
   E2E_USER,
   expectOk,
   prepareAuthenticatedPage,
@@ -171,5 +172,62 @@ test("admin trigger controls appear only when the workflow contains a Cron node"
     for (const workflow of [cronWorkflow, ...workflows]) {
       await page.request.delete(`/api/workflows/${workflow.id}`);
     }
+  }
+});
+
+test("Only mine leaves the admin's own workflows in the list and in the search", async ({ page }) => {
+  await prepareAuthenticatedPage(page);
+  const stamp = Date.now();
+  const nodes = [{ id: "n1", type: "textInput", position: { x: 0, y: 0 }, data: { label: "start" } }];
+  const theirs = await createWorkflow(page, `Owner filter theirs ${stamp}`, nodes);
+  const filed = await createWorkflow(page, `Owner filter filed ${stamp}`, nodes);
+  // Only a shared workflow can be filed into the admin's own folder.
+  await expectOk(await page.request.post(`/api/workflows/${filed.id}/shares`, { data: { email: E2E_ADMIN.email } }));
+
+  await signInAsAdmin(page);
+  const mine = await createWorkflow(page, `Owner filter mine ${stamp}`, nodes);
+  const folderIds: string[] = [];
+  for (const name of ["Their work", "Empty"]) {
+    const response = await page.request.post("/api/folders", { data: { name: `${name} ${stamp}` } });
+    await expectOk(response);
+    folderIds.push((await response.json()).id);
+  }
+  const [theirWorkFolder, emptyFolder] = folderIds;
+
+  try {
+    // Folder contents do not say who owns a workflow, so a filed one is the case to watch.
+    await expectOk(await page.request.put(`/api/folders/${theirWorkFolder}/workflows/${filed.id}`));
+
+    await page.goto("/");
+    const chip = page.getByTestId("workflow-owner-filter");
+    const everyone = page.getByTestId("workflow-folder-header-heym-users");
+    await expect(everyone).toBeVisible();
+    await expect(chip).toHaveAttribute("aria-pressed", "false");
+
+    await chip.click();
+    await expect(chip).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId(`workflow-card-${mine.id}`)).toBeVisible();
+    await expect(everyone).toBeHidden();
+    await expect(page.getByTestId(`workflow-folder-header-${theirWorkFolder}`)).toBeHidden();
+    await expect(page.getByTestId(`workflow-folder-header-${emptyFolder}`)).toBeVisible();
+
+    await chip.click();
+    await page.keyboard.press("ControlOrMeta+f");
+    await page.keyboard.type("Owner filter");
+    await expect(page.getByTestId(`workflow-card-${theirs.id}`)).toBeVisible();
+    await expect(page.getByTestId(`workflow-card-${filed.id}`)).toBeVisible();
+
+    // The click keeps the focus in the search field, so the query can go on.
+    await chip.click();
+    await expect(page.getByTestId(`workflow-card-${theirs.id}`)).toBeHidden();
+    await expect(page.getByTestId(`workflow-card-${filed.id}`)).toBeHidden();
+    await page.keyboard.type(` theirs ${stamp}`);
+    await expect(page.getByText("No workflows found")).toBeVisible();
+
+    await page.getByRole("button", { name: "Show everyone's workflows" }).click();
+    await expect(page.getByTestId(`workflow-card-${theirs.id}`)).toBeVisible();
+  } finally {
+    for (const folderId of folderIds) await page.request.delete(`/api/folders/${folderId}`);
+    for (const workflow of [mine, theirs, filed]) await deleteWorkflow(page, workflow.id);
   }
 });

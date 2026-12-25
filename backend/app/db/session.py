@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import settings
+from app.db.json_codec import dump_json, load_json
 
 
 def _application_name() -> str:
@@ -21,6 +22,8 @@ engine = create_async_engine(
     pool_pre_ping=True,
     pool_size=settings.db_pool_size,
     max_overflow=settings.db_max_overflow,
+    json_serializer=dump_json,
+    json_deserializer=load_json,
     connect_args={"server_settings": {"application_name": _application_name()}},
 )
 
@@ -57,6 +60,8 @@ sync_engine = create_engine(
     pool_pre_ping=True,
     pool_size=settings.db_sync_pool_size,
     max_overflow=settings.db_sync_max_overflow,
+    json_serializer=dump_json,
+    json_deserializer=load_json,
     connect_args={"application_name": _application_name()},
 )
 
