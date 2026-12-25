@@ -88,13 +88,18 @@ The **Disable password sign-in** switch stays unavailable until three things are
 
 When it is on, password authentication is refused on all three surfaces that mint or accept one: the login form, **registration**, and the MCP OAuth consent page. Registration counts because it issues a password; leaving it open would make the setting bypassable by anyone who can reach `/register`.
 
-Accounts listed in `HEYM_ADMIN_EMAILS` are exempt from all three. Whoever can edit the environment file can already recover the instance, so this guarantee lives in code rather than in an operator's memory.
+Accounts listed in `HEYM_ADMIN_EMAILS` can still sign in with a password on the login form and the MCP OAuth consent page. Whoever can edit the environment file can already recover the instance, so this guarantee lives in code rather than in an operator's memory. Registration has no exception: an address on that list can never be registered there.
 
 ### Why the third condition exists
 
 An administrator whose Heym account was created *through* SSO has no password at all. The exemption would let them past the gate, but there is nothing for them to sign in with — so the instance would have no way back if the provider went down. Heym refuses to enter that state and says so.
 
-If you hit that message, sign in through SSO and register a password account on one of your admin addresses (registration is still open to admin addresses for exactly this reason), or add an address that already has a password to `HEYM_ADMIN_EMAILS`.
+If you hit that message, add the address of an account that already has a password to `HEYM_ADMIN_EMAILS`. An account created through SSO cannot add a password later. If no account has one, create it first:
+
+1. Set `ALLOW_REGISTER=true` and register an account with an address that is **not** in `HEYM_ADMIN_EMAILS`.
+2. Add that address to `HEYM_ADMIN_EMAILS`, and set `ALLOW_REGISTER` back to `false`.
+
+Recreate the backend container after each change, with `docker compose up -d` on Docker Compose. A plain restart keeps the old values.
 
 ### Recovering when the provider is down
 

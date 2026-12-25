@@ -263,6 +263,8 @@ Open **http://localhost:4017** to create your account and start building. `run.s
 
 Heym runs on your infrastructure with **PostgreSQL as its core database**. The standard Compose setup includes PostgreSQL, the backend, and the frontend, with local volumes for persistent files. RabbitMQ and Redis are integrations you connect when a workflow needs them. RAG can use the built-in PostgreSQL/pgvector backend or an external Qdrant server; S3 is available through its integration node.
 
+**Setting up a production server for the first time?** Follow [PRODUCTION-SETUP.md](PRODUCTION-SETUP.md) from the first configuration to a signed-in administrator, backups and troubleshooting.
+
 ### Docker Compose
 
 Use Docker Compose and Python 3 for production deployment:
