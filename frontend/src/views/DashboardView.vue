@@ -69,6 +69,7 @@ import Label from "@/components/ui/Label.vue";
 import Textarea from "@/components/ui/Textarea.vue";
 import VectorStoresPanel from "@/components/VectorStores/VectorStoresPanel.vue";
 import WorkflowListRow from "@/components/Workflows/WorkflowListRow.vue";
+import WorkflowOwnerFilter from "@/components/Workflows/WorkflowOwnerFilter.vue";
 import WorkflowPreviewPanel from "@/components/Workflows/WorkflowPreviewPanel.vue";
 import WorkflowStatusFilter from "@/components/Workflows/WorkflowStatusFilter.vue";
 import { useDialogStackLayer } from "@/composables/useDialogStack";
@@ -235,6 +236,7 @@ function onDataTableNavigate(id: string | null): void {
 const workflows = ref<WorkflowListItem[]>([]);
 const selectedWorkflowId = ref<string | null>(null);
 const statusFilter = ref<WorkflowStatusFilterValue>("all");
+const onlyMine = ref(false);
 const isPreviewSheetOpen = ref(false);
 /** Below the desktop split, Run stays in the sheet: inputs when the workflow has them, otherwise the live result. */
 const previewSheetShowsRun = ref(false);
@@ -453,9 +455,23 @@ function matchesFolderSearch(folder: FolderTree, normalizedQuery: string): boole
   return `${folder.name} ${folder.description ?? ""}`.toLowerCase().includes(normalizedQuery);
 }
 
+/** Folder contents carry no `is_owner`, so ownership is always read from the workflow list. */
+const ownWorkflowIds = computed<Set<string>>(() => {
+  return new Set(
+    workflows.value.filter((workflow) => workflow.is_owner !== false).map((workflow) => workflow.id),
+  );
+});
+
+const hasOthersWorkflows = computed((): boolean => ownWorkflowIds.value.size < workflows.value.length);
+
+function matchesOwnerFilter(workflowId: string): boolean {
+  return !onlyMine.value || ownWorkflowIds.value.has(workflowId);
+}
+
 /**
  * Prunes folders with no visible workflow so a filter never leaves empty shells behind.
- * A folder whose own name matches the search stays with everything inside it; only the status filter still applies.
+ * A folder whose own name matches the search stays with everything inside it; only the status and owner filters still apply.
+ * Without a search or status, "Only mine" keeps the folders that were empty to begin with.
  */
 function filterFolderTree(folders: FolderTree[], insideMatchedFolder = false): FolderTree[] {
   return folders.flatMap((folder): FolderTree[] => {
@@ -463,9 +479,17 @@ function filterFolderTree(folders: FolderTree[], insideMatchedFolder = false): F
       insideMatchedFolder || matchesFolderSearch(folder, normalizedWorkflowSearchQuery.value);
     const children = filterFolderTree(folder.children, showAllContents);
     const folderWorkflows = folder.workflows.filter((workflow) =>
-      showAllContents ? matchesStatusFilter(workflow) : isWorkflowVisible(workflow),
+      showAllContents
+        ? matchesStatusFilter(workflow) && matchesOwnerFilter(workflow.id)
+        : isWorkflowVisible(workflow),
     );
-    const keepWhenEmpty = showAllContents && statusFilter.value === "all";
+    const nothingHidden =
+      children.length === folder.children.length &&
+      folderWorkflows.length === folder.workflows.length;
+    const keepWhenEmpty =
+      nothingHidden &&
+      statusFilter.value === "all" &&
+      (showAllContents || !isWorkflowSearchActive.value);
 
     if (children.length === 0 && folderWorkflows.length === 0 && !keepWhenEmpty) {
       return [];
@@ -514,15 +538,17 @@ function matchesStatusFilter(workflow: WorkflowListItem): boolean {
 function isWorkflowVisible(workflow: WorkflowListItem): boolean {
   return (
     matchesWorkflowSearch(workflow, normalizedWorkflowSearchQuery.value) &&
-    matchesStatusFilter(workflow)
+    matchesStatusFilter(workflow) &&
+    matchesOwnerFilter(workflow.id)
   );
 }
 
 const workflowStatusCounts = computed<Partial<Record<WorkflowStatusFilterValue, number>>>(() => {
+  const countedWorkflows = workflows.value.filter((workflow) => matchesOwnerFilter(workflow.id));
   const counts: Partial<Record<WorkflowStatusFilterValue, number>> = {
-    all: workflows.value.length,
+    all: countedWorkflows.length,
   };
-  for (const workflow of workflows.value) {
+  for (const workflow of countedWorkflows) {
     const status: WorkflowRowStatus = statusFor(workflow);
     counts[status] = (counts[status] ?? 0) + 1;
   }
@@ -653,7 +679,7 @@ function openSelectedWorkflowFromStep(nodeId: string): void {
   void router.push({ name: "editor", params: { id: workflowId }, query: { node: nodeId } });
 }
 
-/** True when search or the status filter leaves the whole listing empty. */
+/** True when search or a filter leaves the whole listing empty. */
 const hasNoVisibleWorkflows = computed((): boolean => {
   if (workflows.value.length === 0) return false;
   return !workflows.value.some(isWorkflowVisible) && displayedFolderTree.value.length === 0;
@@ -665,12 +691,11 @@ const isWorkflowFilterActive = computed((): boolean => {
 });
 
 const displayedFolderTree = computed<FolderTree[]>(() => {
-  const real = isWorkflowFilterActive.value
-    ? filterFolderTree(folderStore.folderTree)
-    : folderStore.folderTree;
+  const isPruned = isWorkflowFilterActive.value || onlyMine.value;
+  const real = isPruned ? filterFolderTree(folderStore.folderTree) : folderStore.folderTree;
   const virtual = heymUsersFolder.value;
   if (!virtual) return real;
-  const virtualTree = isWorkflowFilterActive.value ? filterFolderTree([virtual]) : [virtual];
+  const virtualTree = isPruned ? filterFolderTree([virtual]) : [virtual];
   return [...real, ...virtualTree];
 });
 
@@ -684,7 +709,7 @@ const workflowSearchExpandedFolderIds = computed<Set<string>>(() => {
 
 const workflowSearchMatchCount = computed((): number => {
   if (!isWorkflowSearchActive.value) {
-    return workflows.value.length;
+    return workflows.value.filter((workflow) => matchesOwnerFilter(workflow.id)).length;
   }
 
   const matchedIds = new Set<string>(
@@ -698,11 +723,11 @@ const workflowSearchMatchCount = computed((): number => {
     false,
     matchedIds,
   );
-  return matchedIds.size;
+  return [...matchedIds].filter(matchesOwnerFilter).length;
 });
 
 const workflowCountLabel = computed((): string => {
-  if (!isWorkflowSearchActive.value) {
+  if (!isWorkflowSearchActive.value && !onlyMine.value) {
     return String(workflows.value.length);
   }
 
@@ -1905,7 +1930,7 @@ async function restoreFromTrash(workflowId: string, event: Event): Promise<void>
             />
 
             <div class="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
-              <div>
+              <div class="sm:flex-1">
                 <div class="flex items-center gap-3">
                   <h2 class="text-xl md:text-2xl font-bold tracking-tight">
                     Workflows
@@ -1942,7 +1967,7 @@ async function restoreFromTrash(workflowId: string, event: Event): Promise<void>
                   <span class="sm:hidden"> · Long press for move/delete</span>
                 </p>
               </div>
-              <div class="flex flex-wrap items-center justify-end gap-x-1.5 gap-y-2 sm:flex-nowrap sm:gap-y-1.5">
+              <div class="flex flex-wrap items-center justify-end gap-x-1.5 gap-y-2 sm:gap-y-1.5 lg:min-w-0 lg:flex-nowrap">
                 <Button
                   v-if="chatComposerDismissed"
                   variant="ghost"
@@ -1956,7 +1981,7 @@ async function restoreFromTrash(workflowId: string, event: Event): Promise<void>
                 </Button>
                 <div
                   v-if="!loading && (workflows.length > 0 || folderStore.folderTree.length > 0)"
-                  class="relative order-2 min-w-[9rem] flex-1 sm:order-none sm:w-72 sm:min-w-[220px] sm:flex-none md:w-80"
+                  class="relative order-2 min-w-[9rem] flex-1 sm:order-none sm:w-72 sm:min-w-[220px] sm:flex-initial md:w-80"
                 >
                   <Search class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                   <input
@@ -1981,8 +2006,12 @@ async function restoreFromTrash(workflowId: string, event: Event): Promise<void>
                 </div>
                 <div
                   v-if="!loading && workflows.length > 0"
-                  class="order-1 sm:order-none"
+                  class="order-1 flex items-center gap-1.5 sm:order-none"
                 >
+                  <WorkflowOwnerFilter
+                    v-if="hasOthersWorkflows"
+                    v-model="onlyMine"
+                  />
                   <WorkflowStatusFilter
                     v-model="statusFilter"
                     :counts="workflowStatusCounts"
@@ -2118,6 +2147,15 @@ async function restoreFromTrash(workflowId: string, event: Event): Promise<void>
                     @click="statusFilter = 'all'"
                   >
                     Clear status filter
+                  </Button>
+                  <Button
+                    v-if="onlyMine && hasOthersWorkflows"
+                    variant="ghost"
+                    size="sm"
+                    class="mt-3"
+                    @click="onlyMine = false"
+                  >
+                    Show everyone's workflows
                   </Button>
                 </div>
 
