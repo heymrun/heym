@@ -97,4 +97,58 @@ describe("useChatFollow", () => {
     await chat.follow();
     expect(list.scrollTop).toBe(400);
   });
+
+  it("stays where the reader left it and marks the arrow when messages arrived", async () => {
+    const { list, chat, content } = await setup(false);
+    await chat.open();
+
+    chat.hold();
+    list.scrollHeight = 900;
+    notifyResize(content);
+    await chat.follow();
+    expect(list.scrollTop).toBe(400);
+    expect(chat.fresh.value).toBe(false);
+
+    await chat.release(true);
+    await chat.follow();
+    expect(list.scrollTop).toBe(400);
+    expect([chat.away.value, chat.fresh.value]).toEqual([true, true]);
+
+    list.scrollTop = 700;
+    chat.onScroll();
+    expect([chat.away.value, chat.fresh.value]).toEqual([false, false]);
+    list.scrollHeight = 1000;
+    await chat.follow();
+    expect(list.scrollTop).toBe(800);
+  });
+
+  it("follows a reply again when nothing else arrived, but not for a reader who scrolled up", async () => {
+    const { list, chat } = await setup(false);
+    await chat.open();
+    chat.hold();
+    list.scrollHeight = 900;
+    await chat.release(false);
+    expect(list.scrollTop).toBe(700);
+
+    list.scrollTop = 300;
+    chat.onScroll();
+    chat.hold();
+    await chat.release(false);
+    expect(list.scrollTop).toBe(300);
+    expect([chat.away.value, chat.fresh.value]).toEqual([true, false]);
+  });
+
+  it("shows a message sent before the reload answered instead of holding the list", async () => {
+    const { list, chat } = await setup(false);
+    await chat.open();
+    chat.hold();
+    list.scrollHeight = 900;
+    await chat.follow(true);
+    expect(list.scrollTop).toBe(700);
+
+    list.scrollHeight = 1000;
+    await chat.release(true);
+    expect(list.scrollTop).toBe(800);
+    expect(chat.fresh.value).toBe(false);
+  });
 });
