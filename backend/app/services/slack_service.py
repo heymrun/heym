@@ -39,6 +39,7 @@ _USER_MENTION = re.compile(r"^<@([UW][A-Z0-9]+)(?:\|[^>]*)?>$")
 _CHANNEL_MENTION = re.compile(r"^<#([CG][A-Z0-9]+)(?:\|[^>]*)?>$")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _FIELD_NAME = re.compile(r"[^a-z0-9_]+")
+_EMOJI = re.compile(r"^:?([\w+'-]+(?:::skin-tone-[2-6])?):?$")
 
 OUTCOME_STYLES: dict[str, tuple[str, str]] = {
     "success": (":white_check_mark:", "#16a34a"),
@@ -636,6 +637,19 @@ def message_output(body: dict, text: str) -> dict:
         "threadTs": str(message.get("thread_ts") or ts),
         "text": text,
     }
+
+
+def message_icon(value: str) -> dict[str, str]:
+    """The icon argument of a message: an image address or an emoji such as `:robot_face:`."""
+    text = value.strip()
+    if text.startswith(("https://", "http://")):
+        return {"icon_url": text}
+    emoji = _EMOJI.match(text)
+    if emoji:
+        return {"icon_emoji": f":{emoji.group(1)}:"}
+    raise SlackApiError(
+        "The Send as logo must be an image address (https://…) or an emoji such as :robot_face:"
+    )
 
 
 def post_message(token: str, channel: str, text: str, *, thread_ts: str = "", **extra: Any) -> dict:

@@ -227,6 +227,7 @@ In workflow expressions:
   - `credentialId`: UUID of a `slack_trigger` credential, or a `slack_bot` credential that has a signing secret
   - `slackEventScope` (optional, default `"all"`): `"all"` (every event) | `"messages"` (a person's message in a channel or DM; no duplicate for mentions) | `"directMessages"` (DMs to the bot, `channel_type` `im`) | `"mentions"` (`app_mention`) | `"channel"` (messages in `slackEventChannel`)
   - `slackEventChannel`: channel id (`C…`) for `slackEventScope: "channel"`
+  - `slackMentionChannels` (optional, `slackEventScope: "mentions"`): the only channels a mention starts a run in, comma-separated ids or names, e.g. `"C0123ABCD, #support"`; empty means every channel. Prefer ids: names need a `slack_bot` credential.
   - `slackEventFilesOnly` (bool, optional): only messages that carry files start a run; follow it with a `slack` node `downloadFile` (`slackFile: "$slackEvent.event"`) to save them to Drive
 - **Request URL**: `<Heym URL>/api/slack/events/<credentialId>` is one URL per Slack app that starts every Slack Trigger on that credential, each filtered by its own scope; `/api/slack/webhook/<node id>` starts only that node. With a `slack_bot` credential the bot's own posts, uploads and edits never start a run.
 - **Output fields available downstream**:
@@ -1948,6 +1949,7 @@ Notes:
   - `slackThreadTs`: thread to post in (`replyInThread` requires it; optional for `sendMessage`, `sendForm`, `sendButtons`, `requestApproval`, `postOutcome`, `getMessages`), e.g. `$announce.threadTs`
   - `slackMessageTs`: message to change for `updateMessage`, `addReaction`, `deleteMessage`, e.g. `$announce.ts`
   - `slackBroadcast` (bool, `replyInThread`): also show the reply in the channel
+  - `slackSendAs` (bool, optional; `sendMessage`, `sendDirectMessage`, `replyInThread`, `postOutcome`): post with another name and logo than the app's: `slackSenderName` (e.g. `"Support Desk"`) and `slackSenderIcon` (a public image URL or an emoji such as `:robot_face:`). Both are optional and support expressions; an empty one keeps the app's own. The app needs the `chat:write.customize` scope.
   - `slackButtons` (`sendButtons`): up to 5 `{"label": "Retry", "value": "retry", "style": "primary"|"danger"|""}`
   - `slackFormTitle`, `slackSubmitLabel`, `slackFormFields` (`sendForm`): up to 10 `{"label": "Amount", "name": "amount", "type": "text"|"multiline"|"number"|"email"|"date"|"select", "required": true, "options": ["a", "b"]}`
   - `slackAllowedUsers` (`requestApproval`, `sendButtons`, `sendForm`): optional user ids or emails (comma-separated, an expression, or a list); empty lets anyone in the channel answer, and an expression resolving to no one fails the step
@@ -1967,7 +1969,7 @@ Notes:
   - `downloadFile`: saves the files to Heym Drive and outputs `$label.files` (list of `{id, slack_file_id, filename, mime_type, size_bytes, download_url}`), `$label.file_ids` (Drive ids), `$label.count`, the message's `$label.text`, `$label.channel`, `$label.ts`, `$label.user`, and the first file's fields at the top (`$label.id`, `$label.filename`). Put `$label.file_ids` in an agent's `userMessage` and the agent opens the files with file analysis; also usable directly in `sendEmail` / `gmailSend` / `outlookSend` `attachments`, as a Code node's `codeFiles`, or a Converter's file.
   - `sendFile`: `$label.channel`, `$label.threadTs`, `$label.files` (list of `{slack_file_id, title, id}`), `$label.count`. Slack does not return the message ts for an upload.
 - **Branch after an answer** with a condition or switch on `$label.approval` or `$label.choice.value`.
-- **Interactivity**: approvals, buttons and forms need the Slack app's Interactivity Request URL set to `<Heym URL>/api/slack/interactions/<credentialId>` and the signing secret on the `slack_bot` credential. Bot scopes: `chat:write`, `chat:write.public`, `im:write`, `users:read`, `users:read.email`, `channels:read`, `groups:read`, `channels:history`, `groups:history`, `im:history`, `app_mentions:read`, `reactions:write`, `files:read` (`downloadFile`), `files:write` (`sendFile`).
+- **Interactivity**: approvals, buttons and forms need the Slack app's Interactivity Request URL set to `<Heym URL>/api/slack/interactions/<credentialId>` and the signing secret on the `slack_bot` credential. Bot scopes: `chat:write`, `chat:write.customize` (`slackSendAs`), `chat:write.public`, `im:write`, `users:read`, `users:read.email`, `channels:read`, `groups:read`, `channels:history`, `groups:history`, `im:history`, `app_mentions:read`, `reactions:write`, `files:read` (`downloadFile`), `files:write` (`sendFile`).
 
 **Example: request approval, then close the loop in the same thread**
 ```json

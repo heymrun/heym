@@ -4821,6 +4821,19 @@ export const gmailApi = {
   },
 };
 
+// ---------- Slack pickers (Slack Trigger form) ----------
+
+import type { SlackChannel } from "@/types/slack";
+
+export const slackApi = {
+  listChannels: async (credentialId: string): Promise<SlackChannel[]> => {
+    const response = await api.get<{ channels: SlackChannel[] }>(
+      `/slack/bot/${credentialId}/channels`,
+    );
+    return response.data.channels;
+  },
+};
+
 // ---------- Outlook pickers (Outlook Trigger form) ----------
 
 import type { OutlookAddress, OutlookFolder } from "@/types/outlook";

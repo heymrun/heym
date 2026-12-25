@@ -6,6 +6,7 @@ import Input from "@/components/ui/Input.vue";
 import Label from "@/components/ui/Label.vue";
 import Select from "@/components/ui/Select.vue";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
+import SlackMentionChannels from "./SlackMentionChannels.vue";
 
 const {
   slackTriggerWebhookUrl,
@@ -24,6 +25,16 @@ const SCOPES = [
 ];
 
 const scope = computed((): string => String(selectedNode.value?.data.slackEventScope || "all"));
+// A list written by a model shows as the comma separated text the field edits.
+const mentionChannels = computed((): string => {
+  const raw: unknown = selectedNode.value?.data.slackMentionChannels;
+  return Array.isArray(raw) ? raw.join(", ") : String(raw ?? "");
+});
+const botCredentialId = computed((): string => {
+  const id = selectedNode.value?.data.credentialId;
+  const match = slackTriggerCredentials.value.find((credential) => credential.id === id);
+  return match?.type === "slack_bot" ? match.id : "";
+});
 // One URL per credential: every Slack Trigger on it hears the app's events.
 const eventsUrl = computed((): string => {
   const credentialId = String(selectedNode.value?.data.credentialId || "");
@@ -73,6 +84,12 @@ function copyEventsUrl(): void {
           :model-value="selectedNode.data.slackEventChannel || ''"
           placeholder="Channel ID, e.g. C0123ABCD"
           @update:model-value="updateNodeData('slackEventChannel', $event)"
+        />
+        <SlackMentionChannels
+          v-if="scope === 'mentions'"
+          :model-value="mentionChannels"
+          :bot-credential-id="botCredentialId"
+          @update:model-value="updateNodeData('slackMentionChannels', $event)"
         />
         <p class="text-xs text-muted-foreground">
           DMs need the app's Messages tab and the message.im event; the Slack Bot manifest sets both.
