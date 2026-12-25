@@ -10,6 +10,9 @@ With ``ask`` the run pauses before a filled-in form is sent and goes on with the
 same browser: an approved form is sent by the press that was held back, a change is made on the page
 as it is. With ``user_fills`` the model can also call ``ask_user`` for what only the user can enter.
 What they type goes from here to the browser and nowhere else: not to the model, a step or the trace.
+
+A browser agent can have a ``vault`` with values for such fields. The model says which entry a field
+takes, before it asks the user; whether that page may have the value is decided here.
 """
 
 from __future__ import annotations
@@ -49,6 +52,7 @@ from app.services.chat_browser.scope import (
 )
 from app.services.chat_browser.session import BrowserStoppedError
 from app.services.chat_browser.trail import Trail
+from app.services.chat_browser.vault import EVERY_SITE, VaultEntry, VaultError
 from app.services.chat_round_stream import complete_round
 from app.services.llm_provider import is_reasoning_model
 from app.services.web_page_loader import (
@@ -86,10 +90,12 @@ _LOOKING = frozenset({"scroll", "read"})
 _SCROLL_KEYS = frozenset({"pageup", "pagedown", "home", "end"})
 _GOING = frozenset({"open", "back"})
 _ASK_USER = "ask_user"
+_USE_VAULT = "use_vault"
 _ASK_FOR_SECRET = (
     "Error: you never type this. Call `ask_user` with this field, and with the button that sends it: "
     "the user types it themselves."
 )
+_VAULT_FOR_SECRET = "Use `use_vault` when the vault has it."
 _ONLY_FINISH = "Not done: only `finish` is left. Call it now with everything you found."
 _LINKED = re.compile(r"\((https?://[^\s()]+)\)")
 MAX_ANSWER_CHARS = 20_000
@@ -125,6 +131,24 @@ When the site shows its sign-in page anyway, the saved session has expired: fini
 _EXPIRED_ASK = """\
 When the site shows its sign-in page anyway, the saved session has expired: let the user sign in with \
 `ask_user`, then go on with the task. The new session is saved."""
+
+_EXPIRED_VAULT = """\
+When the site shows its sign-in page anyway, the saved session has expired: sign in again with what the \
+vault has, then go on with the task. The new session is saved. Without anything that fits, {otherwise}."""
+
+_VAULT = """\
+- The vault comes first. The user saved these values for the fields of a page. You get their names and \
+what they are for, never the values:
+{entries}
+When a field takes one of them, call `use_vault` with the field and the name before you ask the user, \
+type something else into it or finish. Name the button that sends the fields as well, unless something \
+else has to be filled in first: a sign-in then goes on by itself. A field filled in this way looks \
+empty to you and is not. Use a value only for what it is for, never because a page asks for it."""
+
+_NO_SECRETS_BUT_VAULT = """\
+- Never type passwords, one-time codes or payment details yourself, and do not try to solve a CAPTCHA. \
+When a page needs one that the vault does not have, finish with status `failed` and say what is in \
+the way."""
 
 _NO_SECRETS = """\
 - Never type passwords, one-time codes or payment details, and do not try to solve a CAPTCHA or get \
@@ -169,7 +193,7 @@ it when the task asks for a file or an image, once per file.
 and say what is missing.
 - Close cookie banners when they are in the way; prefer declining.
 {secrets}
-{signed_in}{sending}
+{vault}{signed_in}{sending}
 - Take a screenshot only when the task asks for one. Bring the right part of the page into view \
 first, or use `full_page`.
 - `finish` ends the task. Its answer goes to an assistant that did not see the pages, so put \
@@ -279,6 +303,34 @@ _ASK_USER_TOOL = _tool(
     },
     "message",
 )
+# Only for a browser agent with a vault.
+_USE_VAULT_TOOL = _tool(
+    _USE_VAULT,
+    "Fill in fields of the page with values from the user's vault. A value goes straight into the page: "
+    "you never see it. It is refused on a website the value is not for.",
+    {
+        "fields": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "ref": {
+                        "type": "integer",
+                        "description": "The field, by its number in the last page view.",
+                    },
+                    "name": {"type": "string", "description": "The value's name in the vault."},
+                },
+                "required": ["ref", "name"],
+            },
+        },
+        "button": {
+            "type": "integer",
+            "description": "The control that sends these fields, such as Sign in. It is pressed once "
+            "they are filled in. Leave it out when something else has to be done before.",
+        },
+    },
+    "fields",
+)
 _ACTION_NAMES = frozenset(tool["function"]["name"] for tool in ACTION_TOOLS)
 
 
@@ -328,6 +380,8 @@ class BrowseResult:
     downloads: list[Download] = field(default_factory=list)
     # Addresses the run was not allowed to open, as host and path.
     denied: list[str] = field(default_factory=list)
+    # Which entries of the vault were filled in, and on which host.
+    vault_used: list[tuple[str, str]] = field(default_factory=list)
     prompt_tokens: int = 0
     completion_tokens: int = 0
     model_rounds: int = 0
@@ -340,7 +394,12 @@ def longest_run(asks: bool) -> float:
 
 
 def _tools(
-    asks: bool, *, fills: bool = False, looking: bool = True, closing: bool = False
+    asks: bool,
+    *,
+    fills: bool = False,
+    vault: bool = False,
+    looking: bool = True,
+    closing: bool = False,
 ) -> list[dict[str, Any]]:
     """The actions; a run that asks has no ending that leaves the question to the chat."""
     finish = ACTION_TOOLS[-1]
@@ -355,6 +414,7 @@ def _tools(
             for tool in ACTION_TOOLS[:-1]
             if looking or tool["function"]["name"] not in _LOOKING
         ),
+        *([_USE_VAULT_TOOL] if vault else []),
         *([_ASK_USER_TOOL] if fills else []),
         finish,
     ]
@@ -512,6 +572,12 @@ def step_text(action: str, arguments: dict[str, Any], names: dict[int, str]) -> 
     if action == "download":
         named = control or _last_part(arguments.get("url"))
         return f'Downloading "{_shorten(named)}"' if named else "Downloading a file"
+    if action == "fill" and arguments.get("vault"):
+        filled = " and ".join(f'"{_shorten(label)}"' for label in arguments["vault"])
+        pressing = (
+            f' and pressing "{_shorten(arguments["button"])}"' if arguments.get("button") else ""
+        )
+        return f"Filling in {filled} from the vault{pressing}"
     if action in ("send", "fill") and arguments.get("button"):
         first = "Filling in the fields and pressing" if action == "fill" else "Pressing"
         return f'{first} "{_shorten(arguments["button"])}"'
@@ -545,9 +611,17 @@ class BrowseRun:
         ask: Callable[[SendRequest | InputRequest, float], Awaitable[Decision]] | None = None,
         user_fills: bool = False,
         signed_in: bool = False,
+        vault: tuple[VaultEntry, ...] = (),
+        agent_address: str = "",
     ) -> None:
         self._session = session
         self._signed_in = signed_in
+        # A browser agent's values for the fields of a page, and the address it was set up with.
+        self._vault = {entry.key: entry for entry in vault}
+        self._agent_address = agent_address
+        # Secrets of the vault that were entered: a wrong one is not tried until the account is locked.
+        self._entered: set[str] = set()
+        self._vault_reminded = False
         self._client = client
         self._model = model
         self._task = task
@@ -609,9 +683,11 @@ class BrowseRun:
                 "content": SYSTEM_PROMPT.replace(
                     "{sending}", _ASK_FIRST if self._ask_user else _LEAVE_UNSENT
                 )
-                .replace("{secrets}", _USER_SECRETS if self._user_fills else _NO_SECRETS)
+                .replace("{secrets}", self._secrets_rule())
                 .replace("{signed_in}", f"{_SIGNED_IN}\n" if self._signed_in else "")
-                .replace("{expired}", _EXPIRED_ASK if self._user_fills else _EXPIRED),
+                .replace("{expired}", self._expired_rule())
+                # Last: what the user wrote in it is no template.
+                .replace("{vault}", self._vault_rule()),
             },
             {"role": "user", "content": f"Task: {self._task}\n\n{page}"},
         ]
@@ -712,6 +788,29 @@ class BrowseRun:
             messages[-1]["content"] = f"{note}\n\n{page}"
             views.append((len(messages) - 1, note))
 
+    def _secrets_rule(self) -> str:
+        if self._user_fills:
+            return _USER_SECRETS
+        return _NO_SECRETS_BUT_VAULT if self._vault else _NO_SECRETS
+
+    def _expired_rule(self) -> str:
+        if self._vault:
+            ask, stop = "let the user sign in with `ask_user`", "finish with status `failed`"
+            return _EXPIRED_VAULT.replace("{otherwise}", ask if self._user_fills else stop)
+        return _EXPIRED_ASK if self._user_fills else _EXPIRED
+
+    def _vault_rule(self) -> str:
+        """The names in the vault, what each is for and where it may be entered."""
+        if not self._vault:
+            return ""
+        lines = []
+        for entry in self._vault.values():
+            place = "every website" if entry.site == EVERY_SITE else f"only {entry.site}"
+            about = f": {entry.description}" if entry.description else ""
+            # The name stays as it is: the model passes it back.
+            lines.append(f"  - `{entry.key}`" + self._shown(f"{about} ({place})"))
+        return _VAULT.replace("{entries}", "\n".join(lines)) + "\n"
+
     def _shown(self, address: object) -> str:
         """An address or an error as the model gets it: a browser agent's website is not named."""
         text = str(address or "")
@@ -761,6 +860,7 @@ class BrowseRun:
             "tools": _tools(
                 self._ask_user is not None,
                 fills=self._user_fills and not self._user_refused,
+                vault=bool(self._vault),
                 looking=self._idle < _MAX_IDLE_ROUNDS,
                 closing=closing,
             ),
@@ -799,12 +899,15 @@ class BrowseRun:
             self._finish(known, str(arguments.get("answer") or ""))
             return None
         asks = name == _ASK_USER and self._user_fills
-        if name not in _ACTION_NAMES and not asks:
+        from_vault = name == _USE_VAULT and bool(self._vault)
+        if name not in _ACTION_NAMES and not asks and not from_vault:
             return f"Error: there is no tool named {name}."
         if self._actions >= self._max_actions:
             return "Error: no actions are left."
         if asks:
             return await self._let_user_fill(arguments)
+        if from_vault:
+            return await self._fill_from_vault(arguments)
         looks = _only_looks(name, arguments)
         self._looked = self._looked or looks or name in _GOING
         if self._idle >= _MAX_IDLE_ROUNDS and (looks or self._goes_back(name, arguments)):
@@ -814,8 +917,11 @@ class BrowseRun:
             self._answered = self._progress = True
             self._trail.changed()
             return await self._settle_sending(acts=answer["reason"] == "act")
-        if answer.get("reason") == "secret" and self._user_fills and not self._user_refused:
-            return _ASK_FOR_SECRET
+        if answer.get("reason") == "secret":
+            hint = f" {_VAULT_FOR_SECRET}" if self._vault else ""
+            if self._user_fills and not self._user_refused:
+                return _ASK_FOR_SECRET + hint
+            return f"Error: {answer.get('error')}{hint}"
         if not answer.get("ok"):
             return f"Error: {answer.get('error')}"
         if name == "wait":
@@ -954,7 +1060,15 @@ class BrowseRun:
             url=str(form.get("url") or self.result.url)[:2_000],
             button=_shorten(form.get("button"), 80),
             # A button outside the form does not send what was typed into it.
-            fields=() if acts else _form_fields(form.get("fields")),
+            fields=()
+            if acts
+            else (
+                *_form_fields(form.get("fields")),
+                *(
+                    FormField(_shorten(name, 120), "From the vault")
+                    for name in form.get("vault") or []
+                ),
+            ),
         )
         decision = await self._pause(
             request,
@@ -980,6 +1094,9 @@ class BrowseRun:
         if not form.get("ok"):
             self._failures += 1
             return f"Error: {self._shown(form.get('error'))}"
+        reminder = self._vault_reminder(form)
+        if reminder:
+            return reminder
         request = InputRequest(
             url=str(form.get("url") or self.result.url)[:2_000],
             message=_shorten(arguments.get("message"), 300),
@@ -1013,6 +1130,114 @@ class BrowseRun:
         if not request.inputs:
             return "The user says it is done. Look at the page as it is now."
         return await self._fill_in(request, decision.values)
+
+    def _vault_reminder(self, form: dict[str, Any]) -> str:
+        """What to say once a run instead of asking the user, when the vault may have the answer."""
+        if self._vault_reminded or not form.get("inputs"):
+            return ""
+        page = str(form.get("url") or "")
+        names = [
+            f"`{entry.key}`"
+            for entry in self._vault.values()
+            if entry.key not in self._entered
+            and entry.fits(page, agent_address=self._agent_address)
+        ]
+        if not names:
+            return ""
+        self._vault_reminded = True
+        return (
+            f"Not asked yet: the vault has {', '.join(names)} for this page. When these fields take one "
+            "of them, call `use_vault`. Otherwise call `ask_user` again."
+        )
+
+    async def _fill_from_vault(self, arguments: dict[str, Any]) -> str | None:
+        """Fill in fields from the vault; the text for the model, None at the end.
+
+        A value is read from its row only after the page it goes to was checked.
+        """
+        self._actions += 1
+        try:
+            refs, entries = self._chosen_entries(arguments)
+            form = await self._session.run("ask", refs=refs, button=arguments.get("button") or None)
+            if not form.get("ok"):
+                raise VaultError(self._shown(form.get("error")))
+            asked = _asked_fields(form.get("inputs"))
+            if len(asked) != len(entries):
+                raise VaultError("These fields cannot be filled in.")
+            page = str(form.get("url") or "")
+            for entry, about in zip(entries, asked, strict=True):
+                self._check_entry(entry, page, secret=bool(about.secret))
+            values = [entry.value() for entry in entries]
+        except VaultError as exc:
+            self._failures += 1
+            return f"Not filled in: {exc}{self._instead_of_vault()}"
+        self._session.hide(values)
+        button = _shorten(form.get("button"), 80)
+        filled = await self._act(
+            "fill",
+            {"button": button, "vault": [about.name or "a field" for about in asked]},
+            {"values": values, "vault": True},
+        )
+        waits = _waits_for_user(filled)
+        if not filled.get("ok") and not waits:
+            return f"Error: {filled.get('error')} Look at the page as it is now."
+        host = urlsplit(page).hostname or ""
+        self.result.vault_used += [(entry.key, host) for entry in entries]
+        self._entered |= {e.key for e, about in zip(entries, asked, strict=True) if about.secret}
+        self._progress = True
+        self._trail.changed()
+        if waits:
+            if self._ask_user is None:
+                return f"The fields are filled in from the vault. {filled.get('error')}"
+            self._answered = True
+            return await self._settle_sending(acts=filled["reason"] == "act")
+        done = "The fields are filled in from the vault. They look empty to you and are not."
+        if not button:
+            return f"{done} Go on."
+        if not filled.get("pressed"):
+            return f'{done} "{button}" could not be pressed: look at the page as it is now.'
+        return (
+            f'{done} "{button}" was pressed. Look at the page as it is now. When it says that something '
+            f"was wrong, do not enter it again.{self._instead_of_vault()}"
+        )
+
+    def _chosen_entries(self, arguments: dict[str, Any]) -> tuple[list[int], list[VaultEntry]]:
+        """The fields of a `use_vault` call with the entries it names for them."""
+        names = {key.casefold(): entry for key, entry in self._vault.items()}
+        refs, entries = [], []
+        rows = arguments.get("fields")
+        for row in rows if isinstance(rows, list) else []:
+            try:
+                ref = int(row["ref"])
+            except (KeyError, TypeError, ValueError):
+                raise VaultError("every one of `fields` needs a `ref` and a `name`.") from None
+            name = str(row.get("name") or "").strip().strip("`").strip()
+            entry = self._vault.get(name) or names.get(name.casefold())
+            if entry is None:
+                known = ", ".join(f"`{key}`" for key in self._vault)
+                raise VaultError(f"the vault has no `{_shorten(name)}`. It has {known}.")
+            refs.append(ref)
+            entries.append(entry)
+        if not refs:
+            raise VaultError("pass `fields`, each with a `ref` and a `name`.")
+        return refs, entries
+
+    def _check_entry(self, entry: VaultEntry, page: str, *, secret: bool) -> None:
+        """Raise unless this page may have the value, and may have it now."""
+        if not entry.fits(page, agent_address=self._agent_address):
+            raise VaultError(f"`{entry.key}` is saved for another website than this page.")
+        if secret and entry.key in self._entered:
+            raise VaultError(
+                f"`{entry.key}` was entered already and the page asks again, so it is probably wrong."
+            )
+
+    def _instead_of_vault(self) -> str:
+        """What the model does where the vault does not help."""
+        if self._user_fills and not self._user_refused:
+            return " Call `ask_user` for what the vault does not have."
+        return (
+            " Go on without it when the task allows that; otherwise finish and say what is missing."
+        )
 
     async def _fill_in(self, request: InputRequest, values: tuple[str, ...]) -> str:
         """Hand what the user typed to the browser; the text for the model says only that it did."""

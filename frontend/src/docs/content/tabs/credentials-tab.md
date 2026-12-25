@@ -67,6 +67,8 @@ When editing a **GitHub** credential on GitHub Enterprise Server, leaving the op
 API Base URL** empty preserves the existing Enterprise endpoint. Enter a new URL only when you
 want to change that endpoint.
 
+A **Browser Agent** has a [vault](../reference/file-analysis.md#the-vault-of-a-browser-agent) in the same dialog: values it fills in by itself, each saved with its own **Save value** button. A saved value is not shown again, and leaving it empty keeps it.
+
 ## Sharing
 
 - [Share credentials](../reference/credentials-sharing.md) with other users by email or with [Teams](../reference/teams.md)

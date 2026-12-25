@@ -106,9 +106,11 @@ Runs started by a schedule, a trigger node, a queue or an event are not audit li
 
 ### Credentials
 
-`credential.create` · `credential.update` · `credential.delete` · `credential.detail_view` · `credential.session_saved` · `credential.share_add` · `credential.share_remove` · `credential.team_share_add` · `credential.team_share_remove`
+`credential.create` · `credential.update` · `credential.delete` · `credential.detail_view` · `credential.session_saved` · `credential.vault_view` · `credential.vault_entry_create` · `credential.vault_entry_update` · `credential.vault_entry_delete` · `credential.vault_use` · `credential.share_add` · `credential.share_remove` · `credential.team_share_add` · `credential.team_share_remove`
 
 `credential.session_saved` is the end of a browser agent's run, when the website's current cookies replace the stored ones.
+
+The `credential.vault_` actions are about the [vault of a browser agent](./file-analysis.md#the-vault-of-a-browser-agent). `credential.vault_use` is written when a run filled in a value, with its key and the website. A value is never written. `credential.vault_view` is only written as `outcome=denied`, when someone other than the owner asks for the entries.
 
 `credential.detail_view` is audited because opening a credential decrypts it. A miss logs `outcome=denied`, which is what a credential-id enumeration attempt looks like.
 

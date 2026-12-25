@@ -20,6 +20,8 @@ from app.services.chat_browser.approval import (
 )
 from app.services.chat_browser.session import BrowserStoppedError
 from app.services.chat_browser.trail import Trail
+from app.services.chat_browser.vault import VaultEntry
+from app.services.encryption import encrypt_text
 
 _PDF = b"%PDF-1.7 rest"
 _PNG = b"\x89PNG\r\n\x1a\nrest"
@@ -164,6 +166,7 @@ class _Loop(IsolatedAsyncioTestCase):
         ask: Any = None,
         user_fills: bool = False,
         signed_in: bool = False,
+        vault: tuple[VaultEntry, ...] = (),
     ) -> tuple[BrowseResult, list[dict]]:
         """Run with one model message per round; returns the result and the model requests."""
         requests: list[dict] = []
@@ -195,6 +198,8 @@ class _Loop(IsolatedAsyncioTestCase):
                 ask=ask,
                 user_fills=user_fills,
                 signed_in=signed_in,
+                vault=vault,
+                agent_address="https://shop.example/",
             ).run()
         return result, requests
 
@@ -896,6 +901,137 @@ class UserInputTests(_Loop):
             _SignIn(), self.END, answer=Decision("declined"), signed_in=True
         )
         self.assertIn("let the user sign in with `ask_user`", requests[0]["messages"][0]["content"])
+
+
+class VaultTests(_Loop):
+    """The vault is looked at before the user is asked, and its values stay out of the loop."""
+
+    USE = _calls(
+        (
+            "use_vault",
+            {
+                "fields": [{"ref": 1, "name": "`Password`"}, {"ref": "2", "name": "user"}],
+                "button": 4,
+            },
+        )
+    )
+    ASK, END, TYPED = UserInputTests.ASK, UserInputTests.END, UserInputTests.TYPED
+
+    def setUp(self) -> None:
+        self.vault = tuple(
+            VaultEntry(key, about, site, encrypt_text(value))
+            for key, about, site, value in (
+                ("password", "The account on shop.example", "shop.example", self.TYPED[0]),
+                ("user", "", "*", self.TYPED[1]),
+                ("bank", "", "bank.example", "geheim-bank"),
+            )
+        )
+        self.asked: list[Any] = []
+
+    async def _ask(self, request: Any, _seconds: float) -> Decision:
+        self.asked.append(request)
+        return self.answer
+
+    answer = Decision("filled", values=("482913", "x"))
+
+    async def test_the_vault_fills_in_without_a_question(self) -> None:
+        browser = _SignIn()
+        result, requests = await self._run(
+            browser,
+            self.USE,
+            self.END,
+            ask=self._ask,
+            user_fills=True,
+            signed_in=True,
+            vault=self.vault,
+        )
+        self.assertEqual((result.status, self.asked), ("done", []))
+        self.assertEqual(browser.actions[-1], ("fill", {"values": list(self.TYPED), "vault": True}))
+        self.assertEqual(browser.hidden, list(self.TYPED))
+        self.assertEqual(
+            result.vault_used,
+            [("password", "accounts.shop.example"), ("user", "accounts.shop.example")],
+        )
+        self.assertEqual(
+            result.steps[-1].text,
+            'Filling in "Password" and "User" from the vault and pressing "Sign in"',
+        )
+        system = requests[0]["messages"][0]["content"]
+        # The website of a browser agent is not named to the model.
+        self.assertIn("`password`: The account on the website (only the website)", system)
+        self.assertIn("`user` (every website)", system)
+        self.assertIn("sign in again with what the vault has", system)
+        everything = json.dumps(requests) + repr(result) + repr(self.steps) + repr(self.vault)
+        for hidden in (self.TYPED[0], "geheim-bank", *(entry.token for entry in self.vault)):
+            self.assertNotIn(hidden, everything)
+
+    async def test_the_user_is_asked_for_what_it_does_not_have(self) -> None:
+        browser = _SignIn()
+        _result, requests = await self._run(
+            browser,
+            self.ASK,
+            self.ASK,
+            self.END,
+            ask=self._ask,
+            user_fills=True,
+            vault=self.vault,
+        )
+        said = requests[1]["messages"][-1]["content"]
+        # Reminded once, of what this page may have.
+        self.assertIn("the vault has `password`, `user`", said)
+        self.assertNotIn("bank", said)
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual(browser.actions[-1][1], {"values": ["482913", "x"]})
+
+    async def test_what_does_not_fit_is_refused_before_a_value_is_read(self) -> None:
+        def use(name: str) -> Any:
+            return _calls(("use_vault", {"fields": [{"ref": 1, "name": name}]}))
+
+        for call, said in (
+            (use("bank"), "saved for another website"),
+            (use("nothing"), "the vault has no `nothing`"),
+            (_calls(("use_vault", {"fields": ["password"]})), "needs a `ref` and a `name`"),
+            (_calls(("use_vault", {})), "pass `fields`"),
+        ):
+            with self.subTest(said=said):
+                browser = _SignIn(ask={**_SignIn.ASKED, "inputs": _SignIn.ASKED["inputs"][:1]})
+                with patch.object(VaultEntry, "value", side_effect=AssertionError):
+                    _result, requests = await self._run(
+                        browser, call, self.END, ask=self._ask, user_fills=True, vault=self.vault
+                    )
+                answer = requests[1]["messages"][-1]["content"]
+                self.assertIn(said, answer)
+                self.assertIn("Call `ask_user`", answer)
+                self.assertNotIn("fill", [name for name, _ in browser.actions])
+
+    async def test_a_secret_is_entered_once_a_run(self) -> None:
+        browser = _SignIn()
+        _result, requests = await self._run(browser, self.USE, self.USE, self.END, vault=self.vault)
+        self.assertIn("probably wrong", requests[2]["messages"][-1]["content"])
+        self.assertEqual([name for name, _ in browser.actions].count("fill"), 1)
+
+    async def test_a_form_that_is_no_sign_in_waits_for_its_user(self) -> None:
+        held = {"ok": False, "error": "Not pressed.", "reason": "send"}
+        form = {"ok": True, "url": _VIEW["url"], "button": "Send", "vault": ["Tax number"]}
+        self.answer = Decision("approved")
+        browser = _SignIn(fill=held, form=form, send={"ok": True, "pressed": True})
+        result, _requests = await self._run(
+            browser, self.USE, self.END, ask=self._ask, user_fills=True, vault=self.vault
+        )
+        self.assertEqual(result.status, "done")
+        self.assertEqual(self.asked[0].fields, (FormField("Tax number", "From the vault"),))
+        # Nobody can be asked: it stays unsent, whatever the model reports.
+        browser = _SignIn(fill=held)
+        result, requests = await self._run(browser, self.USE, self.END, vault=self.vault)
+        self.assertEqual(result.status, "needs_confirmation")
+        self.assertIn("filled in from the vault", requests[1]["messages"][-1]["content"])
+
+    async def test_a_run_without_a_vault_is_as_before(self) -> None:
+        _result, requests = await self._run(
+            _SignIn(), self.USE, self.END, ask=self._ask, user_fills=True
+        )
+        self.assertNotIn("vault", json.dumps(requests[0]))
+        self.assertIn("there is no tool", requests[1]["messages"][-1]["content"])
 
 
 class WaitingTests(_Loop):

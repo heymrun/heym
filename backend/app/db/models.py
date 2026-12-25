@@ -19,6 +19,7 @@ from sqlalchemy import (
     TypeDecorator,
     UniqueConstraint,
     event,
+    false,
     func,
     literal,
     literal_column,
@@ -1305,6 +1306,35 @@ def _credential_pointer_needs_source(
         raise CredentialWriteBackError(
             f"credential {target.id}: a Secret pointer needs a matching source"
         )
+
+
+class BrowserVaultEntry(Base):
+    """A value a browser agent fills in on a page, such as a password.
+
+    The value is Fernet ciphertext under ENCRYPTION_KEY, which the key rotation rewrites. No API
+    schema carries it, and the model in the browser gets the key and the description only.
+    """
+
+    __tablename__ = "browser_vault_entries"
+    __table_args__ = (UniqueConstraint("credential_id", "key", name="uq_browser_vault_entry_key"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    credential_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("credentials.id", ondelete="CASCADE"), nullable=False
+    )
+    key: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    encrypted_value: Mapped[str] = mapped_column(Text, nullable=False)
+    # Where it may be entered: a host with its subdomains, or "*" for every website.
+    site: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Whether the people the agent is shared with use it in their runs too.
+    shared: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 class CredentialShare(Base):

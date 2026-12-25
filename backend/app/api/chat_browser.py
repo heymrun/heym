@@ -13,7 +13,7 @@ decision route into the page, past every model, event, trace and audit line.
 
 With ``agent`` the run belongs to a browser agent: it starts on that agent's website with its saved
 cookies, and the cookies it ends with are saved again. The model passes the agent's name and gets
-nothing else of it.
+nothing else of it but the names in its vault, whose values the browser fills in by itself.
 """
 
 from __future__ import annotations
@@ -88,6 +88,7 @@ from app.services.chat_browser.session import (
     BrowserStoppedError,
     BrowserUnavailableError,
 )
+from app.services.chat_browser.vault import VaultEntry, usable_entries
 from app.services.chat_build_mode import BuildToolOutcome
 from app.services.chat_progress import ToolProgress
 from app.services.file_origin import files_from_session
@@ -112,6 +113,8 @@ CLOSED_EVENT = "browser_closed"
 ENABLED_ENV = "HEYM_CHAT_BROWSER_ENABLED"
 MAX_TASK_CHARS = 4_000
 _MAX_AGENTS = 40
+# Names of one vault in the prompt of the chat; the model in the browser gets all of them.
+_MAX_NAMED = 20
 # The driver ends itself this long after the run should have ended, if nobody else did.
 _DEADLINE_MARGIN_SECONDS = 90.0
 
@@ -216,6 +219,11 @@ names it or their request is clearly about its website.
 Credentials. That form takes both values, the address of the website and its cookies. Never ask for \
 either in the chat. If the user pastes cookies anyway, do not repeat or use them; offer the form. \
 Once it is saved, ask what the agent should do unless they already said so.
+- A browser agent can have a vault: values such as a password, a tax number or an address that its \
+owner saved with it. The browser fills them in by itself where a page needs them, and neither you nor \
+its model sees them. So start right away and do not ask for a value the vault has. Never take a value \
+for the vault in the chat: its owner enters it under Credentials, in the Vault section of the agent's \
+form.
 """
 
 
@@ -241,8 +249,9 @@ or a chatbot for the user's own website.
 """
 
 _NO_SECRETS_RULE = """\
-- It never types passwords, one-time codes or payment details and does not sign in. Never put them \
-into `task`; tell the user to do that step themselves, or offer a browser agent.
+- It never types passwords, one-time codes or payment details and does not sign in, unless a browser \
+agent has them in its vault. Never put them into `task`; tell the user to do that step themselves, or \
+offer a browser agent.
 """
 
 _USER_SECRETS_RULE = """\
@@ -278,7 +287,9 @@ async def browser_agents_block(
     # A called agent is listed however many there are.
     others = [] if called_only else [agent for agent in agents if agent not in called]
     shown = [*called, *others][:_MAX_AGENTS]
-    lines = [_agent_line(agent) for agent in shown]
+    # What is in a vault is not the team's business either.
+    vaults = {} if called_only else await usable_entries(db, user_id, [a.id for a in shown])
+    lines = [_agent_line(agent, vaults.get(agent.id, ())) for agent in shown]
     names = [agent.name.casefold() for agent in agents]
     lines += [
         f"The message calls @{agent.name}: do what it asks with `browse_web` and `agent` set to "
@@ -290,8 +301,13 @@ async def browser_agents_block(
     return _AGENTS_HEAD + "\n".join(lines) + "\n"
 
 
-def _agent_line(agent: AgentName) -> str:
-    return f"- @{agent.name} (id `{agent.id}`){', shared with the user' if agent.shared else ''}"
+def _agent_line(agent: AgentName, vault: tuple[VaultEntry, ...] = ()) -> str:
+    line = f"- @{agent.name} (id `{agent.id}`){', shared with the user' if agent.shared else ''}"
+    if not vault:
+        return line
+    names = [f"`{e.key}`{f' ({e.description[:100]})' if e.description else ''}" for e in vault]
+    more = f" and {len(names) - _MAX_NAMED} more" if len(names) > _MAX_NAMED else ""
+    return f"{line}; in its vault: {', '.join(names[:_MAX_NAMED])}{more}"
 
 
 def browser_enabled() -> bool:
@@ -534,12 +550,16 @@ class ChatBrowserTools:
                             ask=ask,
                             user_fills=self._user_fills,
                             signed_in=agent is not None,
+                            vault=agent.vault if agent else (),
+                            agent_address=agent.address if agent else "",
                         )
                         try:
                             result = await run.run()
                         finally:
                             # Also for a stopped or failed run: its model calls were made.
                             self._record_trace(task, run.result, started)
+                            if agent is not None:
+                                self._audit_vault(agent, run.result)
                 finally:
                     if agent is not None:
                         # Also when it was stopped: the site may have replaced the session by then.
@@ -571,6 +591,20 @@ class ChatBrowserTools:
         if agent is None:
             return outcome
         return _for_agent(outcome, agent, result.status, saved=saved, asked=self._approval)
+
+    def _audit_vault(self, agent: BrowserAgent, result: BrowseResult) -> None:
+        """Which entries of the vault went where; the values are nobody's business."""
+        for key, host in dict.fromkeys(result.vault_used):
+            audit(
+                action="credential.vault_use",
+                actor=self.user,
+                target_type="credential",
+                target_id=agent.id,
+                target_name=agent.name,
+                conversation_id=str(self.conversation_id),
+                key=key,
+                host=host,
+            )
 
     async def _save_session(self, agent: BrowserAgent, jar: list[Any] | None) -> bool:
         """Save the cookies the browser closed with; a failure costs the task nothing."""

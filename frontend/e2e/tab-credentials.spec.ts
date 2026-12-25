@@ -719,3 +719,73 @@ test("prefills, preserves on token rotation, tests cleared, and clears Sentry op
     await deleteCredential(page, credential.id);
   }
 });
+
+test("keeps values in a browser agent's vault without showing them again", async ({ page }) => {
+  const createResponse = await page.request.post("/api/credentials", {
+    data: {
+      name: `e2e-browser-vault-${Date.now()}`,
+      type: "browser_session",
+      config: {
+        base_url: "https://www.shop.example/orders",
+        cookies: JSON.stringify([{ name: "session", value: "e2e-cookie", domain: ".shop.example" }]),
+      },
+    },
+  });
+  await expectOk(createResponse);
+  const credential = (await createResponse.json()) as { id: string };
+  const vaultPath = `/api/credentials/${credential.id}/vault`;
+  const secret = "e2e-vault-secret";
+  const answers: string[] = [];
+  page.on("response", async (response) => {
+    if (new URL(response.url()).pathname.startsWith(vaultPath) && response.status() !== 204) {
+      answers.push(await response.text());
+    }
+  });
+  const openAgent = async (): Promise<void> => {
+    await page.goto("/?tab=credentials");
+    await page.getByTestId(`credential-card-${credential.id}`).click();
+    await expect(page.getByRole("heading", { name: "Edit Credential" })).toBeVisible();
+  };
+  const vault = page.getByTestId("browser-vault");
+  const form = page.getByTestId("browser-vault-form");
+
+  try {
+    await openAgent();
+    await vault.getByRole("button", { name: "Add value" }).click();
+    await expect(form.getByLabel("Website")).toHaveValue("shop.example");
+    await form.getByLabel("Key").fill("shop_password");
+    await form.getByLabel("Description").fill("Password of the shop account");
+    await form.getByRole("button", { name: "Save value" }).click();
+    await expect(form.getByRole("alert")).toHaveText("Enter a value.");
+    await form.getByLabel("Value", { exact: true }).fill(secret);
+    await form.getByRole("button", { name: "Save value" }).click();
+    await expect(vault.getByRole("listitem")).toContainText("shop_password");
+
+    // Opened again: the key and the description are there, the value is not. Left blank, it stays.
+    await openAgent();
+    await vault.getByRole("button", { name: "Edit shop_password" }).click();
+    await expect(form.getByLabel("Description")).toHaveValue("Password of the shop account");
+    await expect(form.getByLabel("Value", { exact: true })).toHaveValue("");
+    await form.getByLabel("Description").fill("Password of the team account");
+    const update = page.waitForRequest((request) => request.method() === "PUT" && request.url().includes(vaultPath));
+    // The dialog's own button saves the open entry too.
+    await page.getByRole("button", { name: "Save Changes", exact: true }).click();
+    expect(((await update).postDataJSON() as { value: string | null }).value).toBeNull();
+    await expect(page.getByRole("heading", { name: "Edit Credential" })).toBeHidden();
+
+    await openAgent();
+    const entry = vault.getByRole("listitem");
+    await expect(entry).toContainText("Password of the team account");
+    await acceptNextDialog(
+      page,
+      () => vault.getByRole("button", { name: "Delete shop_password" }).click(),
+      'Delete "shop_password" from the vault? Its value cannot be restored.',
+    );
+    await expect(entry).toHaveCount(0);
+
+    expect(answers.length).toBeGreaterThan(3);
+    expect(answers.join("\n")).not.toContain(secret);
+  } finally {
+    await deleteCredential(page, credential.id);
+  }
+});

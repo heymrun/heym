@@ -31,6 +31,7 @@ import {
 } from "@/components/Credentials/jira/jiraCredentialConfig";
 import OAuthAuthorizeLink from "@/components/Credentials/OAuthAuthorizeLink.vue";
 import BrowserSessionFields from "@/components/Credentials/BrowserSessionFields.vue";
+import BrowserVault from "@/components/Credentials/BrowserVault.vue";
 import OutlookExchangeFields from "@/components/Credentials/OutlookExchangeFields.vue";
 import SlackBotCredentialFields from "@/components/Credentials/SlackBotCredentialFields.vue";
 import { useOAuthPopup } from "@/components/Credentials/useOAuthPopup";
@@ -166,6 +167,7 @@ const cohereStoredBaseUrl = ref("");
 const cohereStoredModel = ref("");
 const flaresolverrUrl = ref("");
 const browserSession = ref({ address: "", cookies: "" });
+const browserVault = ref<{ savePending: () => Promise<boolean> } | null>(null);
 const appOrigin = window.location.origin;
 const gsClientId = ref("");
 const gsClientSecret = ref("");
@@ -1784,6 +1786,8 @@ async function startNotionOAuth(): Promise<void> {
 
 async function handleSave(): Promise<void> {
   if (!isValid.value) return;
+  // A vault entry that was typed and not saved yet would be lost with the dialog.
+  if (browserVault.value && !(await browserVault.value.savePending())) return;
 
   saving.value = true;
   error.value = "";
@@ -3518,6 +3522,14 @@ async function handleSave(): Promise<void> {
         v-model:cookies="browserSession.cookies"
         :saved-cookies="props.credential?.public_fields?.cookie_count"
         :editing="isEditing"
+        :disabled="saving"
+      />
+      <BrowserVault
+        v-if="open && type === 'browser_session' && credentialsApi.vault"
+        ref="browserVault"
+        :api="credentialsApi.vault"
+        :credential-id="props.credential?.id"
+        :address="browserSession.address"
         :disabled="saving"
       />
 

@@ -1,6 +1,8 @@
 import { inject, type Component, type InjectionKey } from "vue";
 
 import type {
+  BrowserVaultEntry,
+  BrowserVaultEntryInput,
   CodexDeviceSignInPoll,
   CodexDeviceSignInStart,
   CreateCredentialRequest,
@@ -82,6 +84,14 @@ export interface ClarifyPort {
 
 export const clarifyPortKey: InjectionKey<ClarifyPort> = Symbol("clarifyPort");
 
+/** The entries in a browser agent's vault, by the id of its credential. */
+export interface BrowserVaultPort {
+  list: (credentialId: string) => Promise<BrowserVaultEntry[]>;
+  create: (credentialId: string, data: BrowserVaultEntryInput) => Promise<BrowserVaultEntry>;
+  update: (credentialId: string, entryId: string, data: BrowserVaultEntryInput) => Promise<BrowserVaultEntry>;
+  delete: (credentialId: string, entryId: string) => Promise<void>;
+}
+
 /**
  * The credential calls the credential dialog makes: create, edit, test, model lists and OAuth.
  * Heym provides `credentialsApi`. The dialog hands the OAuth methods to its popup unbound, so an
@@ -112,6 +122,8 @@ export interface CredentialsPort {
   ) => Promise<{ config: Record<string, unknown>; account_id: string }>;
   codexDeviceStart: () => Promise<CodexDeviceSignInStart>;
   codexDevicePoll: (state: string) => Promise<CodexDeviceSignInPoll>;
+  /** Left out where the host has no vault; the dialog then shows none. */
+  vault?: BrowserVaultPort;
 }
 
 export const credentialsPortKey: InjectionKey<CredentialsPort> = Symbol("credentialsPort");

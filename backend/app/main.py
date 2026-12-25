@@ -30,6 +30,7 @@ from app.api import (
     avatars,
     bigquery_oauth,
     boards,
+    browser_vault,
     chats,
     code,
     codex_followups,
@@ -408,6 +409,7 @@ app.include_router(agent_memory.router, prefix="/api/workflows", tags=["Agent Me
 app.include_router(playwright.router, prefix="/api/playwright", tags=["Playwright"])
 app.include_router(folders.router, prefix="/api", tags=["Folders"])
 app.include_router(credentials.router, prefix="/api/credentials", tags=["Credentials"])
+app.include_router(browser_vault.router, prefix="/api/credentials", tags=["Credentials"])
 app.include_router(
     credential_setup.router, prefix="/api/credential-setup", tags=["Credential Setup"]
 )

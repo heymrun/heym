@@ -90,7 +90,7 @@ You can watch it. While the step runs, Heym shows the browser under it with a ne
 - **Downloads**: it saves an image, a linked file or what a download button gives, up to 25 MB for one file, 10 files and 60 MB in all. It saves only what your task asks for: a download that a page starts by itself is dropped, and programs, installers and scripts are never saved. In a team conversation, such as a Space in Heym Work, files and screenshots start shared with the team.
 - **Sites**: it opens the site you name and the sites its pages link to. It does not go to other services to get at a page.
 - **Forms**: Chat fills in ordinary forms, with their dates, times and options, and asks you before anything is sent; see [Approving a form](#approving-a-form).
-- **Passwords and payment**: the AI model never types or sees passwords, one-time codes or card details. When a page needs one of them, the browser pauses and you type it into a form in Heym; see [Typing in a password or code](#typing-in-a-password-or-code). It does not solve CAPTCHAs: it stops and tells you.
+- **Passwords and payment**: the AI model never types or sees passwords, one-time codes or card details. When a page needs one of them, the browser pauses and you type it into a form in Heym; see [Typing in a password or code](#typing-in-a-password-or-code). A browser agent can take it from its [vault](#the-vault-of-a-browser-agent) instead. It does not solve CAPTCHAs: it stops and tells you.
 - **Sign-in**: every task starts in a fresh browser that is signed in nowhere, and nothing is kept when it closes. For a website you use often, set up a [browser agent](#browser-agents), which stays signed in.
 - **Limits**: one task takes up to 30 actions and 4 minutes, with up to 5 screenshots. The time it waits for you does not count. When actions keep failing, or it only sees the same pages again, it stops and tells you what it found and what is missing.
 
@@ -138,10 +138,35 @@ Then call it by its name in Chat, or as `@name` in a Heym Work Space it is linke
 - **One task at a time**: two tasks with the same agent would overwrite each other's session, so the second one is refused until the first is done.
 - **Stay signed in**: signing out on the website in your own browser usually ends the session, for the agent too.
 - **Sharing**: whoever you [share](./credentials-sharing.md#broad-scope-credentials) it with acts on that website as you.
+- **Its own values**: save a password or other values in the agent's [vault](#the-vault-of-a-browser-agent), and it fills them in without asking you.
+
+#### The vault of a browser agent
+
+The vault holds what a browser agent fills in by itself: a user name, a password, a customer number, a delivery address. When a page has a field to fill in, the agent looks in the vault first. When nothing there fits, it asks you as before.
+
+Open the browser agent on the [Credentials tab](../tabs/credentials-tab.md) and select **Add value** under **Vault**. A new agent has a vault once it is created.
+
+| Field | What it is for |
+|-------|----------------|
+| **Key** | A short name such as `linkedin_password`, once per agent |
+| **Value** | What goes into the page, up to 1,000 characters. Encrypted, and never shown again after you save it |
+| **Description** | What the value is for, such as "Password of my LinkedIn account". The AI reads the key and this text to find the right value, so do not write the value here |
+| **Website** | Where the value may be entered. It starts with the agent's own website |
+| **People I share this agent with can use it** | Off: only your own tasks use the value. On: tasks of the people you share the agent with use it too |
+
+**Changing an entry.** The value field is empty when you open an entry, because Heym does not send a saved value back to the browser. Leave it empty to keep the saved value. An empty value never deletes it, and neither does one of only spaces, or `null` over the API. To replace a value, type the new one; to remove it, delete the entry.
+
+**Website.** Enter the base address. `linkedin.com` covers `https://www.linkedin.com`, other subdomains and every page there, such as `/login` or `/signin`. If you paste a full address such as `https://www.linkedin.com/login`, Heym saves `linkedin.com`. On any other website the value is refused, whatever the page or the AI model asks for. Enter `*` to allow every website, which suits an address or a phone number, not a password. Values go only into `https` pages, unless the agent's own address is `http`.
+
+**Signing in.** A form that only signs in is sent without a question. Every other form, and every button that acts in your account, still waits for [your approval](#approving-a-form); a field filled in from the vault is listed there as "From the vault". A password is entered once per task. If the website refuses it, the agent asks you instead of trying again, so a wrong password does not lock your account.
+
+**Who sees what.** The AI model gets the keys, the descriptions and the websites, never a value. The live picture shows dots in these fields, and when a page prints a value, it is replaced with `[hidden]`. Only the owner of the agent sees and changes the entries. The [audit log](./audit.md#credentials) records which key was used on which website. The values are part of [key rotation](./security.md#rotating-the-key).
+
+Up to 100 values fit in one vault. A browser task without a browser agent has no vault: the browser opens the website and asks you.
 
 #### From MCP and A2A
 
-MCP and A2A clients can use `browse_web` too. They get the answer, the screenshots and the files, without the live view and its buttons. For them, a form is sent only when the message asks for it. Otherwise Chat shows a screenshot of the filled-in form and asks in its reply, and after a yes it opens the page and fills the form in again. A button that acts in the account of a browser agent is asked about in the same way. They have no form for passwords and codes: when a page needs one, the browser stops and says so. To set up a browser agent, the client opens the form with its steps [on a Heym page](../tabs/mcp-tab.md#credentials).
+MCP and A2A clients can use `browse_web` too. They get the answer, the screenshots and the files, without the live view and its buttons. For them, a form is sent only when the message asks for it. Otherwise Chat shows a screenshot of the filled-in form and asks in its reply, and after a yes it opens the page and fills the form in again. A button that acts in the account of a browser agent is asked about in the same way. They have no form for passwords and codes: when a page needs one that is not in the [vault](#the-vault-of-a-browser-agent) of a browser agent, the browser stops and says so. To set up a browser agent, the client opens the form with its steps [on a Heym page](../tabs/mcp-tab.md#credentials).
 
 A conversation keeps its working folder between messages, so a follow-up such as "now add a column for Q4" starts from the results already computed. The folder is deleted when you delete the conversation, when you ask Chat to clear it, or after 30 days without use. Your Drive files stay where they are.
 
