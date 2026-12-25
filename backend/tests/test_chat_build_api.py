@@ -203,6 +203,7 @@ class QueuedBuildTurnTests(unittest.IsolatedAsyncioTestCase):
             created_at=datetime.now(timezone.utc),
         )
         db = AsyncMock()
+        db.get.return_value = None
         db.add = MagicMock()
         conv_result = MagicMock()
         conv_result.scalar_one_or_none.return_value = conversation
@@ -269,6 +270,9 @@ class RunChatTurnBuildTests(unittest.IsolatedAsyncioTestCase):
             async def context_block(self) -> str:
                 return "\n## Made in this conversation\n"
 
+            def follow(self, journal: Any) -> None:
+                sessions[-1]["journal"] = journal
+
         stream_kwargs: dict[str, Any] = {}
 
         async def fake_stream(*args: Any, **kwargs: Any) -> Any:
@@ -310,6 +314,7 @@ class RunChatTurnBuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sessions[0]["llm_session_id"], conv_id)
         self.assertEqual(sessions[0]["request"], BuildRequest())
         self.assertIsInstance(stream_kwargs["build"], FakeSession)
+        self.assertIs(sessions[0]["journal"], stream_kwargs["journal"])
         # What changes during a conversation goes last, after the cached build instructions.
         self.assertTrue(
             stream_kwargs["system_prompt"].endswith(

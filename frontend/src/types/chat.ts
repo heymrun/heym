@@ -103,6 +103,8 @@ export type ChatLiveEvent =
   | { type: 'draft'; round: number; text: string }
   | { type: 'progress'; round: number; message: string }
   | { type: 'tool_progress'; id: string; message: string }
+  // The server restarted while the turn ran and goes on with it: its answer is written again.
+  | { type: 'recovered' }
 
 /** A tool step starting in a streamed assistant turn. */
 export interface AssistantToolStartEvent {

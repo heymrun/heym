@@ -1,6 +1,7 @@
 import vue from "@vitejs/plugin-vue";
 import fs from "node:fs";
 import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import path from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { defineConfig, type ProxyOptions } from "vite";
@@ -58,8 +59,16 @@ const apiProxyOptions: ProxyOptions = {
       // The collab socket compares Origin with the host the browser connected to.
       if (req.headers.host) proxyReq.setHeader("Host", req.headers.host);
     });
-    proxy.on("proxyRes", (proxyRes: IncomingMessage, _req: IncomingMessage, _res: ServerResponse) => {
+    // Vite would answer 500, which reads as a failure of Heym and not as a backend that restarts.
+    proxy.on("error", (_error: Error, _req: IncomingMessage, res: ServerResponse | Socket) => {
+      if ("writeHead" in res && !res.headersSent) res.writeHead(502, { "Content-Type": "text/plain" }).end();
+    });
+    proxy.on("proxyRes", (proxyRes: IncomingMessage, _req: IncomingMessage, res: ServerResponse) => {
       delete proxyRes.headers["transfer-encoding"];
+      // A backend that stops in the middle of an answer must not leave the browser waiting for it.
+      proxyRes.on("close", () => {
+        if (!proxyRes.complete) res.destroy();
+      });
     });
   },
 };

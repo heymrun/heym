@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { ToolCall } from "@/types/chat";
-import { applyChatLiveEvent, showsThinkingBubble, visibleDraft } from "@/lib/chatLive";
+import { applyChatLiveEvent, RESTART_STEP, showsThinkingBubble, visibleDraft } from "@/lib/chatLive";
 
 const running: ToolCall = { id: "call_1", name: "execute_workflow", label: "Running", args: {}, status: "running" };
 
 describe("applyChatLiveEvent", () => {
   it("appends drafts of one round and starts over on the next", () => {
-    let state = { draft: "", draftRound: 0, progress: null as string | null, toolCalls: [running] };
+    let state = { content: "", draft: "", draftRound: 0, progress: null as string | null, toolCalls: [running] };
     state = applyChatLiveEvent(state, { type: "draft", round: 1, text: "Let me " });
     state = applyChatLiveEvent(state, { type: "draft", round: 1, text: "check." });
     expect(state.draft).toBe("Let me check.");
@@ -17,7 +17,7 @@ describe("applyChatLiveEvent", () => {
   });
 
   it("keeps the progress line and puts tool progress on its step", () => {
-    let state = { draft: "", draftRound: 0, progress: null as string | null, toolCalls: [running] };
+    let state = { content: "", draft: "", draftRound: 0, progress: null as string | null, toolCalls: [running] };
     state = applyChatLiveEvent(state, { type: "progress", round: 1, message: 'Writing "Digest"' });
     state = applyChatLiveEvent(state, { type: "tool_progress", id: "call_1", message: "Running node Fetch" });
     expect(state.progress).toBe('Writing "Digest"');
@@ -25,11 +25,33 @@ describe("applyChatLiveEvent", () => {
   });
 
   it("clears the progress line when a retry finishes and the model starts again", () => {
-    let state = { draft: "", draftRound: 0, progress: null as string | null, toolCalls: [] };
+    let state = { content: "", draft: "", draftRound: 0, progress: null as string | null, toolCalls: [] };
     state = applyChatLiveEvent(state, { type: "progress", round: 1, message: "Retrying, step 2 of 10" });
     expect(state.progress).toBe("Retrying, step 2 of 10");
     state = applyChatLiveEvent(state, { type: "progress", round: 1, message: "" });
     expect(state.progress).toBeNull();
+  });
+});
+
+describe("a turn that goes on after a restart", () => {
+  const done: ToolCall = { ...running, id: "call_0", status: "success", response_summary: "3 teams" };
+
+  it("keeps the steps, closes the interrupted one and starts the answer again", () => {
+    const before = { content: "You are", draft: "You are", draftRound: 2, progress: "Writing", toolCalls: [done, running] };
+    const state = applyChatLiveEvent(before, { type: "recovered" });
+    expect(state).toMatchObject({ content: "", draft: "", progress: null });
+    expect(state.toolCalls.map((call) => [call.name, call.status])).toEqual([
+      ["execute_workflow", "success"],
+      ["execute_workflow", "cancelled"],
+      [RESTART_STEP, "success"],
+    ]);
+    expect(state.toolCalls[0]).toEqual(done);
+  });
+
+  it("draws one line for two restarts in a row", () => {
+    const before = { content: "", draft: "", draftRound: 0, progress: null, toolCalls: [done] };
+    const once = applyChatLiveEvent(before, { type: "recovered" });
+    expect(applyChatLiveEvent(once, { type: "recovered" }).toolCalls).toEqual(once.toolCalls);
   });
 });
 

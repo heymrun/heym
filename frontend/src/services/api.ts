@@ -225,6 +225,7 @@ import type {
   WorkflowPreview,
 } from "@/types/chat";
 import { decisionBody, parseBrowserEvent } from "@/lib/chatBrowser";
+import { isProxyFailure, readPart, StreamLostError } from "@/lib/chatReconnect";
 import { parseChatWidgetChange } from "@/lib/chatWidgetChange";
 import { parseEvalSuiteSaved } from "@/lib/evalSuitePreview";
 import { widgetItem } from "@/lib/reviewQuestion";
@@ -4405,6 +4406,7 @@ export const chatApi = {
     signal?: AbortSignal,
     onLive?: (event: ChatLiveEvent) => void,
     onWidgetChange?: (change: ChatWidgetChange) => void,
+    onOpen?: () => void,
   ): Promise<void> => {
     const base = import.meta.env.VITE_API_URL || "";
     const url = `${base}/api/chats/${id}/stream`;
@@ -4414,18 +4416,21 @@ export const chatApi = {
       headers: { Accept: "text/event-stream" },
       signal,
     });
+    if (isProxyFailure(response.status)) throw new StreamLostError();
     if (!response.ok || !response.body) {
       onError(`HTTP ${response.status}`);
       return;
     }
+    onOpen?.();
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
     let reading = true;
     let yieldCounter = 0;
     while (reading) {
-      const { done, value } = await reader.read();
-      if (done) { reading = false; break; }
+      const { done, value } = await readPart(reader);
+      // The server ends a stream with `done` or `error`; without one, the connection was cut.
+      if (done) throw new StreamLostError();
       buffer += decoder.decode(value, { stream: true });
       yieldCounter++;
       if (yieldCounter % 20 === 0) {
@@ -4450,6 +4455,9 @@ export const chatApi = {
           }
           else if (parsed.type === "progress" && typeof parsed.message === "string") {
             onLive?.({ type: "progress", round: Number(parsed.round) || 0, message: parsed.message });
+          }
+          else if (parsed.type === "recovered") {
+            onLive?.({ type: "recovered" });
           }
           else if (
             parsed.type === "tool_progress" &&

@@ -121,6 +121,16 @@ A dashboard chat turn that carries `allow_build` (Heym's Chat tab, Heym Work's C
 - Every model request and test run in a build turn carries the conversation id as its OpenCode session (`ChatBuildSession.llm_session_id`); see the OpenCode section above.
 - Build turns also carry `insert_agent_memory` (`backend/app/api/chat_agent_memory.py`). It calls `insert_memory_text`, the same function as the memory dialog's AI insert route, and turns `persistentMemoryEnabled` on through `workflow_save` in the same commit. Text from the request is inserted directly. Without text, Heym asks for it: MCP clients that declared form elicitation get a free-text `elicitation/create` (`ask_form` in `mcp_elicitation.py`); everyone else gets `needs_text` and the model asks with a heym-clarify text question. Form mode never carries secrets.
 
+### Chat turns after a restart
+A running chat turn has a row in `dashboard_chat_turns`. When its process goes away, `chat_turn_recovery.py` hands the turn to a main instance, and `continue_turn` in `chats.py` goes on from the last step.
+
+- Store nothing twice. The question and the history come from `dashboard_messages`, the visible steps from `chat_stream_events`. `dashboard_chat_turn_steps` holds only what the model asked its tools and got back, compressed and encrypted, and goes with the row when the reply is done.
+- A tool call is written before it runs and its result after. A call without a result is never repeated by Heym: the model is told that the result is unknown. A new tool that only reads belongs in `READ_ONLY_CHAT_TOOLS`, so the model may simply call it again.
+- State a turn keeps in memory and needs later (`ChatBuildSession`, the cleanup proposals) must come back from the recorded calls. Add it to the recovery when you add such state.
+- A process owns a turn only while the row carries its `WORKER_ID`. `TurnTakenOver` means another process has it: write nothing more.
+- `_restart_recovery` in a reply's `tool_calls` is the line in the conversation, not a step. Code that counts or lists steps skips `INTERNAL_STEPS` (`chat_steps.py`).
+- Clients follow a reply through `followStream`, which connects again when the stream ends without `done`. Heym Work has its own copy of it. `tests/test_chat_turn_recovery.py` guards the server side on real PostgreSQL.
+
 ### Chat browser (`browse_web`)
 `backend/app/services/chat_browser/` runs one browser per tool call in the Playwright sandbox; `backend/app/api/chat_browser.py` offers it to a turn.
 

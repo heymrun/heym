@@ -67,6 +67,7 @@ from app.services.chat_skill_turn import (
     skill_save_problem,
     skill_use_instructions,
 )
+from app.services.chat_turns import TurnJournal
 from app.services.collab.saves import queue_collab_saved
 from app.services.credential_access import load_accessible_credential_ids
 from app.services.credential_catalog import (
@@ -450,6 +451,20 @@ class ChatBuildSession:
                 cancel_event=cancel_event,
             )
         )
+
+    def follow(self, journal: TurnJournal) -> None:
+        """Keep what the build tools remember with the turn, and take up what a restart left."""
+        if journal.progress.build:
+            self.progress = BuildProgress.from_state(journal.progress.build["progress"])
+            if self.cleanup is not None:
+                self.cleanup.restore(journal.progress.build["proposals"])
+        journal.build_state = self._state
+
+    def _state(self) -> dict[str, Any]:
+        return {
+            "progress": self.progress.state(),
+            "proposals": self.cleanup.state() if self.cleanup is not None else [],
+        }
 
     def skill_names(self) -> list[str]:
         """The skills this chat carries. A chat with one runs it instead of building."""

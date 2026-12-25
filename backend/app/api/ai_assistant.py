@@ -138,6 +138,7 @@ from app.services.chat_round_stream import (
     stream_round,
 )
 from app.services.chat_round_stream import is_context_overflow_error as _is_context_overflow_error
+from app.services.chat_turns import TurnJournal
 from app.services.codex_followup_service import get_codex_followup_by_token
 from app.services.credential_access import (
     get_accessible_credential,
@@ -3795,6 +3796,7 @@ async def stream_dashboard_chat(
     browser: "ChatBrowserTools | None" = None,
     repeat_guard: EarlierReply | None = None,
     team_id: uuid.UUID | None = None,
+    journal: TurnJournal | None = None,
 ) -> AsyncGenerator[str, None]:
     """Run dashboard chat with tool use: loop non-streaming calls with tools until no tool_calls, then yield final content.
 
@@ -3806,6 +3808,8 @@ async def stream_dashboard_chat(
     read-only tools only, and any other call it makes is refused without running.
     With `team_id`, the conversation is that team's, and a workflow the turn creates starts
     shared with it.
+    With `journal`, every tool call is written down before it runs and its result after, and a
+    turn that a restart cut off goes on from what the journal already holds.
     """
     user_id = user.id
     is_reasoning = is_reasoning_model(model)
@@ -3819,6 +3823,9 @@ async def stream_dashboard_chat(
 
     messages_to_use = _append_date_to_user_messages(messages)
     rounds = 0
+    if journal is not None:
+        messages_to_use = [*messages_to_use, *journal.progress.messages]
+        rounds = journal.progress.rounds
     start_time = time.time()
     response_parts: list[str] = []
     run_steps: list[dict[str, Any]] = []
@@ -4181,23 +4188,24 @@ async def stream_dashboard_chat(
 
             # Every call of a round cut at the output token limit is refused, complete or not.
             round_truncated = is_truncated_turn(getattr(choice, "finish_reason", None))
-            messages_to_use.append(
-                {
-                    "role": "assistant",
-                    "content": msg.content or "",
-                    "tool_calls": [
-                        {
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.function.name,
-                                "arguments": tc.function.arguments,
-                            },
-                        }
-                        for tc in msg.tool_calls
-                    ],
-                }
-            )
+            asked = {
+                "role": "assistant",
+                "content": msg.content or "",
+                "tool_calls": [
+                    {
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments,
+                        },
+                    }
+                    for tc in msg.tool_calls
+                ],
+            }
+            messages_to_use.append(asked)
+            if journal is not None:
+                await journal.add(asked)
             for tc in msg.tool_calls:
                 name = tc.function.name
                 tool_started = time.time()
@@ -5863,9 +5871,10 @@ async def stream_dashboard_chat(
                     }
                 )
                 active_tool = None
-                messages_to_use.append(
-                    {"role": "tool", "content": content_for_llm, "tool_call_id": tc.id}
-                )
+                answer = {"role": "tool", "content": content_for_llm, "tool_call_id": tc.id}
+                messages_to_use.append(answer)
+                if journal is not None:
+                    await journal.add(answer)
             truncated_rounds = truncated_rounds + 1 if round_truncated else 0
             if truncated_rounds >= MAX_TRUNCATED_TOOL_TURNS:
                 cut_error = (
