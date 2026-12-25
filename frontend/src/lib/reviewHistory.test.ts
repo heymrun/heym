@@ -4,6 +4,7 @@ import {
   pendingReviewOf,
   reviewHistoryOf,
   reviewTokenOf,
+  waitingPageOf,
   withoutRepeats,
 } from "@/lib/reviewHistory";
 
@@ -116,6 +117,37 @@ describe("pendingReviewOf", () => {
     expect(pendingReviewOf({ ...waiting, decision: "accepted" })).toBeNull();
     expect(pendingReviewOf({ ...waiting, reviewUrl: null })).toBeNull();
     expect(pendingReviewOf("text")).toBeNull();
+  });
+});
+
+describe("waitingPageOf", () => {
+  const question = (id: string, decision: string | null = null): Record<string, unknown> => ({
+    decision,
+    requestId: id,
+    reviewUrl: `https://heym.example/review/${id}`,
+    summary: "Send the reply?",
+    draftText: "Dear buyer",
+  });
+
+  it("finds the open review among the steps of a run", () => {
+    expect(
+      waitingPageOf([
+        { output: question("first", "accepted") },
+        { output: question("second") },
+        { output: { text: "A step of the notify branch" } },
+      ]),
+    ).toBe("https://heym.example/review/second");
+  });
+
+  it("finds the page that answers Codex", () => {
+    const answerUrl = "https://heym.example/codex/followup/tok";
+    expect(waitingPageOf([{ output: { status: "needs_input", answerUrl } }])).toBe(answerUrl);
+  });
+
+  it("finds nothing when no step waits, also after an answered one", () => {
+    expect(waitingPageOf([])).toBeNull();
+    expect(waitingPageOf([{ output: question("first", "refused") }, { output: {} }])).toBeNull();
+    expect(waitingPageOf([{ output: question("first"), metadata: { hitl_wait: true } }])).toBeNull();
   });
 });
 

@@ -633,6 +633,9 @@ watch(
     if (selectedTable.value?.id === parsed.id) {
       return;
     }
+    // Ctrl+K goes from one table straight to another; an open cell or new row stays behind.
+    editingCell.value = null;
+    addingRow.value = false;
     detailLoading.value = true;
     try {
       selectedTable.value = await dataTablesApi.get(parsed.id);

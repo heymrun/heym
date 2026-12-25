@@ -389,8 +389,7 @@ async function loadWorkflows(): Promise<void> {
 }
 
 onMounted(async () => {
-  await authStore.fetchUser();
-  await Promise.all([loadSuites(), loadWorkflows()]);
+  // Listeners first, so that Ctrl+K works while the page is still filling.
   window.addEventListener("keydown", handleKeyDown);
   const unsub = onDismissOverlays(() => {
     historyOpen.value = false;
@@ -398,6 +397,8 @@ onMounted(async () => {
     showCommandPalette.value = false;
   });
   onUnmounted(() => unsub());
+  await authStore.fetchUser();
+  await Promise.all([loadSuites(), loadWorkflows()]);
 });
 
 onUnmounted(() => {

@@ -54,7 +54,7 @@ Typing any printable character on the canvas (when no text input is focused) ope
 
 ## Command Palette (`Ctrl + K`)
 
-The Command Palette is available from the editor, dashboard, docs, and evals views. It lets you quickly navigate to workflows, tabs, and documentation pages without leaving the keyboard.
+The Command Palette is available from the editor, dashboard, docs, and evals views. It lets you quickly navigate to workflows, tabs, data tables, dashboards, credentials, and documentation pages without leaving the keyboard.
 
 | Shortcut | Action |
 |----------|--------|
@@ -62,7 +62,16 @@ The Command Palette is available from the editor, dashboard, docs, and evals vie
 | `↑` / `↓` | Navigate the results list |
 | `Tab` / `Shift + Tab` | Navigate the results list |
 | `Enter` | Open the selected item |
+| `Ctrl + Enter` / `Cmd + Enter`, or `Ctrl` / `Cmd` + click | Open the selected item in a new browser tab |
 | `Escape` | Close the palette |
+
+Data tables, dashboards and credentials open directly, your own and the ones shared with you:
+
+- A [data table](../tabs/datatable-tab.md) opens with its rows. Its description is searched too.
+- A [dashboard](../tabs/dashboard-tab.md) opens in the Dashboard tab.
+- A [credential](../tabs/credentials-tab.md) opens in its edit dialog. Its type is searched too, so `openai` finds every OpenAI credential. A credential you cannot edit, such as a shared one, is highlighted in the list instead.
+
+Add a word for the kind when names are similar: `converter table`, `sales dashboard`, `mail credential`. The word alone, such as `credentials`, lists them all.
 
 ## Dashboard Shortcuts
 

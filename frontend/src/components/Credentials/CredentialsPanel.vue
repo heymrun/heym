@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { Boxes, Brain, Database, Globe, Key, KeyRound, MessageSquare, Plus, Search, Share2, Shield, Terminal, Trash2, Users, X } from "lucide-vue-next";
 
 import type { Credential, CredentialListItem, CredentialShare, CredentialType } from "@/types/credential";
 import type { Team, TeamShare } from "@/types/team";
 
 import CredentialDialog from "@/components/Credentials/CredentialDialog.vue";
+import { useCredentialLink } from "@/components/Credentials/useCredentialLink";
 import { onDismissOverlays, pushOverlayState } from "@/composables/useOverlayBackHandler";
 import Button from "@/components/ui/Button.vue";
 import Card from "@/components/ui/Card.vue";
@@ -86,7 +87,16 @@ const shareTeamId = ref("");
 const sharingLoading = ref(false);
 const shareError = ref("");
 
-onMounted(loadCredentials);
+let firstLoad: Promise<void> = Promise.resolve();
+onMounted(() => {
+  firstLoad = loadCredentials();
+});
+useCredentialLink(openLinkedCredential);
+
+/** The credential Ctrl+K pointed at when it has no form to open, such as a shared one. */
+const highlightedId = ref<string | null>(null);
+let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+onUnmounted(() => clearTimeout(highlightTimer));
 
 const unsubscribeDismissOverlays = onDismissOverlays(() => {
   showDialog.value = false;
@@ -186,6 +196,32 @@ async function openEditDialog(credential: CredentialListItem): Promise<void> {
   editingCredential.value = full;
   showDialog.value = true;
   pushOverlayState();
+}
+
+/** Only the owner edits a credential, and Kubernetes or an OAuth sign-in manages its own. */
+function canEdit(credential: CredentialListItem): boolean {
+  return credential.type !== "agent_mcp_login" && !credential.is_shared && !credential.source;
+}
+
+async function openLinkedCredential(id: string): Promise<void> {
+  await firstLoad;
+  if (!credentials.value.some((credential) => credential.id === id)) await loadCredentials();
+  const credential = credentials.value.find((item) => item.id === id);
+  if (!credential) return;
+  if (canEdit(credential)) {
+    // The dialog reads its credential when it opens, so one that is open closes first.
+    showDialog.value = false;
+    await openEditDialog(credential);
+    return;
+  }
+  clearCredentialSearch();
+  highlightedId.value = id;
+  clearTimeout(highlightTimer);
+  highlightTimer = setTimeout(() => {
+    highlightedId.value = null;
+  }, 3000);
+  await nextTick();
+  document.getElementById(`credential-${id}`)?.scrollIntoView({ block: "center" });
 }
 
 async function deleteCredential(id: string, event: Event): Promise<void> {
@@ -430,15 +466,17 @@ async function removeCredentialTeamShare(teamId: string): Promise<void> {
     >
       <Card
         v-for="(credential, index) in filteredCredentials"
+        :id="`credential-${credential.id}`"
         :key="credential.id"
         :data-testid="`credential-card-${credential.id}`"
         :class="cn(
           'credential-card p-5 group',
           credential.type === 'agent_mcp_login' ? 'cursor-default' : 'cursor-pointer',
-          (credential.is_shared || credential.source) && 'shared-card'
+          (credential.is_shared || credential.source) && 'shared-card',
+          highlightedId === credential.id && 'outline outline-2 -outline-offset-2 outline-primary'
         )"
         :style="{ animationDelay: `${index * 50}ms` }"
-        @click="credential.type !== 'agent_mcp_login' && !credential.is_shared && !credential.source && openEditDialog(credential)"
+        @click="canEdit(credential) && openEditDialog(credential)"
       >
         <div class="flex items-start justify-between mb-3">
           <div class="flex items-center gap-3">

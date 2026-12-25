@@ -74,6 +74,8 @@ When HITL is enabled, the agent also exposes a second canvas output handle label
 6. Heym resumes the workflow from the stored snapshot with the answer
 7. If a later step also requires approval, or the reviewer asked for changes, another question waits in the same run with its own review link
 
+While a run waits, the header of the editor's **Execution Log** shows a hand icon next to `PENDING`. Click it to open the review page in a new browser tab. It works for agents with human review, Approval nodes and Slack approvals, buttons and forms, and it also opens the answer page of a [Codex](../nodes/codex-node.md) question.
+
 ## If Nobody Answers
 
 A question ends after 168 hours (seven days). Its link and its Slack buttons stop working, and the run ends as `cancelled` with the reason in [Execution History](./execution-history.md).
