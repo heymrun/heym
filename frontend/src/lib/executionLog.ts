@@ -44,7 +44,7 @@ function getMetadataInteger(result: NodeResult, key: string): number | null {
   return value !== null && Number.isInteger(value) ? value : null;
 }
 
-export function isHitlWaitNodeResult(result: NodeResult): boolean {
+export function isHitlWaitNodeResult(result: Pick<NodeResult, "metadata">): boolean {
   return result.metadata?.hitl_wait === true;
 }
 

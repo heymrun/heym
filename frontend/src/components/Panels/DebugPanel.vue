@@ -5,7 +5,7 @@ import { useVueFlow } from "@vue-flow/core";
 import DOMPurify from "dompurify";
 import { jsonrepair } from "jsonrepair";
 import { marked } from "marked";
-import { AlertCircle, Bot, CheckCircle2, ChevronDown, ChevronUp, ChevronsUp, Clock, Copy, Download, ExternalLink, GripHorizontal, LayoutGrid, Loader2, LocateFixed, Maximize2, Mic, MicOff, Minimize2, Paperclip, RefreshCcw, RotateCcw, Send, Sparkles, Square, Terminal, Timer, Trash2, Upload, X } from "lucide-vue-next";
+import { AlertCircle, Bot, CheckCircle2, ChevronDown, ChevronUp, ChevronsUp, Clock, Copy, Download, ExternalLink, GripHorizontal, Hand, LayoutGrid, Loader2, LocateFixed, Maximize2, Mic, MicOff, Minimize2, Paperclip, RefreshCcw, RotateCcw, Send, Sparkles, Square, Terminal, Timer, Trash2, Upload, X } from "lucide-vue-next";
 
 import type { FileAttachmentPayload } from "@/types/chat";
 import type { CredentialListItem, LLMModel } from "@/types/credential";
@@ -93,7 +93,7 @@ import {
 } from "@/lib/executionImages";
 import { looksLikeMarkdown } from "@/lib/markdown";
 import { convertMarkdownTables } from "@/lib/markdownTables";
-import { pendingReviewOf, reviewHistoryOf } from "@/lib/reviewHistory";
+import { pendingReviewOf, reviewHistoryOf, waitingPageOf } from "@/lib/reviewHistory";
 import { NODE_DOC_SLUGS } from "@/lib/nodeDocSlugs";
 import { cn, formatFileSize } from "@/lib/utils";
 import { buildMeasuredNodeSizeMap, getWorkflowNodeLayoutSize } from "@/lib/workflowLayout";
@@ -390,6 +390,13 @@ const extendedExecutionRows = computed((): NodeResult[] => {
     return executionResult.value.node_results;
   }
   return nodeResults.value;
+});
+
+/** What the run waits for, whichever node is selected; an ended run waits for nothing. */
+const waitingPageUrl = computed((): string | null => {
+  const status = executionResult.value?.status;
+  if (status && status !== "pending") return null;
+  return waitingPageOf(extendedExecutionRows.value);
 });
 
 const graphOnlyExecutionRows = computed((): NodeResult[] =>
@@ -2911,6 +2918,16 @@ function renderContent(content: string): string {
             {{ executionResult.execution_time_ms.toFixed(2) }}ms
           </span>
         </div>
+        <Button
+          v-if="waitingPageUrl"
+          variant="ghost"
+          size="icon"
+          class="h-9 w-9 min-h-9 min-w-9 text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 md:h-7 md:w-7"
+          title="Open the pending request in a new tab"
+          @click.stop="openExternal(waitingPageUrl)"
+        >
+          <Hand class="w-3.5 h-3.5" />
+        </Button>
         <Button
           v-if="isExecuting"
           variant="destructive"

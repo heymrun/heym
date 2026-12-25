@@ -1,3 +1,7 @@
+import type { NodeResult } from "@/types/workflow";
+
+import { isHitlWaitNodeResult } from "@/lib/executionLog";
+
 /** One decision about a run, ready to show. */
 export interface ReviewedEntry {
   key: string;
@@ -132,6 +136,20 @@ export function pendingReviewOf(output: unknown): PendingReview | null {
     shareMarkdown: text(stored.shareMarkdown),
     history: Array.isArray(stored.hitlHistory) ? reviewHistoryOf(stored) : [],
   };
+}
+
+/** The page that answers what a run waits for: a review, or a question from Codex. */
+export function waitingPageOf(results: Pick<NodeResult, "output" | "metadata">[]): string | null {
+  for (const result of [...results].reverse()) {
+    if (isHitlWaitNodeResult(result)) continue;
+    const output = record(result.output);
+    const url =
+      output?.status === "needs_input"
+        ? text(output.answerUrl)
+        : pendingReviewOf(output)?.reviewUrl;
+    if (url) return url;
+  }
+  return null;
 }
 
 /** The token in a review link, which opens and answers the review. */

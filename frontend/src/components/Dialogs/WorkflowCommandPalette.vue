@@ -32,8 +32,14 @@ import type { NodeTemplate, WorkflowTemplate } from "@/features/templates/types/
 import type { WorkflowListItem } from "@/types/workflow";
 import { heymWebUrl } from "@/lib/heymWeb";
 
+import { usePaletteResources } from "@/composables/usePaletteResources";
 import { usePluginDocCategories } from "@/composables/usePluginDocCategories";
 import { getAllDocItems } from "@/docs/manifest";
+import {
+  type PaletteResource,
+  type PaletteResourceKind,
+  searchPaletteResources,
+} from "@/lib/paletteResources";
 import {
   type PaletteQuery,
   type PaletteScope,
@@ -72,9 +78,16 @@ const TABS = [
 /** Words that bring up the Heym Work item, which opens heym.run/enterprise. */
 const ENTERPRISE_KEYWORDS = ["heym work", "work", "enterprise", "business", "license"];
 
+const RESOURCE_GROUPS: { kind: PaletteResourceKind; label: string; icon: typeof Table2 }[] = [
+  { kind: "data-table", label: "Data Tables", icon: Table2 },
+  { kind: "dashboard", label: "Dashboards", icon: LayoutDashboard },
+  { kind: "credential", label: "Credentials", icon: Key },
+];
+
 type PaletteItemType =
   | "history"
   | "tab"
+  | "resource"
   | "workflow"
   | "doc"
   | "template"
@@ -106,6 +119,7 @@ interface PaletteItem {
   categoryLabel?: string;
   template?: WorkflowTemplate;
   nodeTemplate?: NodeTemplate;
+  resource?: PaletteResource;
 }
 
 interface Props {
@@ -134,6 +148,7 @@ const emit = defineEmits<{
 
 const { getRecent } = useRecentWorkflows();
 const { pluginDocCategories, loadPluginDocCategories } = usePluginDocCategories();
+const { resources, loadResources, openResource } = usePaletteResources();
 const folderStore = useFolderStore();
 const workflowTemplates = ref<WorkflowTemplate[]>([]);
 const nodeTemplates = ref<NodeTemplate[]>([]);
@@ -319,7 +334,26 @@ const categoryGroups = computed((): CategoryGroup[] => {
     groups.push({ id: "tabs", label: "Go to tab", items: tabItems });
   }
 
-  // 5. Templates (workflow + node)
+  // 5. The user's data tables, dashboards and credentials, below the tabs so that typing a
+  // tab's name and pressing Enter still opens the tab
+  if (scope === null) {
+    for (const { kind, label, icon } of RESOURCE_GROUPS) {
+      const items: PaletteItem[] = searchPaletteResources(resources.value[kind], kind, terms).map(
+        (resource) => ({
+          type: "resource" as const,
+          id: resource.id,
+          label: resource.name,
+          icon,
+          resource,
+        }),
+      );
+      if (items.length > 0) {
+        groups.push({ id: kind, label, items });
+      }
+    }
+  }
+
+  // 6. Templates (workflow + node)
   if (!props.hideTemplates) {
     const templateItems: PaletteItem[] = [
       ...filteredTemplates.value.map((t) => ({
@@ -344,7 +378,7 @@ const categoryGroups = computed((): CategoryGroup[] => {
     }
   }
 
-  // 5. Documentation (always last)
+  // 7. Documentation (always last)
   const docItems: PaletteItem[] = filteredDocs.value.map((item) => ({
     type: "doc" as const,
     id: `${item.categoryId}-${item.slug}`,
@@ -431,6 +465,7 @@ watch(
       searchQuery.value = "";
       selectedIndex.value = 0;
       fetchTemplates();
+      void loadResources();
       void loadPluginDocCategories();
       nextTick(() => {
         inputRef.value?.focus();
@@ -528,6 +563,9 @@ function handleSelectItem(
   selectedIndex.value = index;
   if (item.type === "tab") {
     emit("tabSelect", item.id, event);
+  } else if (item.type === "resource" && item.resource) {
+    openResource(item.resource, event);
+    emit("close");
   } else if (item.type === "doc" && item.categoryId && item.slug) {
     emit("docSelect", item.categoryId, item.slug, event);
   } else if (item.type === "template") {
@@ -596,7 +634,7 @@ onUnmounted(() => {
                 v-model="searchQuery"
                 type="text"
                 class="flex-1 bg-transparent border-0 outline-none text-sm placeholder:text-muted-foreground/60 focus:outline-none"
-                placeholder="Search workflows, tabs, docs..."
+                placeholder="Search workflows, tables, dashboards, credentials..."
                 aria-label="Command palette search"
                 autocomplete="off"
               >
@@ -666,9 +704,11 @@ onUnmounted(() => {
                                       ? 'bg-violet-500/10 text-violet-600 dark:text-violet-400'
                                       : item.type === 'runbook'
                                         ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
-                                        : item.workflow?.scheduled_for_deletion
-                                          ? 'bg-destructive/10 text-destructive'
-                                          : 'bg-primary/10 text-primary'
+                                        : item.type === 'resource'
+                                          ? 'bg-teal-500/10 text-teal-600 dark:text-teal-400'
+                                          : item.workflow?.scheduled_for_deletion
+                                            ? 'bg-destructive/10 text-destructive'
+                                            : 'bg-primary/10 text-primary'
                     )"
                   >
                     <div
@@ -715,6 +755,12 @@ onUnmounted(() => {
                       class="text-xs text-muted-foreground mt-0.5"
                     >
                       Go to tab
+                    </div>
+                    <div
+                      v-else-if="item.type === 'resource'"
+                      class="text-xs text-muted-foreground truncate mt-0.5"
+                    >
+                      {{ item.resource?.detail }}
                     </div>
                     <div
                       v-else-if="item.type === 'template'"

@@ -16,6 +16,8 @@ The **DataTable** tab lets you create and manage structured data tables directly
 
 Use the search field above the table list, or press **Ctrl+F** (or **Cmd+F**), to filter tables by name or description as you type. Press **Escape** to clear the search.
 
+From any page, press **Ctrl+K** (or **Cmd+K**) and type a table's name to open it directly.
+
 ## Columns
 
 Each column has:

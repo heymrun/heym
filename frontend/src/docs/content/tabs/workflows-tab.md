@@ -157,8 +157,11 @@ The check is part of the save request itself, so it costs no extra round trip an
 
 Press **Ctrl+K** (or **Cmd+K**) to open the command palette. You can:
 - Search workflows by name
+- Open a [data table](./datatable-tab.md), a [dashboard](./dashboard-tab.md) or a [credential](./credentials-tab.md) directly by its name
 - Jump to any [dashboard tab](./credentials-tab.md)
 - Open recent workflows
+
+See [Keyboard Shortcuts](../reference/keyboard-shortcuts.md) for all of its keys.
 
 ## Related
 

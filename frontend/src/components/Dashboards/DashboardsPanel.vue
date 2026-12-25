@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, ref, watch } from "vue";
 import axios from "axios";
 import { useRouter } from "vue-router";
 import { Loader2, Plus, Sparkles } from "lucide-vue-next";
@@ -134,6 +134,14 @@ async function onDashboardDeleted(): Promise<void> {
   const next = dashboardStore.defaultDashboardId(null);
   if (next) await openDashboardWithUrl(next);
 }
+
+// Ctrl+K, Back and Forward change the dashboard through the URL; editing ends with it.
+watch(
+  () => dashboardStore.activeDashboard?.id,
+  () => {
+    editMode.value = false;
+  },
+);
 
 onMounted(() => {
   void loadDashboards();

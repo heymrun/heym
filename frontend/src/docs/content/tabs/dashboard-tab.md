@@ -9,7 +9,7 @@ The **Dashboard** tab is a Grafana-style space where you build grids of chart wi
 
 Everyone starts with one dashboard, created the first time they open the tab. Use the dashboard selector at the top of the tab to switch between dashboards, and **+** next to it to create a new one. The selector lists your own dashboards first, then the ones shared with you, labelled with the name of the person who shared them.
 
-The tab reopens the dashboard you used last, and the address bar carries the open dashboard (`?tab=dashboard&dashboard=<id>`), so a link opens that exact dashboard for anyone who has access to it.
+The tab reopens the dashboard you used last, and the address bar carries the open dashboard (`?tab=dashboard&dashboard=<id>`), so a link opens that exact dashboard for anyone who has access to it. From any page, press **Ctrl+K** (or **Cmd+K**) and type a dashboard's name to open it directly.
 
 The settings button (owners only) renames the dashboard, sets which records it accepts as a [detail page](#detail-pages), manages sharing, and deletes it. Deleting a dashboard removes its widgets and their workflows. You always keep at least one dashboard of your own, so the last one cannot be deleted.
 

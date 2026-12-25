@@ -180,14 +180,22 @@ function openCredentialsTab(): void {
   activeTab.value = "credentials";
 }
 
+/** What a link may name on a tab besides the tab itself, such as the dashboard to open. */
+const TAB_LINK_PARAMS: Partial<Record<TabKey, string[]>> = {
+  traces: ["traceId"],
+  dashboard: ["dashboard", "record", "label"],
+  credentials: ["credential"],
+};
+
 watch(activeTab, (newTab) => {
   const routeTab = Array.isArray(routeTabParam.value) ? routeTabParam.value[0] : routeTabParam.value;
   const isDataTableSubRoute =
     newTab === "datatable" && typeof routeTab === "string" && routeTab.startsWith("datatable/");
   if (!isDataTableSubRoute && (newTab !== "board" || routeTab !== "board")) {
     const query: Record<string, string> = newTab === "workflows" ? {} : { tab: newTab };
-    if (newTab === "traces" && typeof route.query.traceId === "string") {
-      query.traceId = route.query.traceId;
+    for (const param of TAB_LINK_PARAMS[newTab] ?? []) {
+      const value = route.query[param];
+      if (typeof value === "string") query[param] = value;
     }
     router.replace({ path: "/", query });
   }
@@ -909,14 +917,9 @@ function onNodeTemplateSelectFromPalette(template: NodeTemplate): void {
 }
 
 onMounted(async () => {
-  await authStore.fetchUser();
-  quickDrawerStore.hydratePreferences();
-  await Promise.all([openHome(), folderStore.fetchFolderTree()]);
-  if (workflows.value.length === 0 && folderStore.folderTree.length === 0) {
-    await loadRecentTemplates();
-  }
-  document.addEventListener("click", closeContextMenu);
+  // Listeners first, so that Ctrl+K works while the page is still filling.
   window.addEventListener("keydown", handleKeyDown);
+  document.addEventListener("click", closeContextMenu);
   window.addEventListener("storage", onQuickDrawerPreferencesStorage);
   removeOverlayDismiss = onDismissOverlays(() => {
     showCreateDialog.value = false;
@@ -933,6 +936,12 @@ onMounted(async () => {
     closePreviewSheet();
     clearWorkflowSearch();
   });
+  await authStore.fetchUser();
+  quickDrawerStore.hydratePreferences();
+  await Promise.all([openHome(), folderStore.fetchFolderTree()]);
+  if (workflows.value.length === 0 && folderStore.folderTree.length === 0) {
+    await loadRecentTemplates();
+  }
 });
 
 onUnmounted(() => {

@@ -62,6 +62,7 @@ show node animations and logs as new nodes start and finish.
 
 ### Actions
 
+- **Open the pending request** – While the run waits for a person, the hand icon in the header opens the [review page](./human-in-the-loop.md#review-flow) in a new tab
 - **Copy as JSON** – Copy the full execution log to clipboard
 - **Open in JSON editor** – Opens the log in JSON Hero or JSON Editor Online for inspection
 - **Download generated files** – If a skill produced downloadable files (`_generated_files`), a Download button appears. Single file downloads directly; multiple files open a selection popup.

@@ -154,6 +154,17 @@ test("writes the text again after a change request and goes on once it is approv
     const waiting = page.getByTestId("pending-review");
     await expect(waiting.getByText("Send this reply?")).toBeVisible({ timeout: 20_000 });
     await expect(waiting.getByText("A long first draft")).toBeVisible();
+
+    // The header opens the review page in a new tab, whatever the log shows.
+    const openPending = page.getByRole("button", { name: "Open the pending request in a new tab" });
+    const [reviewPage] = await Promise.all([
+      page.context().waitForEvent("page"),
+      openPending.click(),
+    ]);
+    await expect(reviewPage).toHaveURL(/\/review\//);
+    await expect(reviewPage.getByText("A long first draft")).toBeVisible();
+    await reviewPage.close();
+
     await waiting.getByRole("button", { name: "Request changes" }).click();
     await waiting.getByLabel("What should change?").fill("Make it shorter");
     await waiting.getByRole("button", { name: "Send changes" }).click();
@@ -172,6 +183,7 @@ test("writes the text again after a change request and goes on once it is approv
       status: "success",
       outputs: { send: { text: "Sent: A short second draft" } },
     });
+    await expect(openPending).toHaveCount(0);
   } finally {
     await deleteWorkflow(page, workflow.id);
     await deleteCredential(page, credentialId);

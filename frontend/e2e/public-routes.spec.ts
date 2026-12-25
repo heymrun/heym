@@ -119,7 +119,7 @@ test("finds Kubernetes deployment from docs navigation and Ctrl+K", async ({ pag
   await page.goto("/docs/getting-started/introduction");
   await expect(page.getByRole("heading", { name: "Introduction", exact: true })).toBeVisible();
   await page.keyboard.press("Control+k");
-  await page.getByPlaceholder("Search workflows, tabs, docs...").fill("kubernetes");
+  await page.getByRole("textbox", { name: "Command palette search" }).fill("kubernetes");
   await page.getByRole("option", { name: /Kubernetes Deployment/ }).click();
   await expect(page).toHaveURL(/\/docs\/getting-started\/kubernetes$/);
   await expect(page.getByRole("heading", { name: "Heym on Kubernetes", exact: true })).toBeVisible();

@@ -59,11 +59,12 @@ export function useDashboardRoute(): DashboardRoute {
     if (target) await show(target, target === requested ? page.value : null, "replace");
   }
 
-  // Back and Forward change the URL alone; follow it to the dashboard it names.
+  // Back, Forward and Ctrl+K change the URL alone; follow it to the dashboard it names.
   watch(
     () => route.query.dashboard,
     (dashboardId) => {
       if (typeof dashboardId === "string" && dashboardId !== dashboardStore.activeDashboard?.id) {
+        loadError.value = null;
         void dashboardStore.openDashboard(dashboardId).catch(() => {
           loadError.value = "Failed to load the dashboard";
         });

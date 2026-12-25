@@ -56,6 +56,8 @@ OAuth credentials open the provider's authorization page in a popup. If the brow
 
 Use the search field above the list, or press **Ctrl+F** (or **Cmd+F**), to filter credentials by name or type as you type. Press **Escape** to clear the search.
 
+From any page, press **Ctrl+K** (or **Cmd+K**) and type a credential's name to open it directly.
+
 ## Editing and Deleting
 
 - **Edit** – Update credential values (sensitive values are masked)
