@@ -199,3 +199,69 @@ test("omits description on rename-only edit and preserves concurrent description
     await deleteTeam(page, team.id);
   }
 });
+
+test("shows fallback errors instead of raw 422 details on create, edit, and add member", async ({
+  page,
+}) => {
+  const overlongName = "a".repeat(256);
+  const teamName = `E2E Team Validation ${Date.now()}`;
+
+  await page.goto("/?tab=teams");
+  await expect(page.getByRole("main").getByRole("heading", { name: "Teams", exact: true })).toBeVisible();
+
+  // 1. New Team dialog with a 256-character name -> 422 -> fallback text
+  await page.getByRole("button", { name: /New Team|Create Team/ }).first().click();
+  await page.locator("#new-name").fill(overlongName);
+  const create422Promise = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/teams",
+  );
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  const create422Response = await create422Promise;
+  expect(create422Response.status()).toBe(422);
+  await expect(page.getByText("Failed to create team", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  const createRes = await page.request.post("/api/teams", {
+    data: { name: teamName },
+  });
+  expect(createRes.status()).toBe(201);
+  const team = (await createRes.json()) as { id: string };
+
+  try {
+    await page.reload();
+    const teamCard = page.getByRole("heading", { name: teamName, level: 3 });
+    await expect(teamCard).toBeVisible();
+    await teamCard.click();
+    await expect(page.getByTitle("Edit")).toBeVisible();
+
+    // 2. Edit Team dialog with a 256-character name -> 422 -> fallback text
+    await page.getByTitle("Edit").click();
+    await page.locator("#edit-name").fill(overlongName);
+    const update422Promise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        new URL(response.url()).pathname === `/api/teams/${team.id}`,
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const update422Response = await update422Promise;
+    expect(update422Response.status()).toBe(422);
+    await expect(page.getByText("Failed to update team", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    // 3. Add member with an invalid email -> 422 -> fallback text
+    await page.getByPlaceholder("user@example.com").fill("abc");
+    const addMember422Promise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === `/api/teams/${team.id}/members`,
+    );
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const addMember422Response = await addMember422Promise;
+    expect(addMember422Response.status()).toBe(422);
+    await expect(page.getByText("Failed to add member", { exact: true })).toBeVisible();
+  } finally {
+    await deleteTeam(page, team.id);
+  }
+});
