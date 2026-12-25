@@ -34,7 +34,15 @@ test("shows cancelled chat traces and interrupted model calls", async ({ page })
 });
 
 test("shows the traces empty state and filter controls", async ({ page }) => {
+  // Specs that ran before leave traces of their models with the shared E2E user.
+  const isTraceList = (url: URL): boolean => url.pathname === "/api/traces";
+  await page.route(isTraceList, (route) =>
+    route.fulfill({ json: { items: [], total: 0, limit: 50, offset: 0 } }),
+  );
+  // The panel says the same for a moment before it asks for the list.
+  const listed = page.waitForResponse((response) => isTraceList(new URL(response.url())));
   await page.goto("/?tab=traces");
+  await listed;
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { name: "Traces", exact: true })).toBeVisible();
   await expect(main.getByText("No traces yet.", { exact: true })).toBeVisible();

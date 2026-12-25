@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.db.models import (
     ENCRYPTION_CANARY_ID,
     SSO_SETTINGS_ID,
+    BrowserVaultEntry,
     Credential,
     EncryptionCanary,
     KeyRotation,
@@ -129,7 +130,7 @@ def fleet_status(instances: list[registry.InstanceView], *, now: datetime) -> Fl
 
 
 async def _stored_tokens(db: AsyncSession) -> AsyncIterator[tuple[str, uuid.UUID | None, str]]:
-    """Every stored ciphertext: (kind, credential id or None, token)."""
+    """Every stored ciphertext: (kind, row id or None, token)."""
     last: uuid.UUID | None = None
     while True:
         query = (
@@ -156,6 +157,13 @@ async def _stored_tokens(db: AsyncSession) -> AsyncIterator[tuple[str, uuid.UUID
     )
     for user_id, token in history_key_rows.all():
         yield "history_key", user_id, token
+    vault_rows = await db.execute(
+        select(BrowserVaultEntry.id, BrowserVaultEntry.encrypted_value).order_by(
+            BrowserVaultEntry.id
+        )
+    )
+    for entry_id, token in vault_rows.all():
+        yield "browser_vault", entry_id, token
     sso = await db.get(SsoSettings, SSO_SETTINGS_ID)
     if sso is not None and sso.encrypted_client_secret:
         yield "sso", None, sso.encrypted_client_secret
@@ -328,10 +336,36 @@ async def _rewrite_history_keys(db: AsyncSession) -> int:
     return rewritten
 
 
+async def _rewrite_vault_values(db: AsyncSession) -> int:
+    """The values in the vaults of browser agents: a few for each agent."""
+    rows = (
+        await db.execute(
+            select(BrowserVaultEntry.id, BrowserVaultEntry.encrypted_value)
+            .order_by(BrowserVaultEntry.id)
+            # A value the owner saves meanwhile waits, so it is not overwritten with the old one.
+            .with_for_update()
+        )
+    ).all()
+    new_tokens = await asyncio.to_thread(_rotate_all, [token for _, token in rows])
+    rewritten = 0
+    for (entry_id, _), new_token in zip(rows, new_tokens):
+        if new_token is None:
+            continue
+        await db.execute(
+            update(BrowserVaultEntry)
+            .where(BrowserVaultEntry.id == entry_id)
+            .values(encrypted_value=new_token, updated_at=BrowserVaultEntry.updated_at)
+        )
+        rewritten += 1
+    return rewritten
+
+
 async def _rewrite_singletons(db: AsyncSession) -> int:
-    """The SSO client secret, the key check's canary, authenticator and run history keys."""
+    """Everything but the credentials: the SSO client secret, the key check's canary,
+    authenticator and run history keys, and the vaults of browser agents."""
     rewritten = await _rewrite_mfa_secrets(db)
     rewritten += await _rewrite_history_keys(db)
+    rewritten += await _rewrite_vault_values(db)
     sso = (
         await db.execute(
             select(SsoSettings).where(SsoSettings.id == SSO_SETTINGS_ID).with_for_update()

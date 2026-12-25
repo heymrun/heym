@@ -34,6 +34,8 @@ import type {
   WorkflowTemplate,
 } from "@/features/templates/types/template.types";
 import type {
+  BrowserVaultEntry,
+  BrowserVaultEntryInput,
   CodexDeviceSignInPoll,
   CodexDeviceSignInStart,
   CodexUsage,
@@ -1557,6 +1559,27 @@ export const opencodeApi = {
 };
 
 export const credentialsApi = {
+  vault: {
+    list: async (credentialId: string): Promise<BrowserVaultEntry[]> => {
+      const response = await api.get<BrowserVaultEntry[]>(`/credentials/${credentialId}/vault`);
+      return response.data;
+    },
+
+    create: async (credentialId: string, data: BrowserVaultEntryInput): Promise<BrowserVaultEntry> => {
+      const response = await api.post<BrowserVaultEntry>(`/credentials/${credentialId}/vault`, data);
+      return response.data;
+    },
+
+    update: async (credentialId: string, entryId: string, data: BrowserVaultEntryInput): Promise<BrowserVaultEntry> => {
+      const response = await api.put<BrowserVaultEntry>(`/credentials/${credentialId}/vault/${entryId}`, data);
+      return response.data;
+    },
+
+    delete: async (credentialId: string, entryId: string): Promise<void> => {
+      await api.delete(`/credentials/${credentialId}/vault/${entryId}`);
+    },
+  },
+
   list: async (): Promise<CredentialListItem[]> => {
     const response = await api.get<CredentialListItem[]>("/credentials");
     return response.data;

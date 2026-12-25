@@ -16,7 +16,9 @@ Two rules live here rather than in the prompt, because a page can talk to the mo
   the form is held back.
 
 The user can type a secret themselves: ``ask`` describes the fields and ``fill`` puts in what they
-typed. No answer carries it back, and the page view leaves it out.
+typed. No answer carries it back, and the page view leaves it out. With ``vault`` the values come from
+the vault of a browser agent instead. Nobody saw the button then, so it is pressed only when it signs
+in; a press that sends anything else is held back as always.
 
 A file is downloaded only by the ``download`` action. One that a page starts by itself is dropped.
 
@@ -61,6 +63,7 @@ from .page_scripts import (
     SCROLL_TO_END_JS,
     SEARCH_JS,
     SECRET_JS,
+    SIGN_IN_JS,
     SOURCE_JS,
 )
 
@@ -320,6 +323,8 @@ class BrowserDriver:
         # Handles of a document that was replaced stop answering, so nothing clears this list.
         self._filled: list[_Filled] = []
         self._typed: list[str] = []
+        # The fields filled in from the vault, with their labels.
+        self._from_vault: list[tuple[Any, str]] = []
         # While a press is watched: "form" for one inside a filled-in form, "text" for any other.
         self._watching = ""
         self._pressed = _Refused()
@@ -647,11 +652,22 @@ class BrowserDriver:
         role = await element.evaluate(PRESS_JS)
         if role == "send" and self._approved:
             return ""
+        if role != "change" and await self._signs_in(element):
+            return ""
         if role == "send" or (role == "press" and self._own_socket()):
             self._refuse(_Refused(element, press=press))
         # Another day or option than the user saw needs their approval again.
         self._approved = False
         return "form"
+
+    async def _signs_in(self, button: Any) -> bool:
+        """Whether a press does nothing but sign in with what the vault filled in."""
+        for field_, _label in self._from_vault:
+            # A field of a page that was left answers nothing.
+            with contextlib.suppress(Exception):
+                if await field_.evaluate(SIGN_IN_JS, button):
+                    return True
+        return False
 
     async def _refuse_acting(self, element: Any, refused: _Refused) -> None:
         """With a browser agent's session, a button such as "Delete" waits for the user too."""
@@ -708,7 +724,23 @@ class BrowserDriver:
                 await self._point_at(refused.element)
                 button = "" if refused.key else str(await refused.element.evaluate(NAME_JS))[:200]
         self._shown = await self._filled_fields()
-        return {"url": self._page.url, "button": button, "fields": self._shown}
+        return {
+            "url": self._page.url,
+            "button": button,
+            "fields": self._shown,
+            "vault": await self._vault_labels(),
+        }
+
+    async def _vault_labels(self) -> list[str]:
+        """The fields on this page that hold a value of the vault, by their labels."""
+        labels = []
+        for field_, label in self._from_vault:
+            with contextlib.suppress(Exception):
+                if await field_.evaluate(
+                    "(el) => el.isConnected && Boolean(el.value || el.innerText)"
+                ):
+                    labels.append(label)
+        return labels
 
     async def _send(self, _command: dict) -> dict:
         """The user approved what `form` described: press what was refused."""
@@ -779,8 +811,13 @@ class BrowserDriver:
         }
 
     async def _fill_asked(self, command: dict) -> dict:
-        """Type what the user entered, in the order of `ask`, then press the button they saw."""
+        """Type what the user entered, in the order of `ask`, then press the button they saw.
+
+        Values of the vault are typed the same way, but their button is pressed by the rules for any
+        other press, as nobody was asked about it.
+        """
         asked, self._asked = self._asked, _Asked()
+        vault = bool(command.get("vault"))
         values = [str(value) for value in command.get("values") or []]
         if not values or len(values) != len(asked.fields):
             raise ActionError("No field waits for this.")
@@ -796,14 +833,20 @@ class BrowserDriver:
         try:
             for (element, about), value in zip(asked.fields, values, strict=True):
                 if value:
-                    await self._enter_private(element, value, secret=bool(about["secret"]))
+                    await self._enter_private(element, value, secret=vault or bool(about["secret"]))
+                if vault:
+                    self._from_vault.append((element, about["name"]))
         except Exception:  # noqa: BLE001 - its message may hold what was typed
             raise ActionError("A field could not be filled in.") from None
         pressed = False
         if asked.button is not None:
-            with contextlib.suppress(Exception):
-                await self._press_mouse(asked.button)
+            try:
+                await (self._press_allowed if vault else self._press_mouse)(asked.button)
                 pressed = True
+            except ActionError:
+                raise
+            except Exception:  # noqa: BLE001 - said as not pressed
+                pressed = False
         await self._settle()
         return {"pressed": pressed}
 
@@ -820,8 +863,8 @@ class BrowserDriver:
         self.pointer.clicks += 1
         await self._page.mouse.click(self.pointer.x, self.pointer.y, delay=40)
 
-    async def _click(self, command: dict) -> dict:
-        element = await self._element(command)
+    async def _press_allowed(self, element: Any) -> None:
+        """Press a control unless that sends a form or acts in an account nobody approved."""
         how = await self._checked_press(element)
         self._pressed = _Refused(element)
         self._dropped = False
@@ -829,6 +872,9 @@ class BrowserDriver:
         await self._press_mouse(element)
         await self._settle()
         self._raise_held()
+
+    async def _click(self, command: dict) -> dict:
+        await self._press_allowed(await self._element(command))
         if self._dropped:
             raise ActionError("This starts a file download. Use `download` on it to save the file.")
         return {}

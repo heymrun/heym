@@ -214,6 +214,29 @@ export interface CredentialConfigLinear {
   token_expiry?: string;
 }
 
+/** An entry in a browser agent's vault. Its value was sent once and never comes back. */
+export interface BrowserVaultEntry {
+  id: string;
+  key: string;
+  description: string;
+  /** A base address such as `example.com`, or `*` for every website. */
+  site: string;
+  shared: boolean;
+  /** Saved with an encryption key this instance no longer has. */
+  unreadable: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** What is saved for an entry; a blank `value` keeps the one that is there. */
+export interface BrowserVaultEntryInput {
+  key: string;
+  value: string | null;
+  description: string;
+  site: string;
+  shared: boolean;
+}
+
 /** A browser agent: a website and the cookies of the user's session there. */
 export interface CredentialConfigBrowserSession {
   base_url: string;

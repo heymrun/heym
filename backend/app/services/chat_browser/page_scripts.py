@@ -391,6 +391,52 @@ ACTS_JS = (
 }"""
 )
 
+# Whether pressing `button` only signs in with `field`: one password with at most one other field, or
+# a user name or a code alone. A form that registers, pays, changes or deletes something is none, and
+# neither is one with more to fill in. Where it is not clear, the user is asked.
+SIGN_IN_JS = (
+    r"""(field, button) => {
+  const secretOf = """
+    + SECRET_JS
+    + r""";
+  const about = """
+    + ASKED_JS
+    + r""";
+  const acts = """
+    + ACTS_JS
+    + r""";
+  if (!field.isConnected || !button.isConnected) return false;
+  const form = field.form || field.closest('form');
+  const control = button.closest('button,input,a,[role=button]') || button;
+  if ((control.form || control.closest('form') || null) !== (form || null)) return false;
+  let root = form;
+  if (!root) for (root = field; root && !root.contains(control);) root = root.parentElement;
+  if (!root || acts(control)) return false;
+  const words = [control.getAttribute('aria-label'), control.getAttribute('title'), control.innerText,
+    control.tagName === 'INPUT' ? control.value : ''].join(' ');
+  if (new RegExp('(?<!\\p{L})(?:sign ?up|register|create|join|subscribe|enrol|apply|change|update|reset'
+    + '|kaydol|kayıt ol|üye ol|oluştur|abone ol|değiştir|güncelle|sıfırla|registrieren|erstellen'
+    + '|abonnieren|ändern|zurücksetzen|inscrire|créer|abonner|modifier|registrar|crear|suscrib|cambiar'
+    + '|iscriviti|registrati|crea|cambia|modifica|registreren|aanmaken|abonneren|wijzigen)', 'iu')
+    .test(words)) return false;
+  const seen = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const choices = ['hidden', 'submit', 'button', 'reset', 'image', 'checkbox', 'radio'];
+  const inputs = Array.from(root.querySelectorAll('input,textarea,select,[contenteditable=""],'
+    + '[contenteditable=true]')).filter((el) => !choices.includes(String(el.type || '').toLowerCase())
+    && !el.disabled && seen(el));
+  if (!inputs.includes(field) || inputs.some((el) => el.tagName !== 'INPUT')) return false;
+  if (inputs.some((el) => secretOf(el) === 'payment'
+    || /new-password/i.test(el.getAttribute('autocomplete') || ''))) return false;
+  const passwords = inputs.filter((el) => secretOf(el) === 'password');
+  if (passwords.length) return passwords.length === 1 && inputs.length <= 2;
+  if (inputs.length !== 1) return false;
+  return (about(field) || {}).secret === 'code'
+    || /(^|\s)username(\s|$)/i.test(field.getAttribute('autocomplete') || '')
+    || /(^|[/._-])(log-?in|log-?on|sign-?in|sign-?on|sso|oauth2?|auth|identifier)([/._-]|$)/i
+      .test(location.hostname + location.pathname);
+}"""
+)
+
 # The control the keyboard is on, also inside a web component.
 FOCUSED_JS = """() => {
   let active = document.activeElement;

@@ -29,6 +29,7 @@ from app.services.chat_browser.cookies import (
     session_config,
 )
 from app.services.chat_browser.frames import browser_root, fcntl
+from app.services.chat_browser.vault import VaultEntry, usable_entries
 from app.services.credential_access import accessible_credential_clause
 from app.services.encryption import decrypt_config, encrypt_config
 from app.services.k8s_credentials.store import CredentialUnavailableError
@@ -57,6 +58,8 @@ class BrowserAgent:
     name: str
     address: str = field(repr=False)
     cookies: list[dict[str, Any]] = field(repr=False)
+    # What this user may fill in from the agent's vault, still encrypted.
+    vault: tuple[VaultEntry, ...] = field(default=(), repr=False)
 
 
 async def list_browser_agents(db: AsyncSession, user_id: uuid.UUID) -> list[AgentName]:
@@ -177,6 +180,7 @@ async def _read(user_id: uuid.UUID, chosen: AgentName) -> BrowserAgent:
             )
         )
         stored = result.scalar_one_or_none()
+        vault = (await usable_entries(db, user_id, [chosen.id])).get(chosen.id, ())
     if stored is None:
         raise BrowserAgentError(f'The browser agent "{chosen.name}" is gone.')
     try:
@@ -186,7 +190,7 @@ async def _read(user_id: uuid.UUID, chosen: AgentName) -> BrowserAgent:
             f'The saved session of "{chosen.name}" cannot be read. Its owner has to enter the '
             "address and the cookies again."
         ) from exc
-    return BrowserAgent(chosen.id, chosen.name, config["base_url"], config["cookies"])
+    return BrowserAgent(chosen.id, chosen.name, config["base_url"], config["cookies"], vault)
 
 
 @contextmanager

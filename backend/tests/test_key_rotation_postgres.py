@@ -12,6 +12,7 @@ from sqlalchemy import select
 from app.db.models import (
     ENCRYPTION_CANARY_ID,
     SSO_SETTINGS_ID,
+    BrowserVaultEntry,
     Credential,
     CredentialType,
     EncryptionCanary,
@@ -202,6 +203,45 @@ class KeyRotationPostgresTests(IsolatedAsyncioTestCase):
         with _keys(NEW):
             self.assertTrue(encryption.readable_by_primary(sso.encrypted_client_secret))
             self.assertTrue(encryption.readable_by_primary(canary.token))
+
+    async def test_the_vaults_of_browser_agents_are_rotated_and_counted(self) -> None:
+        agent_id = (await self._add(NEW))[0]
+        ids = {}
+        async with self.database.sessions() as db:
+            for key in (OLD, NEW, LOST):
+                with _keys(key):
+                    token = encryption.encrypt_text(f"value under {key}")
+                entry = BrowserVaultEntry(
+                    id=uuid.uuid4(),
+                    credential_id=agent_id,
+                    key=key,
+                    encrypted_value=token,
+                    site="*",
+                    updated_at=UPDATED,
+                )
+                ids[key] = entry.id
+                db.add(entry)
+            await db.commit()
+
+        with _keys(NEW, OLD):
+            rotation = await self._start()
+            # The rotation is not over while a value still needs the old key.
+            self.assertEqual((rotation.remaining, rotation.unreadable), (1, 1))
+            rotation = await self._run()
+        self.assertEqual((rotation.state, rotation.done), ("completed", 1))
+        self.assertEqual((rotation.remaining, rotation.unreadable), (0, 1))
+
+        async with self.database.sessions() as db:
+            rows = {key: await db.get(BrowserVaultEntry, id) for key, id in ids.items()}
+        with _keys(NEW):
+            for key in (OLD, NEW):
+                self.assertEqual(
+                    encryption.decrypt_text(rows[key].encrypted_value), f"value under {key}"
+                )
+        with _keys(LOST):
+            self.assertTrue(encryption.readable_by_primary(rows[LOST].encrypted_value))
+        # A re-encryption isn't an edit.
+        self.assertEqual({row.updated_at for row in rows.values()}, {UPDATED})
 
     async def test_it_pauses_when_an_instance_still_encrypts_with_the_old_key(self) -> None:
         old_ids = await self._add(OLD, count=3)
