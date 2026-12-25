@@ -90,6 +90,11 @@ export interface BrowserVaultPort {
   create: (credentialId: string, data: BrowserVaultEntryInput) => Promise<BrowserVaultEntry>;
   update: (credentialId: string, entryId: string, data: BrowserVaultEntryInput) => Promise<BrowserVaultEntry>;
   delete: (credentialId: string, entryId: string) => Promise<void>;
+  /**
+   * Asks before an entry is deleted, in the host's own dialog; without it the browser asks. It takes
+   * `open`, `name`, `busy` and `error`, and answers with `confirm` or `cancel`.
+   */
+  deleteDialog?: Component;
 }
 
 /**
