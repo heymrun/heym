@@ -24,6 +24,7 @@ import type {
   TeamSharedEntities,
 } from "@/types/team";
 
+import { buildTeamUpdatePayload } from "@/components/Teams/teamUpdatePayload";
 import Button from "@/components/ui/Button.vue";
 import Card from "@/components/ui/Card.vue";
 import Dialog from "@/components/ui/Dialog.vue";
@@ -32,6 +33,7 @@ import Label from "@/components/ui/Label.vue";
 import Textarea from "@/components/ui/Textarea.vue";
 import UserAvatar from "@/components/ui/UserAvatar.vue";
 import { onDismissOverlays } from "@/composables/useOverlayBackHandler";
+import { apiErrorDetail } from "@/lib/apiErrorDetail";
 import { teamsApi } from "@/services/api";
 import { useAuthStore } from "@/stores/auth";
 
@@ -98,8 +100,7 @@ async function createTeam(): Promise<void> {
     teams.value = [team, ...teams.value];
     showCreateDialog.value = false;
   } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } };
-    createError.value = err.response?.data?.detail || "Failed to create team";
+    createError.value = apiErrorDetail(e, "Failed to create team");
   } finally {
     creating.value = false;
   }
@@ -149,14 +150,18 @@ function openEditDialog(): void {
 }
 
 async function saveEdit(): Promise<void> {
-  if (!selectedTeam.value) return;
+  if (!selectedTeam.value || !editTeamName.value.trim()) return;
   editing.value = true;
   editError.value = "";
   try {
-    const updated = await teamsApi.update(selectedTeam.value.id, {
-      name: editTeamName.value.trim(),
-      description: editTeamDescription.value.trim() || null,
-    });
+    const updated = await teamsApi.update(
+      selectedTeam.value.id,
+      buildTeamUpdatePayload(
+        selectedTeam.value.description,
+        editTeamName.value,
+        editTeamDescription.value,
+      ),
+    );
     selectedTeam.value = {
       ...selectedTeam.value,
       name: updated.name,
@@ -168,8 +173,7 @@ async function saveEdit(): Promise<void> {
     }
     showEditDialog.value = false;
   } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } };
-    editError.value = err.response?.data?.detail || "Failed to update team";
+    editError.value = apiErrorDetail(e, "Failed to update team");
   } finally {
     editing.value = false;
   }
@@ -186,8 +190,7 @@ async function addMember(): Promise<void> {
     selectedTeam.value = updated;
     addMemberEmail.value = "";
   } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } };
-    addMemberError.value = err.response?.data?.detail || "Failed to add member";
+    addMemberError.value = apiErrorDetail(e, "Failed to add member");
   } finally {
     addingMember.value = false;
   }
@@ -474,7 +477,7 @@ function hasAnySharedEntities(entities: TeamSharedEntities | null): boolean {
               Cancel
             </Button>
             <Button
-              :disabled="editing"
+              :disabled="!editTeamName.trim() || editing"
               @click="saveEdit"
             >
               Save

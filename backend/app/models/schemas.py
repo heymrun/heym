@@ -2,9 +2,16 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, EmailStr, Field, computed_field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    EmailStr,
+    Field,
+    computed_field,
+    field_validator,
+)
 
 from app.config import settings
 from app.models.review_schemas import HITLDecisionPlace, ReviewQuestionItem
@@ -202,14 +209,24 @@ class AppVersionResponse(BaseModel):
     error: str | None = None
 
 
+def _clean_team_name(value: str) -> str:
+    name = value.strip()
+    if not name:
+        raise ValueError("Team name cannot be empty")
+    return name
+
+
+TeamName = Annotated[str, Field(max_length=255), AfterValidator(_clean_team_name)]
+
+
 # Team schemas
 class TeamCreate(BaseModel):
-    name: str
+    name: TeamName
     description: str | None = None
 
 
 class TeamUpdate(BaseModel):
-    name: str | None = None
+    name: TeamName | None = None
     description: str | None = None
 
 
