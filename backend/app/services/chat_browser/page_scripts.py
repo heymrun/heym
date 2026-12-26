@@ -377,6 +377,9 @@ ACTS_JS = (
   const target = el.closest('button,input,a,[role=button]') || el;
   const words = [target.getAttribute('aria-label'), target.getAttribute('title'), target.innerText,
     target.tagName === 'INPUT' ? target.value : ''].join(' ');
+  // "Open menu for post by ..." and "Copy link to post" name a post; neither one posts.
+  const name = (target.getAttribute('aria-label') || target.innerText || '').trim();
+  if (/^(?:(?:open|show|view)\b[^\n]*\bmenu\b|copy (?:link|url)\b)/i.test(name)) return false;
   const ACTS = new RegExp('(?<!\\p{L})(?:submit|send|publish|post|repost|share now|place order|order now'
     + '|buy|pay|checkout|purchase|donate|transfer|withdraw|refund|confirm|save|approve|merge|deploy'
     + '|delete|remove(?! filter)|erase|deactivate|unsubscribe|unfollow|follow|invite|revoke'
@@ -507,3 +510,31 @@ FORM_JS = "(el) => el.form || el.closest('form')"
 IN_FORM_JS = "(el) => Boolean(el.form || el.closest('form'))"
 SAME_FORM_JS = "(form, el) => (el.form || el.closest('form')) === form || form.contains(el)"
 SAME_DOCUMENT_JS = "(doc, el) => el.ownerDocument === doc"
+
+# Nobody can read the sandbox's clipboard, so what a page copies is kept for the click that asked
+# for it. The page can write anything here; it is page text like the rest.
+COPIED_INIT_JS = r"""(() => {
+  const key = Symbol.for('heym.copied');
+  const keep = (text) => { window[key] = String(text || '').slice(0, 2000); };
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText = async (text) => keep(text);
+    navigator.clipboard.write = async (items) => {
+      for (const item of items) {
+        if (item.types.includes('text/plain')) keep(await (await item.getType('text/plain')).text());
+      }
+    };
+  }
+  window.addEventListener('copy', (event) => {
+    const field = document.activeElement;
+    keep(event.clipboardData?.getData('text/plain') || String(getSelection())
+      || field?.value?.slice(field.selectionStart, field.selectionEnd));
+  });
+})();"""
+
+# What was copied since the last look, which also forgets it.
+COPIED_JS = r"""() => {
+  const key = Symbol.for('heym.copied');
+  const text = window[key] || '';
+  delete window[key];
+  return text;
+}"""

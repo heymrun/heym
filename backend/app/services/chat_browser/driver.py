@@ -47,6 +47,8 @@ from .page_scripts import (
     ASKED_JS,
     BLOB_JS,
     COLLECT_JS,
+    COPIED_INIT_JS,
+    COPIED_JS,
     FIELDS_JS,
     FOCUSED_JS,
     FORM_JS,
@@ -355,6 +357,7 @@ class BrowserDriver:
             service_workers="block",
         )
         await self._context.add_init_script(self._toolkit.init_script)
+        await self._context.add_init_script(COPIED_INIT_JS)
         await self._add_cookies(self._cookies or [])
         self._context.on("page", self._page_opened)
         await self._use_page(await self._context.new_page())
@@ -874,10 +877,22 @@ class BrowserDriver:
         self._raise_held()
 
     async def _click(self, command: dict) -> dict:
-        await self._press_allowed(await self._element(command))
+        element = await self._element(command)
+        await self._copied()
+        await self._press_allowed(element)
         if self._dropped:
             raise ActionError("This starts a file download. Use `download` on it to save the file.")
-        return {}
+        copied = await self._copied()
+        return {"copied": copied} if copied else {}
+
+    async def _copied(self) -> str:
+        """What the page copied to the clipboard since the last look, or ""."""
+        for frame in self._page.frames[:8]:
+            with contextlib.suppress(Exception):
+                text = await frame.evaluate(COPIED_JS)
+                if isinstance(text, str) and text.strip():
+                    return text.strip()[:2_000]
+        return ""
 
     async def _type(self, command: dict) -> dict:
         element = await self._element(command)
