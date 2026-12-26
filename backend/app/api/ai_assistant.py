@@ -127,7 +127,7 @@ from app.services.assistant_yolo import (
 )
 from app.services.background_tasks import spawn_background_task
 from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS, run_attachment
-from app.services.chat_image_input import IMAGE_FIELD_KEYWORDS, image_input
+from app.services.chat_image_input import IMAGE_FIELD_KEYWORDS, image_input, is_image
 from app.services.chat_progress import ToolProgress, follow_tool, workflow_draft_message
 from app.services.chat_reply_versions import NOT_RUN_AGAIN, EarlierReply
 from app.services.chat_round_stream import (
@@ -673,10 +673,11 @@ def _attachment_block(attachment: FileAttachment) -> str:
             )
             if part
         )
+        # A model told to use Python on a picture measures it instead of looking at it.
+        opener = "inspect_file" if is_image(attachment.mime) else "inspect_file and run_python"
         return (
             f"\n\n[ATTACHED DRIVE FILE: {attachment.name} · {details}]\n"
-            "The file is in Heym Drive; its content is not in this message. Open it with "
-            "inspect_file and run_python."
+            f"The file is in Heym Drive; its content is not in this message. Open it with {opener}."
         )
     if attachment.kind == "image":
         return (

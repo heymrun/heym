@@ -225,7 +225,8 @@ def tool_schemas(
             "type": "string",
             "description": (
                 "Images only, and only when the user's message asks about something the image's "
-                "text cannot tell: colours, layout, a chart's shape. It costs another model "
+                "text cannot tell: colours, layout, a chart's shape. Ask what the user asked and "
+                "no more: no hex codes or sizes unless they want them. It costs another model "
                 "request. Leave it out otherwise: a picture without text is looked at anyway."
             ),
         }

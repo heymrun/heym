@@ -13,6 +13,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.api import chat_files, chat_pictures
+from app.api.ai_assistant import FileAttachment, _build_user_message
 from app.api.chat_files import ChatFileTools, reply_picture_blocks
 from app.api.chat_pictures import MAX_PICTURES_PER_REPLY, last_shown_picture, shown_pictures
 from app.db.models import CredentialType
@@ -137,9 +138,7 @@ class LookTests(ChatPicturesTestCase):
         self.assertTrue(self.payload["options"]["preview"])
         self.assertEqual(result["picture"]["answer"], "A brown dog.")
         self.assertEqual(result["picture"]["seen_by"], "gemini-helium")
-        self.assertIn(
-            "only if the user's message asks for an exact value", result["picture"]["next"]
-        )
+        self.assertIn("no further tool call is needed", result["picture"]["next"])
         self.assertNotIn("suggestion", result["summary"])
         content = self.create.call_args.kwargs["messages"][1]["content"]
         self.assertEqual(content[1]["image_url"]["url"], PREVIEW)
@@ -149,8 +148,14 @@ class LookTests(ChatPicturesTestCase):
     async def test_text_ocr_can_read_costs_no_model_call(self) -> None:
         chat = self._tools()
         result, _ = await self._inspect(
-            chat, {"text": "Invoice total 120 EUR due Friday", "preview": PREVIEW}
+            chat,
+            {
+                "text": "Invoice total 120 EUR due Friday",
+                "suggestion": "In run_python, ...",
+                "preview": PREVIEW,
+            },
         )
+        self.assertNotIn("suggestion", result["summary"])
         self.create.assert_not_called()
         self.assertNotIn("picture", result)
         self.assertIn("Answer from this text", result["next"])
@@ -448,6 +453,7 @@ class OtherSurfacesTests(unittest.TestCase):
         self.assertIn("does not support creating images", chat)
         self.assertIn("When there is text, answer from it", chat)
         self.assertIn("After looking, answer from what you saw", chat)
+        self.assertNotIn("Pillow opens it", chat)
         self.assertIn("never say that you cannot see images", chat)
         for text in (
             instructions.agent_file_instructions(),
@@ -455,6 +461,19 @@ class OtherSurfacesTests(unittest.TestCase):
         ):
             self.assertNotIn("generate_image", text)
             self.assertIn("say when the question is about something OCR cannot see", text)
+            self.assertIn("Pillow opens it", text)
+
+    def test_the_message_does_not_send_a_picture_to_python(self) -> None:
+        def block(name: str, mime: str) -> str:
+            attachment = FileAttachment(
+                name=name, kind="file", content="", file_id=uuid.uuid4(), mime=mime, size=9
+            )
+            return _build_user_message("What is this?", [attachment])["content"]
+
+        self.assertTrue(block("photo.png", "image/png").endswith("Open it with inspect_file."))
+        self.assertTrue(
+            block("q3.csv", "text/csv").endswith("Open it with inspect_file and run_python.")
+        )
 
     def test_only_chat_can_ask_about_a_picture(self) -> None:
         def questions(schemas: list[dict]) -> list[bool]:

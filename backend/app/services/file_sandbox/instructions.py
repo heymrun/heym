@@ -40,10 +40,13 @@ When there is no text to read, you look at the picture itself and `picture.answe
 shows. When there is text, answer from it, also when the user only asks what the image is or what \
 it says. Pass a `question`, which looks at the picture as well, only when the user's own message \
 asks about colours, layout, a chart's shape or something else that text cannot tell, never to \
-check the text or to add details nobody asked for. After looking, answer from what you saw: an \
-approximate colour or size is enough. Measure with `run_python` only when the user asks for an \
-exact value, such as a hex code or a size in pixels. Open an attached image before you answer \
-about it, and never say that you cannot see images."""
+check the text or to add details nobody asked for. After looking, answer from what you saw, with \
+colours in words. Do not open an image with `run_python` to answer a question about it; the one \
+exception is a user who asks for an exact value, such as a hex code or a size in pixels. Open an \
+attached image before you answer about it, and never say that you cannot see images. To read the \
+text of many images at once, use `heym_ocr.image_to_text(data).text` in `run_python`. In a \
+workflow, the Converter node's `imageToText` reads them.
+"""
 
 _IMAGE_TOOLS = """ In `run_python`, `heym_ocr.image_to_text(data).text` \
 reads an image again and Pillow opens it. In a workflow, the Converter node's `imageToText` \
@@ -64,7 +67,7 @@ _CARE_RULES = """- Large files: never load more than you need. Cache intermediat
 
 
 def _opening_rules(image_rule: str) -> str:
-    return _SCAN_RULES + image_rule + _IMAGE_TOOLS + _CARE_RULES
+    return _SCAN_RULES + image_rule + _CARE_RULES
 
 
 def _core_rules(image_rule: str) -> str:
@@ -140,12 +143,12 @@ workflow as it is.
 def agent_file_instructions(input_files: list[DriveFileRef] | None = None) -> str:
     """Rules appended to an Agent node's system instruction, naming the files it received."""
     if not input_files:
-        return _core_rules(_IMAGE_RULE)
+        return _core_rules(_IMAGE_RULE + _IMAGE_TOOLS)
     listed = "\n".join(
         f"- {json.dumps(ref.name)} (id {ref.id}, {ref.mime or 'unknown type'})"
         for ref in input_files
     )
-    return f"{_core_rules(_IMAGE_RULE)}\nFiles in this input (open them by id):\n{listed}\n"
+    return f"{_core_rules(_IMAGE_RULE + _IMAGE_TOOLS)}\nFiles in this input (open them by id):\n{listed}\n"
 
 
 def chat_file_instructions() -> str:
@@ -158,7 +161,7 @@ def assistant_file_instructions() -> str:
     return (
         _ASSISTANT_INTRO
         + _READING_RULES
-        + _opening_rules(_IMAGE_RULE)
+        + _opening_rules(_IMAGE_RULE + _IMAGE_TOOLS)
         + _ASSISTANT_RULES
         + _WORKFLOW_RULE
         + "\n"

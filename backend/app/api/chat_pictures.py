@@ -49,8 +49,10 @@ from app.services.picture_maker import (
 GENERATE_IMAGE_TOOL = "generate_image"
 ANSWERED_IN_WORDS = "answered_in_words"
 TEXT_IS_ENOUGH = (
-    "Answer from this text. Call inspect_file again with a `question` only when the user's message "
-    "asks about colours, layout, a chart's shape or something else that text cannot tell."
+    "Answer from this text. Only when the user's message asks about colours, layout, a chart's shape "
+    "or something else that text cannot tell, call inspect_file again with that as `question`. If "
+    "the rows of a table got mixed up, `heym_ocr.image_to_text(data, psm='6').text` in run_python "
+    "reads the text as one block."
 )
 MAX_SOURCE_PICTURES = 8
 # Each one is paid for; more needs another message from the user.
@@ -159,6 +161,7 @@ class ChatPictures:
             return
         question = str(args.get("question") or "")
         if not question.strip() and ocr_found_text(summary):
+            summary.pop("suggestion", None)
             result["next"] = TEXT_IS_ENOUGH
             return
         summary.pop("suggestion", None)
@@ -189,9 +192,9 @@ class ChatPictures:
             "seen_by": seen.model,
             "answer": seen.text,
             "next": (
-                "Answer the user from this now; approximate values are fine. Measure with "
-                "run_python only if the user's message asks for an exact value, such as a hex code. "
-                "Ask again with a `question` only for a detail the user wants and this leaves out."
+                "This is what the picture shows. Answer the user from it now, with colours in "
+                "words: no further tool call is needed unless the user's message itself asks for a "
+                "hex code, a size in pixels or a detail that is missing here."
             ),
         }
 
