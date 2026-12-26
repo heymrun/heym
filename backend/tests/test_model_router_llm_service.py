@@ -884,6 +884,37 @@ class TestRoutingReachesTheRoutedTrace(unittest.TestCase):
         self.assertNotIn("model_routing", recorded.call_args.kwargs["response"])
 
 
+class TestStoppedBeforeTheRouterPicks(unittest.IsolatedAsyncioTestCase):
+    """The Traces tab tells such a trace by its credential: it is the router itself."""
+
+    async def test_the_trace_names_the_router_as_its_credential(self) -> None:
+        from app.db.models import CredentialType
+        from app.services import llm_service as llm_service_module
+        from app.services.llm_trace import LLMTraceContext
+
+        router_id = uuid.uuid4()
+        router = mock.Mock()
+        router.credential_id = str(router_id)
+        service = llm_service_module.LLMService(
+            credential_type=CredentialType.model_router,
+            api_key="",
+            trace_context=LLMTraceContext(user_id=uuid.uuid4(), credential_id=router_id),
+            router=router,
+        )
+        with mock.patch.object(llm_service_module, "record_llm_trace") as record:
+            await service.execute_with_tools(
+                model="auto",
+                system_instruction=None,
+                user_message="hi",
+                tools=[],
+                tool_executor=mock.Mock(),
+                should_abort=lambda: "stopped",
+            )
+        router.route.assert_not_called()
+        self.assertEqual(record.call_args.kwargs["context"].credential_id, router_id)
+        self.assertEqual(record.call_args.kwargs["total_tokens"], 0)
+
+
 class TestRoutedRequestWritesBothTraces(unittest.IsolatedAsyncioTestCase):
     """A routed request must leave two rows: the decision, and the model that ran.
 

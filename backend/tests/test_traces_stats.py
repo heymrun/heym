@@ -128,6 +128,7 @@ class StatsEndpointTests(unittest.IsolatedAsyncioTestCase):
                 completion_tokens=300,
                 speed_tokens=300,
                 speed_wait_ms=2000.0,
+                no_model_picked=False,
             ),
             MagicMock(
                 model="unknown-x",
@@ -138,6 +139,7 @@ class StatsEndpointTests(unittest.IsolatedAsyncioTestCase):
                 completion_tokens=200,
                 speed_tokens=0,
                 speed_wait_ms=0,
+                no_model_picked=False,
             ),
         ]
         m_result = MagicMock()
@@ -223,6 +225,7 @@ class StatsEndpointTests(unittest.IsolatedAsyncioTestCase):
                     completion_tokens=500 - i * 25,
                     speed_tokens=500 - i * 25,
                     speed_wait_ms=1000.0,
+                    no_model_picked=False,
                 )
             )
         m_result = MagicMock()
@@ -284,6 +287,7 @@ class StatsEndpointTests(unittest.IsolatedAsyncioTestCase):
                     completion_tokens=500,
                     speed_tokens=500,
                     speed_wait_ms=1000.0,
+                    no_model_picked=False,
                 )
                 for i in range(10)
             ]
