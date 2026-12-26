@@ -56,7 +56,7 @@ export function useOperationExpressionFields<K extends string, F extends { key: 
     currentIndex.value = index;
   }
 
-  watch(() => [node.value?.id, node.value ? operationOf(node.value.data) : undefined], () => {
+  watch([() => node.value?.id, () => node.value ? operationOf(node.value.data) : undefined], () => {
     closeAll();
     currentIndex.value = 0;
   });

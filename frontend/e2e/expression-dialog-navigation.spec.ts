@@ -337,3 +337,104 @@ test("closes prior dialog and preserves unsaved text when navigating from second
     await deleteWorkflow(page, workflow.id);
   }
 });
+
+test("keeps Approval dialog open with typed text when preview run finishes", async ({
+  page,
+}) => {
+  const workflow = await createWorkflow(
+    page,
+    `Approval Preview Persistence ${Date.now()}`,
+    [
+      {
+        id: "wait-node",
+        type: "wait",
+        position: { x: 80, y: 180 },
+        data: {
+          label: "Wait",
+          duration: 1200,
+        },
+      },
+      {
+        id: "set-node",
+        type: "set",
+        position: { x: 340, y: 180 },
+        data: {
+          label: "Set",
+          mappings: [{ key: "text", value: "" }],
+        },
+      },
+      {
+        id: "approval-node",
+        type: "approval",
+        position: { x: 600, y: 180 },
+        data: {
+          label: "Approval",
+          approvalKind: "approval",
+          message: "Go on with this?",
+          approvalDraft: "$Set.text",
+        },
+      },
+    ],
+    [
+      {
+        id: "edge-wait-set",
+        source: "wait-node",
+        target: "set-node",
+      },
+      {
+        id: "edge-set-approval",
+        source: "set-node",
+        target: "approval-node",
+      },
+    ],
+  );
+
+  try {
+    await page.goto(`/workflows/${workflow.id}`);
+    const setNode = page.locator('.vue-flow__node[data-id="set-node"]');
+    await expect(setNode).toBeVisible();
+
+    await page.getByRole("button", { name: "Properties", exact: true }).click();
+    await setNode.dblclick();
+
+    await expect(
+      page.getByRole("heading", { name: "Set – text", exact: true }),
+    ).toBeVisible();
+
+    const executeResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === `/api/workflows/${workflow.id}/execute`,
+    );
+    const evaluateResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/expressions/evaluate",
+    );
+
+    const setDialog = page.locator("[data-expression-evaluate-dialog]");
+    await setDialog.getByRole("button", { name: "Approval", exact: true }).click();
+
+    const approvalHeading = page.getByRole("heading", {
+      name: "Approval – What Heym asks",
+      exact: true,
+    });
+    await expect(approvalHeading).toBeVisible();
+
+    const typedText = "Send update for $Set.text?";
+    const approvalDialog = page.locator("[data-expression-evaluate-dialog]");
+    const approvalTextarea = approvalDialog.locator("textarea");
+    await approvalTextarea.fill(typedText);
+
+    const executeResponse = await executeResponsePromise;
+    expect(executeResponse.ok()).toBeTruthy();
+    const evaluateResponse = await evaluateResponsePromise;
+    expect(evaluateResponse.ok()).toBeTruthy();
+
+    await expect(approvalHeading).toBeVisible();
+    await expect(page.locator("[data-expression-evaluate-dialog]")).toHaveCount(1);
+    await expect(approvalTextarea).toHaveValue(typedText);
+  } finally {
+    await deleteWorkflow(page, workflow.id);
+  }
+});
