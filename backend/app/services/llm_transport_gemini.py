@@ -18,6 +18,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from openai import APIStatusError
@@ -116,7 +117,7 @@ def _image_part(image: str) -> dict[str, Any]:
     match = _DATA_URI.match(image)
     if match:
         return {"inlineData": {"mimeType": match.group(1), "data": match.group(2)}}
-    mime = mimetypes.guess_type(image.split("?", 1)[0])[0] or "image/jpeg"
+    mime = mimetypes.guess_type(urlsplit(image).path)[0] or "image/jpeg"
     return {"fileData": {"mimeType": mime, "fileUri": image}}
 
 
@@ -170,7 +171,8 @@ def _in_googles_words(exc: APIStatusError) -> APIStatusError:
     quota ran out. The body stays on the error for code that reads it.
     """
     body = exc.body if isinstance(exc.body, dict) else {}
-    message = body.get("message")
+    nested = body.get("error") if isinstance(body.get("error"), dict) else body
+    message = nested.get("message")
     if not isinstance(message, str) or not message.strip():
         return exc
     return type(exc)(

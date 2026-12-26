@@ -591,6 +591,33 @@ class TestLLMService(FakeGoogleCase):
         )
         self.assertEqual(json.loads(request.content)["contents"], [{"parts": [{"text": "a cat"}]}])
 
+    def test_image_part_ignores_url_fragment_when_guessing_mime_type(self) -> None:
+        from app.services.llm_transport_gemini import _image_part
+
+        part = _image_part("https://a.example/chart.png?v=1#section")
+        self.assertEqual(
+            part,
+            {"fileData": {"mimeType": "image/png", "fileUri": "https://a.example/chart.png?v=1#section"}},
+        )
+
+    def test_in_googles_words_unwraps_nested_error_envelope(self) -> None:
+        from openai import PermissionDeniedError
+
+        from app.services.llm_transport_gemini import _in_googles_words
+
+        response = httpx.Response(
+            403,
+            request=httpx.Request("POST", f"{BASE}/models/{MODEL}:generateContent"),
+            json={"error": {"code": 403, "message": "API key not valid for this project."}},
+        )
+        exc = PermissionDeniedError(
+            "Error code: 403 - raw",
+            response=response,
+            body={"error": {"code": 403, "message": "API key not valid for this project."}},
+        )
+        rewritten = _in_googles_words(exc)
+        self.assertEqual(str(rewritten), "Error code: 403 - API key not valid for this project.")
+
 
 if __name__ == "__main__":
     unittest.main()
