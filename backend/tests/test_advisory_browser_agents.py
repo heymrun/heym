@@ -82,7 +82,12 @@ class _Account(http.server.BaseHTTPRequestHandler):
             <a href="/account/orders">Orders</a> <button onclick="send('/theme')">Theme</button>
             <button onclick="send('/delete')">Delete account</button>
             <form method=post action=/note><input aria-label=Note name=note><button>Send</button>
-            </form><script>const send = (path) => fetch(path, {{ method: 'POST' }});</script>
+            </form>
+            <button aria-label="Open control menu for post by Ann"
+                onclick="send('/menu')">...</button>
+            <button onclick="navigator.clipboard.writeText(
+                location.origin + '/posts/7?s={_Account.token}')">Copy link to post</button>
+            <script>const send = (path) => fetch(path, {{ method: 'POST' }});</script>
             """.encode()
         )
 
@@ -508,6 +513,16 @@ class RealRunTests(_Database):
         _Account.posts.clear()
         payload, _events = await self._run(self._tools([press, finish]), send_form=True)
         self.assertEqual((payload["status"], _Account.posts), ("done", ["/delete"]))
+
+    async def test_a_post_menu_asks_nothing_and_a_copied_link_reaches_the_model(self) -> None:
+        finish = ("finish", {"status": "done", "answer": "ok"})
+        menu = self._press("Open control menu for post by Ann")
+        copy = self._press("Copy link to post")
+        payload, _events = await self._run(self._tools([menu, copy, finish]))
+        self.assertEqual((payload["status"], _Account.posts), ("done", ["/menu"]), payload)
+        self.assertIn("copied this to the clipboard", self.asked[-1])
+        self.assertIn("/posts/7?s=[hidden]", self.asked[-1])
+        self.assertNotIn("127.0.0.1", self.asked[-1])
 
     async def test_the_user_is_shown_the_button_and_it_covers_nothing_else(self) -> None:
         finish = ("finish", {"status": "done", "answer": "ok"})

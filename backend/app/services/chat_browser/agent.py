@@ -174,6 +174,8 @@ example to fill in several fields. Numbers in `ref` always mean the last page vi
 Scroll only to see a part of the page you have not seen, and not back and forth.
 - An address in brackets after a text on the page is where that text links to. Report links from \
 there, whole; never open an entry only to get its link.
+- When the page shows no address for an entry but a button copies it, press that button: what a page \
+copies to the clipboard comes back with the click.
 - The newest entries of a feed are at its top, after pinned entries and ads. When the task asks for \
 the latest few, take the first ones the page shows and finish; do not look further for newer ones.
 - Of the pages before this one you keep only the text under "What you saw earlier". Answer from it, \
@@ -932,6 +934,9 @@ class BrowseRun:
             self._progress = True
         if self._pressed or self._progress:
             self._trail.changed()
+        if name == "click" and answer.get("copied"):
+            copied = self._shown(answer["copied"]).replace("</copied>", "")
+            return f"Done. The page copied this to the clipboard:\n<copied>\n{copied}\n</copied>"
         if name == "read":
             text = self._shown_links(answer.get("text")).replace("</page>", "")
             parts = int(answer.get("parts") or 1)
