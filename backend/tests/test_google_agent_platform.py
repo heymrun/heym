@@ -594,10 +594,11 @@ class TestLLMService(FakeGoogleCase):
     def test_image_part_ignores_url_fragment_when_guessing_mime_type(self) -> None:
         from app.services.llm_transport_gemini import _image_part
 
-        part = _image_part("https://a.example/chart.png?v=1#section")
+        url = "https://a.example/chart.png?v=1#section"
+        part = _image_part(url)
         self.assertEqual(
             part,
-            {"fileData": {"mimeType": "image/png", "fileUri": "https://a.example/chart.png?v=1#section"}},
+            {"fileData": {"mimeType": "image/png", "fileUri": url}},
         )
 
     def test_in_googles_words_unwraps_nested_error_envelope(self) -> None:
