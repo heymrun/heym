@@ -164,6 +164,173 @@ const NAVIGATION_CASES: NavigationTargetCase[] = [
   },
 ];
 
+/** Each node once without a visible expression field, and once with one where an operation adds it. */
+const FIELDS_BY_OPERATION_CASES: NavigationTargetCase[] = [
+  {
+    id: "rag-empty",
+    type: "rag",
+    label: "RAG Empty",
+    data: {},
+    expectedHeading: "RAG Empty – No expression fields",
+    expectFallback: true,
+  },
+  {
+    id: "rag-search",
+    type: "rag",
+    label: "RAG Search",
+    data: { ragOperation: "search" },
+    expectedHeading: "RAG Search – Query text",
+  },
+  {
+    id: "gs-empty",
+    type: "googleSheets",
+    label: "Sheets Empty",
+    data: {},
+    expectedHeading: "Sheets Empty – No expression fields",
+    expectFallback: true,
+  },
+  {
+    id: "gs-read",
+    type: "googleSheets",
+    label: "Sheets Read",
+    data: { gsOperation: "readRange" },
+    expectedHeading: "Sheets Read – Spreadsheet ID or URL",
+  },
+  {
+    id: "bq-empty",
+    type: "bigquery",
+    label: "BigQuery Empty",
+    data: {},
+    expectedHeading: "BigQuery Empty – No expression fields",
+    expectFallback: true,
+  },
+  {
+    id: "bq-query",
+    type: "bigquery",
+    label: "BigQuery Query",
+    data: { bqOperation: "query" },
+    expectedHeading: "BigQuery Query – Project ID",
+  },
+  {
+    id: "ch-empty",
+    type: "clickhouse",
+    label: "ClickHouse Empty",
+    data: {},
+    expectedHeading: "ClickHouse Empty – No expression fields",
+    expectFallback: true,
+  },
+  {
+    id: "ch-query",
+    type: "clickhouse",
+    label: "ClickHouse Find",
+    data: { clickhouseOperation: "find" },
+    expectedHeading: "ClickHouse Find – Table",
+  },
+  {
+    id: "rmq-empty",
+    type: "rabbitmq",
+    label: "RabbitMQ Empty",
+    data: {},
+    expectedHeading: "RabbitMQ Empty – No expression fields",
+    expectFallback: true,
+  },
+  {
+    id: "rmq-send",
+    type: "rabbitmq",
+    label: "RabbitMQ Send",
+    data: { rabbitmqOperation: "send" },
+    expectedHeading: "RabbitMQ Send – Exchange name",
+  },
+  {
+    id: "dt-empty",
+    type: "dataTable",
+    label: "Data Table Empty",
+    data: {},
+    expectedHeading: "Data Table Empty – No expression fields",
+    expectFallback: true,
+  },
+  {
+    id: "dt-find",
+    type: "dataTable",
+    label: "Data Table Find",
+    data: { dataTableOperation: "find" },
+    expectedHeading: "Data Table Find – Filter",
+  },
+  {
+    id: "mcp-empty",
+    type: "mcpCall",
+    label: "MCP Empty",
+    data: {},
+    expectedHeading: "MCP Empty – No expression fields",
+    expectFallback: true,
+  },
+  {
+    id: "mcp-tool",
+    type: "mcpCall",
+    label: "MCP Tool",
+    data: {
+      connection: { transport: "streamable_http", url: "https://mcp.invalid" },
+      selectedTool: "echo",
+      toolArguments: { text: "$Hub Set.text" },
+    },
+    expectedHeading: "MCP Tool – MCP argument · text",
+  },
+  {
+    id: "s3-list",
+    type: "s3",
+    label: "S3 List Buckets",
+    data: { s3Operation: "listBuckets" },
+    expectedHeading: "S3 List Buckets – No expression fields",
+    expectFallback: true,
+  },
+  {
+    id: "s3-get",
+    type: "s3",
+    label: "S3 Get",
+    data: { s3Operation: "getObject" },
+    expectedHeading: "S3 Get – Amazon S3 Bucket",
+  },
+  {
+    id: "drive-all",
+    type: "drive",
+    label: "Drive All Files",
+    data: { driveOperation: "getAll" },
+    expectedHeading: "Drive All Files – No expression fields",
+    expectFallback: true,
+  },
+  {
+    id: "drive-url",
+    type: "drive",
+    label: "Drive Download",
+    data: { driveOperation: "downloadUrl" },
+    expectedHeading: "Drive Download – Source URL",
+  },
+  {
+    id: "jira-me",
+    type: "jira",
+    label: "Jira Myself",
+    data: { jiraOperation: "getMyself" },
+    expectedHeading: "Jira Myself – No expression fields",
+    expectFallback: true,
+  },
+  {
+    id: "linear-me",
+    type: "linear",
+    label: "Linear Viewer",
+    data: { linearOperation: "getViewer" },
+    expectedHeading: "Linear Viewer – No expression fields",
+    expectFallback: true,
+  },
+  {
+    id: "chart-hitl",
+    type: "chartOutput",
+    label: "Chart Reviews",
+    data: { chartType: "hitl" },
+    expectedHeading: "Chart Reviews – No expression fields",
+    expectFallback: true,
+  },
+];
+
 function openDialogContainer(page: Page, heading: string): Locator {
   return page
     .locator("div.pointer-events-auto.relative.z-10")
@@ -174,9 +341,7 @@ test.beforeEach(async ({ page }) => {
   await prepareAuthenticatedPage(page);
 });
 
-test("navigates between expression-capable nodes, Heym operations, and fallback targets", async ({
-  page,
-}) => {
+async function visitEveryTarget(page: Page, cases: NavigationTargetCase[]): Promise<void> {
   const nodes: Record<string, unknown>[] = [
     {
       id: "hub",
@@ -187,7 +352,7 @@ test("navigates between expression-capable nodes, Heym operations, and fallback 
         mappings: [{ key: "text", value: "$input.text" }],
       },
     },
-    ...NAVIGATION_CASES.map((item, index) => ({
+    ...cases.map((item, index) => ({
       id: item.id,
       type: item.type,
       position: { x: 460, y: 40 + index * 90 },
@@ -198,7 +363,7 @@ test("navigates between expression-capable nodes, Heym operations, and fallback 
     })),
   ];
 
-  const edges: Record<string, unknown>[] = NAVIGATION_CASES.map((item) => ({
+  const edges: Record<string, unknown>[] = cases.map((item) => ({
     id: `edge-hub-${item.id}`,
     source: "hub",
     target: item.id,
@@ -224,7 +389,7 @@ test("navigates between expression-capable nodes, Heym operations, and fallback 
     ).toBeVisible();
     await expect(page.locator("[data-expression-evaluate-dialog]")).toHaveCount(1);
 
-    for (const target of NAVIGATION_CASES) {
+    for (const target of cases) {
       const hubDialog = page.locator("[data-expression-evaluate-dialog]");
       await hubDialog.getByRole("button", { name: target.label, exact: true }).click();
 
@@ -253,6 +418,16 @@ test("navigates between expression-capable nodes, Heym operations, and fallback 
   } finally {
     await deleteWorkflow(page, workflow.id);
   }
+}
+
+test("navigates between expression-capable nodes, Heym operations, and fallback targets", async ({
+  page,
+}) => {
+  await visitEveryTarget(page, NAVIGATION_CASES);
+});
+
+test("opens the first field or the fallback, depending on the chosen operation", async ({ page }) => {
+  await visitEveryTarget(page, FIELDS_BY_OPERATION_CASES);
 });
 
 test("closes prior dialog and preserves unsaved text when navigating from second Set mapping", async ({

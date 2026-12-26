@@ -29,7 +29,7 @@ const outgoingResultEdges = computed(() => isActionResult.value
 const options = computed(() => CHART_TYPE_EXAMPLES.map(({ value, label }) => ({
   value, label, disabled: isActionResult.value && value !== "html",
 })));
-const fields = computed(() => selectedNode.value?.data.chartType === "hitl" ? [] :
+const fields = computed(() =>
   getChartOutputExpressionFields(selectedNode.value?.data.chartType)
     .filter(({ key }) => !["statusColumn", "linkColumn", "linkLabel"].includes(key)));
 const structuredHint = computed((): string => {

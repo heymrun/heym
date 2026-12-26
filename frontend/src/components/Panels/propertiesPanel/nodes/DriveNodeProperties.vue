@@ -12,6 +12,7 @@ const {
   driveFileOptions,
   driveFileIdExpressionInputRef,
   drivePasswordExpressionInputRef,
+  driveSourceUrlExpressionInputRef,
   driveFilenameExpressionInputRef,
   driveBase64ContentExpressionInputRef,
   selectedNode,
@@ -64,6 +65,7 @@ const {
     >
       <Label>Source URL</Label>
       <ExpressionInput
+        ref="driveSourceUrlExpressionInputRef"
         :model-value="selectedNode.data.driveSourceUrl || ''"
         placeholder="https://example.com/file.pdf"
         :rows="1"
