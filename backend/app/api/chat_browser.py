@@ -92,7 +92,7 @@ from app.services.chat_browser.vault import VaultEntry, usable_entries
 from app.services.chat_build_mode import BuildToolOutcome
 from app.services.chat_progress import ToolProgress
 from app.services.file_origin import files_from_session
-from app.services.file_sandbox.tools import store_outputs
+from app.services.file_sandbox.tools import store_outputs, with_markdown
 from app.services.file_sandbox.workspace import CollectedFile
 from app.services.llm_trace import LLMTraceContext, record_llm_trace
 from app.services.web_page_loader import (
@@ -858,14 +858,6 @@ def _failed(message: str) -> BuildToolOutcome:
     )
 
 
-def _with_markdown(file: dict[str, Any]) -> dict[str, Any]:
-    """A saved file with the text that shows it in the answer: a picture, or a link."""
-    # A name from the web must not end the link text early.
-    name = re.sub(r"([\\\[\]])", r"\\\1", file["name"])
-    picture = "!" if str(file["mime"]).startswith("image/") else ""
-    return {**file, "markdown": f"{picture}[{name}]({file['download_path']})"}
-
-
 def _count(number: int, noun: str) -> str:
     return f"{number} {noun}{'' if number == 1 else 's'}"
 
@@ -896,9 +888,9 @@ def _outcome(
             "what is missing."
         )
     if screenshots:
-        payload["screenshots"] = [_with_markdown(file) for file in screenshots]
+        payload["screenshots"] = [with_markdown(file) for file in screenshots]
     if downloads:
-        payload["downloads"] = [_with_markdown(file) for file in downloads]
+        payload["downloads"] = [with_markdown(file) for file in downloads]
     if rejected:
         payload["files_not_saved"] = rejected
     if result.status == NOT_SENT:

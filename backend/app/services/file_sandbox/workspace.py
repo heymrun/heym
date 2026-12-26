@@ -174,6 +174,11 @@ class FileWorkspace:
                 continue
         return ids
 
+    def input_bytes(self, entry: dict, limit: int) -> bytes:
+        """The mounted copy of a file `add_inputs` returned; empty when it is over ``limit``."""
+        path = self.in_dir / uuid.UUID(str(entry["id"])).hex / Path(str(entry["path"])).name
+        return path.read_bytes() if path.stat().st_size <= limit else b""
+
     def add_inputs(self, refs: list[DriveFileRef]) -> list[dict]:
         """Copy each file in once; return the index entries for ``refs``.
 

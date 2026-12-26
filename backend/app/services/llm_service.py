@@ -6,6 +6,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
@@ -414,6 +415,13 @@ def _parse_batch_output(
 def _is_gpt_image_model(model: str) -> bool:
     """GPT Image models take ``output_format`` and reject the DALL-E ``response_format``."""
     return model.startswith(("gpt-image-", "chatgpt-image-"))
+
+
+def _google_image_config(aspect_ratio: str | None) -> dict[str, Any]:
+    config: dict[str, Any] = {"responseModalities": ["TEXT", "IMAGE"]}
+    if aspect_ratio:
+        config["imageConfig"] = {"aspectRatio": aspect_ratio}
+    return config
 
 
 def _load_image_bytes(image_input: str) -> tuple[bytes, str]:
@@ -2652,7 +2660,11 @@ class LLMService:
         size: str = "1024x1024",
         quality: str = "auto",
         n: int = 1,
+        *,
+        aspect_ratio: str | None = None,
+        extra_body: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """Make one image. Chat passes ``aspect_ratio`` (Google) and ``extra_body`` (OpenRouter)."""
         if self.router is not None:
             raise ValueError(
                 "Model Router credentials cannot generate or edit images. Pick a "
@@ -2665,14 +2677,18 @@ class LLMService:
             "quality": quality,
             "n": n,
         }
+        if aspect_ratio:
+            trace_request["aspect_ratio"] = aspect_ratio
         provider = _get_provider_label(self.credential_type)
         start_time = time.time()
         try:
             if self.credential_type == CredentialType.google:
-                result = await self._execute_google_image_generation(model, prompt, size, n)
+                result = await self._execute_google_image_generation(
+                    model, prompt, size, n, aspect_ratio
+                )
             else:
                 result = await self._execute_openai_image_generation(
-                    model, prompt, size, quality, n
+                    model, prompt, size, quality, n, extra_body
                 )
         except Exception as exc:
             elapsed_ms = (time.time() - start_time) * 1000
@@ -2702,29 +2718,36 @@ class LLMService:
         self,
         model: str,
         prompt: str,
-        image_input: str,
+        image_input: str | Sequence[str],
         size: str = "1024x1024",
         quality: str = "auto",
         n: int = 1,
+        *,
+        aspect_ratio: str | None = None,
     ) -> dict[str, Any]:
+        """Change an image, or make a new one from several."""
         if self.router is not None:
             raise ValueError(
                 "Model Router credentials cannot generate or edit images. Pick a "
                 "specific credential and image model."
             )
+        images = [image_input] if isinstance(image_input, str) else list(image_input)
+        redacted = [_redact_image_input(image) for image in images]
         trace_request = {
             "model": model,
             "prompt": prompt,
             "size": size,
             "quality": quality,
             "n": n,
-            "image_input": _redact_image_input(image_input),
+            "image_input": redacted[0] if len(redacted) == 1 else redacted,
         }
+        if aspect_ratio:
+            trace_request["aspect_ratio"] = aspect_ratio
         if self.credential_type == CredentialType.google:
             provider = _get_provider_label(self.credential_type)
             start_time = time.time()
             try:
-                result = await self._execute_google_image_edit(model, prompt, image_input)
+                result = await self._execute_google_image_edit(model, prompt, images, aspect_ratio)
             except Exception as exc:
                 elapsed_ms = (time.time() - start_time) * 1000
                 self._record_trace(
@@ -2750,17 +2773,20 @@ class LLMService:
             return result
 
         client, provider = self._get_client()
-        image_bytes, mime_type = _load_image_bytes(image_input)
-        image_file = io.BytesIO(image_bytes)
-        extension = mime_type.split("/")[-1] or "png"
-        image_file.name = f"input.{extension}"
+        image_files = []
+        for image in images:
+            image_bytes, mime_type = _load_image_bytes(image)
+            image_file = io.BytesIO(image_bytes)
+            extension = mime_type.split("/")[-1] or "png"
+            image_file.name = f"input.{extension}"
+            image_files.append(image_file)
 
         is_gpt_image = _is_gpt_image_model(model)
 
         kwargs: dict[str, Any] = {
             "model": model,
             "prompt": prompt,
-            "image": image_file,
+            "image": image_files[0] if len(image_files) == 1 else image_files,
             "n": n,
         }
 
@@ -2864,12 +2890,13 @@ class LLMService:
         prompt: str,
         size: str = "1024x1024",
         n: int = 1,
+        aspect_ratio: str | None = None,
     ) -> dict[str, Any]:
         url = self._google_image_url(model)
 
         request_body = {
             "contents": [self._google_image_content([{"text": prompt}])],
-            "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
+            "generationConfig": _google_image_config(aspect_ratio),
         }
 
         _log_request("Google Gemini Image", url, request_body)
@@ -2947,23 +2974,20 @@ class LLMService:
         self,
         model: str,
         prompt: str,
-        image_input: str,
+        images: Sequence[str],
+        aspect_ratio: str | None = None,
     ) -> dict[str, Any]:
         url = self._google_image_url(model)
 
-        image_bytes, mime_type = _load_image_bytes(image_input)
-        b64_image_data = base64.b64encode(image_bytes).decode("utf-8")
+        parts: list[dict[str, Any]] = []
+        for image in images:
+            image_bytes, mime_type = _load_image_bytes(image)
+            data = base64.b64encode(image_bytes).decode("utf-8")
+            parts.append({"inline_data": {"mime_type": mime_type, "data": data}})
 
         request_body = {
-            "contents": [
-                self._google_image_content(
-                    [
-                        {"inline_data": {"mime_type": mime_type, "data": b64_image_data}},
-                        {"text": prompt},
-                    ]
-                )
-            ],
-            "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
+            "contents": [self._google_image_content([*parts, {"text": prompt}])],
+            "generationConfig": _google_image_config(aspect_ratio),
         }
 
         _log_request(
@@ -3041,6 +3065,7 @@ class LLMService:
         size: str = "1024x1024",
         quality: str = "auto",
         n: int = 1,
+        extra_body: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         client, provider = self._get_client()
 
@@ -3064,6 +3089,9 @@ class LLMService:
 
         base_url = client.base_url if hasattr(client, "base_url") else self.base_url
         _log_request(f"{provider} Image", str(base_url), kwargs)
+        if extra_body:
+            # After the log line: it can hold whole pictures.
+            kwargs["extra_body"] = extra_body
 
         start_time = time.time()
         response = await asyncio.to_thread(client.images.generate, **kwargs)

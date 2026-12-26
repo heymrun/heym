@@ -500,6 +500,49 @@ class ImageTests(InspectorTestCase):
         self.assertIn("tesseract", result["ocr_error"])
         self.assertIn("Pillow", result["suggestion"])
 
+    def test_a_preview_is_a_smaller_upright_jpeg(self) -> None:
+        import base64
+        import io
+
+        from PIL import Image
+
+        path = self.dir / "phone.jpg"
+        picture = Image.new("RGB", (3000, 1500), "teal")
+        exif = picture.getexif()
+        exif[0x0112] = 6  # The camera was held upright: turn a quarter to show it.
+        picture.save(path, exif=exif)
+        with unittest.mock.patch.object(inspector, "_ocr_engine", return_value=self._engine("")):
+            both = inspect(str(path), options={"preview": True})
+        self.assertEqual(both["width"], 3000)
+        engine = self._engine("never read")
+        with unittest.mock.patch.object(inspector, "_ocr_engine", return_value=engine):
+            only = inspect(str(path), options={"preview": "only", "edge": 512})
+        engine.image_to_text.assert_not_called()
+        for result, size in ((both, (1024, 2048)), (only, (256, 512))):
+            header, data = result["preview"].split(",", 1)
+            self.assertEqual(header, "data:image/jpeg;base64")
+            with Image.open(io.BytesIO(base64.b64decode(data))) as shown:
+                self.assertEqual((shown.format, shown.size), ("JPEG", size))
+
+    def test_a_transparent_picture_gets_a_white_background(self) -> None:
+        import base64
+        import io
+
+        from PIL import Image
+
+        path = self.dir / "logo.png"
+        Image.new("RGBA", (40, 40), (0, 0, 0, 0)).save(path)
+        preview = inspect(str(path), options={"preview": "only"})["preview"]
+        with Image.open(io.BytesIO(base64.b64decode(preview.split(",", 1)[1]))) as shown:
+            self.assertGreater(min(shown.getpixel((20, 20))), 250)
+
+    def test_no_preview_unless_asked_for_or_when_the_file_is_broken(self) -> None:
+        path = self._image("screen.png", "PNG")
+        with unittest.mock.patch.object(inspector, "_ocr_engine", return_value=self._engine("x")):
+            self.assertNotIn("preview", inspect(str(path)))
+        path.write_bytes(path.read_bytes()[:40])
+        self.assertIsNone(inspector._picture_preview(path))
+
     def test_images_are_detected_by_magic_bytes(self) -> None:
         for image_format in ("PNG", "JPEG", "GIF", "WEBP"):
             path = self._image(f"upload-{image_format}", image_format)

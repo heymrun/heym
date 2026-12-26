@@ -14,6 +14,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.analytics import upsert_workflow_analytics_snapshot
+from app.api.chat_files import reply_picture_blocks
 from app.api.chat_memory import (
     USER_MEMORY_TOOL_NAMES,
     build_user_memory_mcp_tools,
@@ -224,12 +225,13 @@ def _mcp_tool_result_jsonrpc_response(
     output_text: str,
     *,
     is_error: bool = False,
+    pictures: Sequence[dict[str, str]] = (),
 ) -> dict[str, Any]:
     return {
         "jsonrpc": "2.0",
         "id": msg_id,
         "result": {
-            "content": [{"type": "text", "text": output_text}],
+            "content": [{"type": "text", "text": output_text}, *pictures],
             "isError": is_error,
         },
     }
@@ -887,7 +889,11 @@ async def dispatch_chat_tool_call(
         return _mcp_tool_result_jsonrpc_response(msg_id, str(exc), is_error=True)
     except Exception as exc:  # noqa: BLE001 - surface engine failures to the MCP client
         return _mcp_tool_result_jsonrpc_response(msg_id, f"Heym chat failed: {exc}", is_error=True)
-    return _mcp_tool_result_jsonrpc_response(msg_id, mcp_chat_service.format_chat_tool_text(result))
+    return _mcp_tool_result_jsonrpc_response(
+        msg_id,
+        mcp_chat_service.format_chat_tool_text(result, build_public_base_url(request)),
+        pictures=await reply_picture_blocks(user_id, result.conversation_id, result.picture_ids),
+    )
 
 
 async def validate_chat_tool_credential(

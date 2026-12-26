@@ -1,4 +1,4 @@
-"""The file and web tools of one chat turn, on the conversation's workspace.
+"""The file, picture and web tools of one chat turn, on the conversation's workspace.
 
 Offered on every persisted chat turn (the Chat tab, Heym Work's Chat, MCP
 ``heym_chat``, A2A). The canvas AI Assistant gets the reading ones only, for the
@@ -11,12 +11,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import urlparse
 
+from app.api.chat_pictures import (
+    ANSWERED_IN_WORDS,
+    GENERATE_IMAGE_SCHEMA,
+    GENERATE_IMAGE_TOOL,
+    ChatPictures,
+)
 from app.db.models import User
+from app.db.session import async_session_maker
 from app.services.audit_log import OUTCOME_DENIED, OUTCOME_FAILURE, OUTCOME_SUCCESS, audit
 from app.services.chat_build_mode import BuildToolOutcome
 from app.services.chat_progress import ToolProgress
@@ -25,7 +33,7 @@ from app.services.file_sandbox.instructions import (
     assistant_file_instructions,
     chat_file_instructions,
 )
-from app.services.file_sandbox.manifest import DriveFileRef
+from app.services.file_sandbox.manifest import DriveFileRef, FileAccessError
 from app.services.file_sandbox.scope import RunFileScope, as_uuid
 from app.services.file_sandbox.tools import (
     CLEAR_WORKSPACE_TOOL,
@@ -56,7 +64,11 @@ from app.services.web_page_loader import (
     page_stem,
 )
 
+logger = logging.getLogger(__name__)
+
 _MAX_DISPLAY_CODE_CHARS = 4000
+MAX_MCP_PICTURES = 4
+MCP_PICTURE_EDGE = 1024
 PYTHON_OFF_MESSAGE = (
     "run_python is off in a chat that uses a skill. Run the skill workflow; the skill "
     "makes the files."
@@ -65,15 +77,28 @@ CREATE_OFF_MESSAGE = (
     "create_file is off in a chat that uses a skill. Run the skill workflow; the skill "
     "makes the files."
 )
-_SKILL_CHAT_OFF = {RUN_PYTHON_TOOL: PYTHON_OFF_MESSAGE, CREATE_FILE_TOOL: CREATE_OFF_MESSAGE}
+IMAGE_OFF_MESSAGE = (
+    "generate_image is off in a chat that uses a skill. Run the skill workflow; the skill "
+    "makes the files."
+)
+_SKILL_CHAT_OFF = {
+    RUN_PYTHON_TOOL: PYTHON_OFF_MESSAGE,
+    CREATE_FILE_TOOL: CREATE_OFF_MESSAGE,
+    GENERATE_IMAGE_TOOL: IMAGE_OFF_MESSAGE,
+}
 
 
 class ChatFileTools:
     """The file tools (``list_files``, ``inspect_file``, ``run_python``, ``create_file``,
-    ``clear_workspace``) and ``load_url`` for a turn."""
+    ``clear_workspace``), ``generate_image`` and ``load_url`` for a turn."""
 
     def __init__(
-        self, *, user: User, conversation_id: uuid.UUID, allow_python: bool = True
+        self,
+        *,
+        user: User,
+        conversation_id: uuid.UUID,
+        allow_python: bool = True,
+        team_id: uuid.UUID | None = None,
     ) -> None:
         self.user = user
         self.conversation_id = conversation_id
@@ -88,6 +113,10 @@ class ChatFileTools:
             include_create=True,
             on_mount=self._audit_mounts,
             conversation_id=conversation_id,
+            previews=True,
+        )
+        self.pictures = ChatPictures(
+            user=user, conversation_id=conversation_id, toolbox=self.toolbox, team_id=team_id
         )
 
     @staticmethod
@@ -128,14 +157,19 @@ class ChatFileTools:
         )
 
     def schemas(self) -> list[dict[str, Any]]:
-        schemas = [*tool_schemas(include_clear=True, include_create=True), LOAD_URL_SCHEMA]
+        schemas = [
+            *tool_schemas(include_clear=True, include_create=True, with_question=True),
+            LOAD_URL_SCHEMA,
+        ]
+        if self.pictures.can_draw:
+            schemas.append(GENERATE_IMAGE_SCHEMA)
         if self.allow_python:
             return schemas
         return [s for s in schemas if s["function"]["name"] not in _SKILL_CHAT_OFF]
 
     @staticmethod
     def handles(name: str) -> bool:
-        return name in FILE_TOOL_NAMES or name == LOAD_URL_TOOL
+        return name in FILE_TOOL_NAMES or name in (LOAD_URL_TOOL, GENERATE_IMAGE_TOOL)
 
     @staticmethod
     def step_label(name: str, args: dict[str, Any] | None = None) -> str:
@@ -153,6 +187,8 @@ class ChatFileTools:
             )
         if name == CREATE_FILE_TOOL:
             return f'Creating "{_display_file_name(args)}"...'
+        if name == GENERATE_IMAGE_TOOL:
+            return "Changing a picture..." if args.get("images") else "Drawing a picture..."
         if name == LOAD_URL_TOOL:
             return f"Reading {_display_host(args.get('url'))}..."
         return "Clearing the file workspace..."
@@ -209,12 +245,15 @@ class ChatFileTools:
             )
         if name == LOAD_URL_TOOL:
             result = await self._load_url(args)
+        elif name == GENERATE_IMAGE_TOOL:
+            result = await self.pictures.generate(args, progress=progress)
         else:
             result = await asyncio.to_thread(self.toolbox.call, name, args)
+            if name == INSPECT_FILE_TOOL:
+                await self.pictures.look(args, result)
+        status = "error" if result.get("error") and not result.get("ok") else "success"
         return BuildToolOutcome(
-            result=json.dumps(result, default=str),
-            summary=_summary(name, result),
-            status="error" if result.get("error") and not result.get("ok") else "success",
+            result=json.dumps(result, default=str), summary=_summary(name, result), status=status
         )
 
     async def _load_url(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -278,6 +317,35 @@ class ChatFileTools:
             conversation_id=str(self.conversation_id),
             **detail,
         )
+
+
+async def reply_picture_blocks(
+    user_id: uuid.UUID, conversation_id: uuid.UUID, picture_ids: Sequence[str]
+) -> list[dict[str, str]]:
+    """The pictures a reply shows as MCP image content, small enough for a tool result.
+
+    An MCP client has no Heym session, so a link alone shows it nothing. A picture that cannot be
+    opened is left out: the reply's text still links it.
+    """
+    if not picture_ids:
+        return []
+    async with async_session_maker() as db:
+        user = await db.get(User, user_id)
+    if user is None:
+        return []
+    toolbox = ChatFileTools(user=user, conversation_id=conversation_id).toolbox
+    blocks: list[dict[str, str]] = []
+    for picture_id in picture_ids[:MAX_MCP_PICTURES]:
+        try:
+            [picture] = await asyncio.to_thread(
+                toolbox.pictures, [picture_id], edge=MCP_PICTURE_EDGE
+            )
+        except (FileAccessError, OSError, RuntimeError, TimeoutError, ValueError) as exc:
+            logger.warning("Picture %s was left out of an MCP reply: %s", picture_id, exc)
+            continue
+        header, _, data = picture.partition(";base64,")
+        blocks.append({"type": "image", "data": data, "mimeType": header.removeprefix("data:")})
+    return blocks
 
 
 class AssistantFileTools:
@@ -359,12 +427,18 @@ def _summary(name: str, result: dict[str, Any]) -> str:
     if name == CREATE_FILE_TOOL:
         file = result.get("file") or {}
         return f"{file.get('name')} {'updated in' if file.get('replaced') else 'saved to'} Drive"
+    if name == GENERATE_IMAGE_TOOL:
+        if result.get("status") == ANSWERED_IN_WORDS:
+            return "Answered without a picture"
+        return f"{(result.get('file') or {}).get('name')} saved to Drive · {result.get('model')}"
     if name == LIST_FILES_TOOL:
         return f"{result.get('total', 0)} Drive files"
     if name == INSPECT_FILE_TOOL:
         summary = result.get("summary") or {}
         file = result.get("file") or {}
-        return f"{file.get('name')} · {summary.get('kind', 'file')}"
+        seen_by = (result.get("picture") or {}).get("seen_by")
+        looked = f" · looked at by {seen_by}" if seen_by else ""
+        return f"{file.get('name')} · {summary.get('kind', 'file')}{looked}"
     if name == CLEAR_WORKSPACE_TOOL:
         return "Workspace cleared"
     generated = result.get("generated_files") or []

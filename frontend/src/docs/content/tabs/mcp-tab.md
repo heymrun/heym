@@ -88,6 +88,7 @@ When it is on, `heym_chat` appears in `tools/list` alongside your workflow tools
 - Create, edit and run prompt and agent [eval suites](./evals-tab.md#from-chat-and-mcp), including an agent's baseline: reported, built from runs, or stated as numbers. The result lists the Evals link of every suite saved in the call.
 - Create or update your credentials on Heym's own page (see [Credentials](#credentials))
 - Read teams and global variables, and search the documentation
+- Look at pictures in your Drive when the selected model supports images, and [draw or change pictures](../reference/file-analysis.md#making-pictures) when it is an image model. The result carries the picture and its link
 - When [Heym Work](../reference/heym-work.md) is connected, answer from it as you: the world's corners and their data tables, how many flows you have and how they last ran, your skills with counts and details, Discover searches and their results, start a new Discover search, organize your files in Drive folders, and search Heym Work's documentation (see [Chat › Asking About Heym Work](./chat-tab.md#asking-about-heym-work))
 - Answer pending [human-in-the-loop](../reference/human-in-the-loop.md) reviews: approve, ask for changes, edit, reject, pick an answer, or fill in a form
 

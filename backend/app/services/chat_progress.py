@@ -30,6 +30,7 @@ _DRAFTING_MESSAGES = {
     "save_agent_suite": "Writing the eval suite",
     "finish": "Wrapping up",
     "insert_agent_memory": "Preparing the memory insert",
+    "generate_image": "Describing the picture",
 }
 
 

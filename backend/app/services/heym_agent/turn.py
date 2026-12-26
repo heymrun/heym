@@ -38,6 +38,8 @@ class AgentTurnResult:
     workflow_links: tuple[WorkflowLink, ...] = ()
     # Eval suites this turn created or changed that the user still owns.
     eval_suite_links: tuple[WorkflowLink, ...] = ()
+    # Drive ids of the pictures the reply shows, for clients that can show them too.
+    picture_ids: tuple[str, ...] = ()
     # Credential form links the user still has to open in a browser.
     credential_form_urls: tuple[str, ...] = ()
 

@@ -132,6 +132,8 @@ The `credential.vault_` actions are about the [vault of a browser agent](./file-
 
 `drive.chat_mount` is logged the first time a conversation in Chat or in the AI Assistant opens a Drive file in the [file sandbox](./file-analysis.md), with the conversation id and whether the file was shared with the user.
 
+`chat.generate_image` is logged for every picture an image model is asked for in Chat, Heym Work, MCP or A2A, with the credential as the target, the `model`, the conversation id and, when it worked, the `file_id`. The description of the picture is not logged.
+
 Bulk operations are logged once per request with a count, not once per row. A CSV import of 5,000 rows produces one `data_table.import_csv` line carrying `imported`, `rejected`, and `total`.
 
 ## Secrets Are Never Logged
