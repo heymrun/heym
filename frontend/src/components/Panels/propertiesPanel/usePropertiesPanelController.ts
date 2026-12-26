@@ -640,7 +640,6 @@ export function usePropertiesPanelController() {
   );
   const currentConverterExpressionFieldIndex = ref(0);
   type HeymExpressionFieldKey =
-    | "heymWorkflowId"
     | "heymLimit"
     | "heymStatus"
     | "heymSinceDays"
@@ -3195,6 +3194,29 @@ export function usePropertiesPanelController() {
         return true;
       case "playwright":
         return playwrightExpressionNavPlan.value.total > 0;
+      case "telegram":
+        return true;
+      case "decision":
+        return decisionExpressionFields.value.length > 0;
+      case "opencodeGo":
+        return opencodeExpressionFields.value.length > 0;
+      case "sentry":
+        return sentryExpressionFieldCount.value > 0;
+      case "notion":
+        return notionExpressionFieldCount.value > 0;
+      case "googleMeet":
+        return googleMeetExpressionFields.fields.value.length > 0;
+      case "outlookCalendar":
+        return outlookCalendarExpressionFields.fields.value.length > 0;
+      case "approval":
+        return approvalExpressionFields.fields.value.length > 0;
+      case "heym":
+        return heymExpressionFields.value.length > 0;
+      case "googleDrive":
+        return (
+          Boolean(n.data.gdOperation) &&
+          (GOOGLE_DRIVE_EXPRESSION_FIELDS[String(n.data.gdOperation)]?.length ?? 0) > 0
+        );
       default:
         return false;
     }
@@ -6003,10 +6025,9 @@ export function usePropertiesPanelController() {
       return [{ key: "heymLimit", label: "Limit" }];
     }
     if (operation === "getWorkflow") {
-      return [{ key: "heymWorkflowId", label: "Workflow" }];
+      return [];
     }
     return [
-      { key: "heymWorkflowId", label: "Workflow" },
       { key: "heymStatus", label: "Status" },
       { key: "heymSinceDays", label: "Since (days)" },
       { key: "heymLimit", label: "Limit" },
