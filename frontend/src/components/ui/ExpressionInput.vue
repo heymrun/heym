@@ -1780,6 +1780,7 @@ function handleAiApply(expr: string): void {
 
 function handleNavigateToNode(targetNodeId: string): void {
   emit("update:modelValue", dialogValue.value);
+  closeExpandDialog();
   const desiredIterationIndex = selectedLoopIterationIndex.value;
   if (evaluateLoopNodeId.value && desiredIterationIndex !== null) {
     workflowStore.setEvaluateLoopSelection({
