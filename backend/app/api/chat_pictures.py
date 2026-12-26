@@ -189,8 +189,9 @@ class ChatPictures:
             "seen_by": seen.model,
             "answer": seen.text,
             "next": (
-                "Answer from this. Ask again with a `question` only for a detail the user wants "
-                "and this leaves out."
+                "Answer the user from this now; approximate values are fine. Measure with "
+                "run_python only if the user's message asks for an exact value, such as a hex code. "
+                "Ask again with a `question` only for a detail the user wants and this leaves out."
             ),
         }
 

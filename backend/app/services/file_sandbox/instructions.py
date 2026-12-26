@@ -40,8 +40,10 @@ When there is no text to read, you look at the picture itself and `picture.answe
 shows. When there is text, answer from it, also when the user only asks what the image is or what \
 it says. Pass a `question`, which looks at the picture as well, only when the user's own message \
 asks about colours, layout, a chart's shape or something else that text cannot tell, never to \
-check the text or to add details nobody asked for. Open an attached image before you answer about \
-it, and never say that you cannot see images."""
+check the text or to add details nobody asked for. After looking, answer from what you saw: an \
+approximate colour or size is enough. Measure with `run_python` only when the user asks for an \
+exact value, such as a hex code or a size in pixels. Open an attached image before you answer \
+about it, and never say that you cannot see images."""
 
 _IMAGE_TOOLS = """ In `run_python`, `heym_ocr.image_to_text(data).text` \
 reads an image again and Pillow opens it. In a workflow, the Converter node's `imageToText` \

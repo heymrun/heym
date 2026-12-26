@@ -137,6 +137,9 @@ class LookTests(ChatPicturesTestCase):
         self.assertTrue(self.payload["options"]["preview"])
         self.assertEqual(result["picture"]["answer"], "A brown dog.")
         self.assertEqual(result["picture"]["seen_by"], "gemini-helium")
+        self.assertIn(
+            "only if the user's message asks for an exact value", result["picture"]["next"]
+        )
         self.assertNotIn("suggestion", result["summary"])
         content = self.create.call_args.kwargs["messages"][1]["content"]
         self.assertEqual(content[1]["image_url"]["url"], PREVIEW)
@@ -444,6 +447,7 @@ class OtherSurfacesTests(unittest.TestCase):
         self.assertIn("generate_image", chat)
         self.assertIn("does not support creating images", chat)
         self.assertIn("When there is text, answer from it", chat)
+        self.assertIn("After looking, answer from what you saw", chat)
         self.assertIn("never say that you cannot see images", chat)
         for text in (
             instructions.agent_file_instructions(),
