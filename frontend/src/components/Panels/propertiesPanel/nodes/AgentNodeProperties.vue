@@ -15,6 +15,7 @@ import { WHO_DECIDES } from "@/lib/approvalStep";
 import { usePropertiesPanelContext } from "../usePropertiesPanelController";
 import { useResponsesApiCapability } from "../useResponsesApiCapability";
 import { useIndexedWholeNumberSetting, useWholeNumberSetting } from "../wholeNumberSetting";
+import ModelEffortField from "./ModelEffortField.vue";
 import { useTemperatureSetting } from "./nodeTemperature";
 
 const {
@@ -39,6 +40,7 @@ const {
   handleGuardrailModelChange,
   fallbackCredentialOptions,
   fallbackModelOptions,
+  canTypeModelId,
   handleFallbackCredentialChange,
   handleFallbackModelChange,
   selectedNode,
@@ -214,6 +216,7 @@ const {
       <SearchableSelect
         :model-value="selectedNode.data.model || ''"
         :options="modelOptions"
+        :allow-custom="canTypeModelId(selectedNode.data.credentialId)"
         placeholder="Select model..."
         search-placeholder="Search models..."
         empty-text="No models found."
@@ -260,6 +263,7 @@ const {
       <SearchableSelect
         :model-value="selectedNode.data.fallbackModel || ''"
         :options="fallbackModelOptions"
+        :allow-custom="canTypeModelId(selectedNode.data.fallbackCredentialId)"
         placeholder="Select fallback model..."
         search-placeholder="Search fallback models..."
         empty-text="No fallback models found."
@@ -439,6 +443,8 @@ const {
           {{ temperatureError }}
         </p>
       </div>
+
+      <ModelEffortField />
     </div>
     <div class="space-y-2 pt-2 border-t">
       <Label>Request Timeout (seconds)</Label>

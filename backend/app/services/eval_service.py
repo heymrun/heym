@@ -28,6 +28,7 @@ from app.services.decision_models import (
     call_decision_model,
 )
 from app.services.encryption import decrypt_config
+from app.services.google_endpoint import is_agent_platform_base_url, llm_base_url
 from app.services.llm_provider import is_reasoning_model
 from app.services.llm_service import execute_llm
 from app.services.llm_trace import LLMTraceContext
@@ -289,6 +290,8 @@ async def load_eval_judge(
         base_url = str(config.get("base_url") or "").strip() or None
         if base_url is None:
             raise ValueError("Judge credential has no base URL configured")
+    else:
+        base_url = llm_base_url(credential.type, config, official_openai=True)
     return EvalJudge(
         credential_id=credential.id,
         credential_type=credential.type,
@@ -617,7 +620,7 @@ async def _run_evals_into_run(
         config=config,
     )
     api_key = config.get("api_key", "")
-    base_url = config.get("base_url") if credential.type == CredentialType.custom else None
+    base_url = llm_base_url(credential.type, config, official_openai=True)
 
     # The run row is what history shows, so it is also what decides the judge. A judge
     # that went missing after the run was created fails the run rather than silently
@@ -659,6 +662,8 @@ async def _run_evals_into_run(
             llm_kwargs["reasoning_effort"] = reasoning_effort or "medium"
         else:
             llm_kwargs["temperature"] = temperature
+            if is_agent_platform_base_url(base_url):
+                llm_kwargs["reasoning_effort"] = reasoning_effort
         result = await _execute_llm_with_retry(**llm_kwargs)
         usage = result.get("usage", {})
         return result.get("text", ""), usage.get("total_tokens")
@@ -803,7 +808,7 @@ async def optimize_prompt(
         config=config,
     )
     api_key = config.get("api_key", "")
-    base_url = config.get("base_url") if credential.type == CredentialType.custom else None
+    base_url = llm_base_url(credential.type, config, official_openai=True)
 
     optimize_system = """You are an expert prompt engineer. Improve the following system prompt for clarity, effectiveness, and completeness.
 Return ONLY the improved prompt, no explanations or meta-commentary. Preserve the original intent and structure."""
@@ -852,7 +857,7 @@ async def generate_test_data(
         config=config,
     )
     api_key = config.get("api_key", "")
-    base_url = config.get("base_url") if credential.type == CredentialType.custom else None
+    base_url = llm_base_url(credential.type, config, official_openai=True)
 
     prompt = f"""Given this system prompt, generate {count} diverse test cases. Each test case has:
 1. input: A user message that would be sent to the system

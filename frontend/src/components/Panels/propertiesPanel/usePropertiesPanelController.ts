@@ -14,7 +14,7 @@ import {
 import { useRouter } from "vue-router";
 
 import type { ClickHouseColumn, CredentialListItem, LLMModel, NotionDataSourceItem, NotionPageItem } from "@/types/credential";
-import type { AgentMCPConnection, AgentSkill, AgentSkillFile, ExecuteInputMapping, GuardrailCategory, InputField, MappingField, MCPTransportType, OutputSchemaField, PlaywrightStep, PlaywrightStepAction, WorkflowListItem } from "@/types/workflow";
+import type { AgentMCPConnection, AgentSkill, AgentSkillFile, ExecuteInputMapping, GuardrailCategory, InputField, MappingField, MCPTransportType, OutputSchemaField, PlaywrightStep, PlaywrightStepAction, ReasoningEffort, WorkflowListItem } from "@/types/workflow";
 import {
   createAgentSkillZipBlob,
   getSkillZipFileName,
@@ -23,6 +23,7 @@ import {
 } from "@/lib/skillZipParser";
 import { sortSkillFiles } from "@/lib/skillFilePreview";
 import { isRetryAttemptNodeResult } from "@/lib/executionLog";
+import { acceptsTypedModelId, effortForModel } from "@/lib/modelChoice";
 import { NODE_DOC_SLUGS } from "@/lib/nodeDocSlugs";
 import { findEnclosingLoopIdForListSize, findNodeResultIndexForLoopIteration, mapNodeResultsToEnclosingLoopIterations, selectedLoopIterationIndexForNode } from "@/lib/loopNodeDisplay";
 import {
@@ -1866,6 +1867,11 @@ export function usePropertiesPanelController() {
 
     return options;
   });
+
+  /** Whether the model fields of this credential also take an ID that is not listed. */
+  function canTypeModelId(credentialId: string | undefined): boolean {
+    return acceptsTypedModelId(llmCredentials.value.find((c) => c.id === credentialId));
+  }
 
   function handleFallbackCredentialChange(credentialId: string | undefined): void {
     updateNodeData("fallbackCredentialId", credentialId || "");
@@ -7671,6 +7677,23 @@ export function usePropertiesPanelController() {
     return model?.is_reasoning ?? false;
   });
 
+  /** Efforts of a model that takes one next to the temperature; empty for every other model. */
+  const selectedModelEfforts = computed((): ReasoningEffort[] => {
+    const modelId = workflowStore.selectedNode?.data.model;
+    return llmModels.value.find((m) => m.id === modelId)?.reasoning_efforts ?? [];
+  });
+
+  const selectedModelEffort = computed((): ReasoningEffort | "" =>
+    effortForModel(workflowStore.selectedNode?.data.reasoningEffort, selectedModelEfforts.value),
+  );
+
+  const selectedModelEffortOptions = computed(() => [
+    { value: "", label: "Model default" },
+    ...reasoningEffortOptions.filter((o) =>
+      selectedModelEfforts.value.includes(o.value as ReasoningEffort),
+    ),
+  ]);
+
   const selectedLlmBatchModel = computed(() => {
     const node = workflowStore.selectedNode;
     if (node?.type !== "llm") return null;
@@ -9503,6 +9526,7 @@ export function usePropertiesPanelController() {
     handleGuardrailModelChange,
     fallbackCredentialOptions,
     fallbackModelOptions,
+    canTypeModelId,
     handleFallbackCredentialChange,
     handleFallbackModelChange,
     selectedNode,
@@ -9732,6 +9756,9 @@ export function usePropertiesPanelController() {
     formatSavedStep,
     modelOptions,
     reasoningEffortOptions,
+    selectedModelEfforts,
+    selectedModelEffort,
+    selectedModelEffortOptions,
     outputTypeOptions,
     GUARDRAIL_CATEGORIES,
     GUARDRAIL_SEVERITY_OPTIONS,

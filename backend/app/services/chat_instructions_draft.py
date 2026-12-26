@@ -13,6 +13,7 @@ from fastapi import HTTPException, status
 
 from app.db.models import Credential
 from app.services.encryption import decrypt_config
+from app.services.google_endpoint import llm_base_url
 from app.services.llm_provider import is_reasoning_model
 from app.services.llm_service import execute_llm
 from app.services.llm_trace import LLMTraceContext
@@ -77,7 +78,7 @@ async def draft_instructions(
 ) -> InstructionsDraft:
     """Ask the model once; `session_id` keeps an OpenCode provider's prompt cache per dialog."""
     config = decrypt_config(credential.encrypted_config)
-    base_url = config.get("base_url")
+    base_url = llm_base_url(credential.type, config)
     trace_context = LLMTraceContext(
         user_id=user_id,
         credential_id=credential.id,
@@ -89,7 +90,7 @@ async def draft_instructions(
         result = await execute_llm(
             credential_type=credential.type.value,
             api_key=str(config.get("api_key") or ""),
-            base_url=str(base_url) if base_url else None,
+            base_url=base_url,
             model=model,
             system_instruction=SYSTEM_PROMPT,
             user_message=prompt,

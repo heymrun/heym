@@ -131,10 +131,12 @@ export interface ModelSelectOption {
 export function buildOptionModelChoices(
   storedModel: string,
   models: { id: string; name: string }[] | undefined,
+  typedIdsAllowed = false,
 ): ModelSelectOption[] {
   const choices = (models ?? []).map((model) => ({ value: model.id, label: model.name }));
   const stored = storedModel.trim();
   if (!stored || models === undefined) return choices;
   if (choices.some((choice) => choice.value === stored)) return choices;
-  return [...choices, { value: stored, label: `${stored} (not offered by this credential)` }];
+  const label = typedIdsAllowed ? stored : `${stored} (not offered by this credential)`;
+  return [...choices, { value: stored, label }];
 }

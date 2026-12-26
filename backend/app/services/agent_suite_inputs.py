@@ -8,9 +8,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import CredentialType, ExecutionHistory
+from app.db.models import ExecutionHistory
 from app.services.credential_access import get_accessible_credential
 from app.services.encryption import decrypt_config
+from app.services.google_endpoint import llm_base_url
 from app.services.llm_provider import is_reasoning_model
 from app.services.llm_service import execute_llm
 from app.services.llm_trace import LLMTraceContext
@@ -160,7 +161,7 @@ async def generate_run_inputs(
     llm_kwargs: dict[str, Any] = {
         "credential_type": credential.type.value,
         "api_key": config.get("api_key", ""),
-        "base_url": config.get("base_url") if credential.type == CredentialType.custom else None,
+        "base_url": llm_base_url(credential.type, config, official_openai=True),
         "model": model,
         "system_instruction": None,
         "user_message": prompt,

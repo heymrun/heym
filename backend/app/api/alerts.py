@@ -495,6 +495,7 @@ async def _draft_alert(
     from app.services.alerts.ai_draft import build_draft_system_prompt, parse_draft_response
     from app.services.credential_access import get_accessible_credential
     from app.services.encryption import decrypt_config
+    from app.services.llm_chat_bridge import completion_caller
 
     credential = await get_accessible_credential(db, payload.credential_id, current_user.id)
     if credential is None:
@@ -532,7 +533,7 @@ async def _draft_alert(
         # go off the event loop the same way ai_assistant does it. Awaiting the call
         # directly raises TypeError and surfaces as a 502.
         completion = await asyncio.to_thread(
-            client.chat.completions.create,
+            completion_caller(client, model),
             model=model,
             messages=messages,
         )

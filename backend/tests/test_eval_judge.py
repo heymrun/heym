@@ -26,6 +26,7 @@ from app.services.eval_service import (
     read_decision_judge_score,
     read_llm_judge_score,
 )
+from app.services.google_endpoint import GOOGLE_OPENAI_BASE_URL
 from app.services.llm_trace import LLMTraceContext
 
 MAIN_CREDENTIAL_ID = uuid.uuid4()
@@ -381,7 +382,10 @@ class LoadEvalJudgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("sk-decision", repr(judge))
 
     async def test_openai_and_google_credentials_can_judge(self) -> None:
-        for credential_type in (CredentialType.openai, CredentialType.google):
+        for credential_type, base_url in (
+            (CredentialType.openai, None),
+            (CredentialType.google, GOOGLE_OPENAI_BASE_URL),
+        ):
             with self.subTest(credential_type=credential_type):
                 judge = await self._load(
                     _credential(JUDGE_CREDENTIAL_ID, credential_type, "llm-judge"),
@@ -389,7 +393,7 @@ class LoadEvalJudgeTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertFalse(judge.is_decision_model)
                 self.assertEqual(judge.credential_type, credential_type)
-                self.assertIsNone(judge.base_url)
+                self.assertEqual(judge.base_url, base_url)
 
     async def test_an_openai_compatible_credential_brings_its_base_url(self) -> None:
         judge = await self._load(

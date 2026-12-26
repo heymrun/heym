@@ -28,6 +28,7 @@ from app.services.decision_models import (
     read_decision_usage,
 )
 from app.services.encryption import decrypt_config
+from app.services.google_endpoint import llm_base_url
 from app.services.llm_trace import LLMTraceContext
 from app.services.text_truncation import TRUNCATED_MARKER, keep_head_and_tail
 
@@ -546,7 +547,7 @@ def load_option_credential(option: RouterOption) -> BoundOption:
         option=option,
         credential_type=credential_type,
         api_key=api_key,
-        base_url=_text(config.get("base_url")) or None,
+        base_url=llm_base_url(credential_type, config),
         credential_name=credential_name,
         credential_uuid=credential_uuid,
     )

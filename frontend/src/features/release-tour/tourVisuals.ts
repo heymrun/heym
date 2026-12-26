@@ -5,7 +5,7 @@ import AssistantChangesTourVisual from "@/features/release-tour/components/visua
 import AssistantFilesTourVisual from "@/features/release-tour/components/visuals/AssistantFilesTourVisual.vue";
 import ChatBrowseWebTourVisual from "@/features/release-tour/components/visuals/ChatBrowseWebTourVisual.vue";
 import FallbackTourVisual from "@/features/release-tour/components/visuals/FallbackTourVisual.vue";
-import PromptHistoryTourVisual from "@/features/release-tour/components/visuals/PromptHistoryTourVisual.vue";
+import GoogleAgentPlatformTourVisual from "@/features/release-tour/components/visuals/GoogleAgentPlatformTourVisual.vue";
 
 /** Maps a section's `tourVisual` key to the mock UI that demonstrates it. */
 export const TOUR_VISUALS: Record<string, Component> = {
@@ -13,7 +13,7 @@ export const TOUR_VISUALS: Record<string, Component> = {
   "assistant-changes": AssistantChangesTourVisual,
   "assistant-files": AssistantFilesTourVisual,
   "chat-browse-web": ChatBrowseWebTourVisual,
-  "prompt-history": PromptHistoryTourVisual,
+  "google-agent-platform": GoogleAgentPlatformTourVisual,
 };
 
 export function resolveTourVisual(key: string): Component {

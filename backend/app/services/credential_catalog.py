@@ -111,8 +111,9 @@ CREDENTIAL_TYPE_PURPOSE: dict[CredentialType, str] = {
     CredentialType.codex: "OpenAI Codex ChatGPT sign-in or access token; Codex node",
     CredentialType.opencode: "OpenCode Go gateway API key; OpenCode Go node",
     CredentialType.google: (
-        "Google AI (Gemini) API key; LLM and Agent nodes, Google APIs that take an API key "
-        "over http"
+        "Google AI (Gemini) API key from AI Studio, or from a Google Cloud project for Gemini on "
+        "Agent Platform (Vertex AI); LLM and Agent nodes, Google APIs that take an API key over "
+        "http"
     ),
     CredentialType.github: (
         "GitHub personal access token; GitHub, Codex and OpenCode Go nodes, GitHub REST API "

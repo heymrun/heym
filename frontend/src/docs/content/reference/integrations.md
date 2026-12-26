@@ -903,7 +903,7 @@ These credentials power AI nodes.
 | Type | Description |
 |------|-------------|
 | **OpenAI** | API key for GPT models and OpenAI embeddings |
-| **Google** | API key for Gemini models |
+| **Google** | API key for Gemini models, from Google AI Studio or for [Agent Platform (Vertex AI)](./credentials.md#gemini-ai-studio-or-google-cloud) in your Google Cloud project |
 | **Custom** | API key + base URL for OpenAI-compatible endpoints (Ollama, vLLM, LM Studio, etc.) |
 | **Cohere or Custom Reranker** | API key for Cohere, or for a Cohere-compatible reranker endpoint with an optional base URL and model |
 

@@ -20,6 +20,13 @@ import {
   validateModelRouterForm,
   type ModelRouterForm,
 } from "@/components/Credentials/modelRouter/modelRouterConfig";
+import GoogleEndpointFields from "@/components/Credentials/GoogleEndpointFields.vue";
+import {
+  buildGoogleConfig,
+  googleEndpointForm,
+  hasGoogleEndpointChange,
+  isGoogleEndpointComplete,
+} from "@/components/Credentials/googleEndpoint";
 import JiraCredentialFields from "@/components/Credentials/jira/JiraCredentialFields.vue";
 import {
   buildJiraCredentialConfig,
@@ -80,6 +87,7 @@ const codexAuthMode = ref<"chatgpt" | "access_token">("chatgpt");
 const codexOAuthConfig = ref<Record<string, unknown> | null>(null);
 const codexSignedInAccount = ref("");
 const baseUrl = ref("");
+const googleForm = ref(googleEndpointForm());
 const jiraEmail = ref("");
 const jiraDeployment = ref<"cloud" | "data_center">("cloud");
 const jiraApiVersion = ref("3");
@@ -548,6 +556,9 @@ watch(
         name.value = props.credential.name;
         type.value = props.credential.type;
         apiKey.value = "";
+        googleForm.value = googleEndpointForm(
+          props.credential.type === "google" ? props.credential.public_fields : null,
+        );
         codexAccessToken.value = "";
         resetCodexOAuthState();
         codexAuthMode.value =
@@ -797,6 +808,7 @@ watch(
         resetCodexOAuthState();
         codexSignedInAccount.value = "";
         baseUrl.value = "";
+        googleForm.value = googleEndpointForm();
         jiraEmail.value = "";
         jiraDeployment.value = "cloud";
         jiraApiVersion.value = "3";
@@ -950,9 +962,12 @@ const isValid = computed(() => {
     return !!apiKey.value.trim() || isEditing.value;
   }
 
+  if (type.value === "google") {
+    return isGoogleEndpointComplete(googleForm.value) && (!!apiKey.value.trim() || isEditing.value);
+  }
+
   if (
     type.value === "openai" ||
-    type.value === "google" ||
     type.value === "github" ||
     type.value === "sentry" ||
     type.value === "elevenlabs" ||
@@ -1153,7 +1168,7 @@ function buildConfig(): CredentialConfig {
     }
     return { access_token: codexAccessToken.value.trim(), auth_mode: "access_token" };
   } else if (type.value === "google") {
-    return { api_key: apiKey.value };
+    return buildGoogleConfig(apiKey.value, googleForm.value, isEditing.value);
   } else if (type.value === "opencode") {
     return {
       api_key: apiKey.value.trim(),
@@ -1848,6 +1863,8 @@ async function handleSave(): Promise<void> {
           smtpEmail.value.trim() ||
           smtpFromChanged ||
           optionalBaseUrlChanged ||
+          (type.value === "google" &&
+            hasGoogleEndpointChange(googleForm.value, props.credential.public_fields)) ||
           smtpPassword.value.trim() ||
           redisHost.value.trim() ||
           redisPort.value.trim() ||
@@ -2004,6 +2021,12 @@ async function handleSave(): Promise<void> {
         </p>
       </div>
 
+      <GoogleEndpointFields
+        v-if="type === 'google'"
+        v-model:form="googleForm"
+        :disabled="saving"
+      />
+
       <div
         v-if="type === 'openai' || type === 'google' || type === 'github' || type === 'sentry' || type === 'elevenlabs' || type === 'opencode'"
         class="space-y-2"
@@ -2014,7 +2037,7 @@ async function handleSave(): Promise<void> {
             id="cred-api-key"
             v-model="apiKey"
             :type="showApiKey ? 'text' : 'password'"
-            :placeholder="isEditing ? '••••••• (re-enter to update)' : (type === 'github' ? 'github_pat_... or ghp_...' : type === 'sentry' ? 'sntrys_... or sentry auth token' : type === 'opencode' ? 'OpenCode Go gateway API key' : 'sk-...')"
+            :placeholder="isEditing ? '••••••• (re-enter to update)' : (type === 'github' ? 'github_pat_... or ghp_...' : type === 'sentry' ? 'sntrys_... or sentry auth token' : type === 'opencode' ? 'OpenCode Go gateway API key' : type === 'google' ? 'Google API key' : 'sk-...')"
             :disabled="saving"
             class="pr-10"
           />
@@ -2040,6 +2063,13 @@ async function handleSave(): Promise<void> {
           Grant this API key the <strong>Text to Speech</strong>,
           <strong>Speech to Text</strong>, and <strong>Voices</strong> permissions in your
           ElevenLabs account.
+        </p>
+        <p
+          v-else-if="type === 'google' && googleForm.endpoint === 'agent_platform'"
+          class="text-xs text-muted-foreground"
+        >
+          Use a Google Cloud API key that is bound to a service account with access to Agent
+          Platform. A key from Google AI Studio does not work here.
         </p>
         <p
           v-else-if="type === 'github'"

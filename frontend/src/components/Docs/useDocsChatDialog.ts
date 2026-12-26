@@ -5,6 +5,7 @@ import { marked } from "marked";
 import type { ClarifyAnswer, ClarifyQuestion } from "@/types/clarify";
 import type { CredentialListItem, LLMModel } from "@/types/credential";
 import { useAiDefaults } from "@/composables/useAiDefaults";
+import { defaultModelId } from "@/lib/modelChoice";
 import { aiApi, credentialsApi } from "@/services/api";
 import { extractClarifyBlock, serializeAnswers, stripClarifyBlock } from "@/utils/parseClarify";
 import { randomUUID } from "@/lib/uuid";
@@ -77,7 +78,7 @@ export function useDocsChatDialog(props: DocsChatDialogProps, onClose: () => voi
     const lower = (value: string) => value.toLowerCase();
     const isPreferred = (model: LLMModel) => lower(model.name).includes("cerebras") || lower(model.name).includes("glm") || lower(model.id).includes("cerebras") || lower(model.id).includes("glm");
     const preferred = modelList.filter(isPreferred);
-    return preferred.length > 0 ? preferred[preferred.length - 1].id : modelList[modelList.length - 1].id;
+    return preferred.length > 0 ? preferred[preferred.length - 1].id : defaultModelId(modelList);
   }
 
   async function loadCredentials(): Promise<void> {

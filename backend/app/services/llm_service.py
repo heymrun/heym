@@ -22,6 +22,11 @@ from app.services.agent_tool_observability import (
     sanitize_tool_payload,
     summarize_tool_calls,
 )
+from app.services.google_endpoint import (
+    GOOGLE_IMAGEN_BASE_URL,
+    agent_platform_model_url,
+    is_agent_platform_base_url,
+)
 from app.services.image_input import load_image_bytes
 from app.services.json_output import MAX_OUTPUT_REPAIRS, check_json_output, repair_instruction
 from app.services.llm_chat_bridge import BridgedChatTransport, OpenAIChatTransport
@@ -47,7 +52,11 @@ from app.services.model_router import (
     fit_tool_outputs_to_budget,
     load_option_credential,
 )
-from app.services.openai_client import create_guarded_openai_client, create_openai_client
+from app.services.openai_client import (
+    create_google_client,
+    create_guarded_openai_client,
+    create_openai_client,
+)
 from app.services.opencode_catalog import is_opencode_base_url, opencode_model_protocol
 
 logger = logging.getLogger(__name__)
@@ -158,9 +167,6 @@ def _attach_tool_metrics(result: dict[str, Any]) -> dict[str, Any]:
         result["tool_metrics"] = summarize_tool_calls(tool_calls)
     return result
 
-
-GOOGLE_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
-GOOGLE_IMAGEN_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
 LLM_REQUEST_TIMEOUT = 60.0
 BATCH_POLL_INTERVAL_SECONDS = 6.0
@@ -722,9 +728,10 @@ class LLMService:
     def _get_client(self) -> tuple[OpenAI, str]:
         """Get OpenAI client configured for the credential type."""
         if self.credential_type == CredentialType.google:
-            return create_openai_client(
+            return create_google_client(
                 api_key=self.api_key,
-                base_url=GOOGLE_OPENAI_BASE_URL,
+                base_url=self.base_url,
+                session_id=self.session_id,
                 timeout=self.request_timeout,
             ), "Google"
 
@@ -761,9 +768,10 @@ class LLMService:
     ) -> tuple[OpenAI, str]:
         """Build a provider client for an arbitrary credential, not just self's."""
         if credential_type == CredentialType.google.value:
-            return create_openai_client(
+            return create_google_client(
                 api_key=api_key,
-                base_url=GOOGLE_OPENAI_BASE_URL,
+                base_url=base_url,
+                session_id=self.session_id,
                 timeout=self.request_timeout,
             ), "Google"
 
@@ -960,7 +968,7 @@ class LLMService:
         if protocol == "messages":
             return AnthropicMessagesTransport()
         if protocol == "google":
-            return GeminiTransport()
+            return GeminiTransport(agent_platform=is_agent_platform_base_url(self.base_url))
         if self.use_responses_api or protocol == "responses":
             return ResponsesTransport()
         return OpenAIChatTransport()
@@ -985,7 +993,9 @@ class LLMService:
     def _gateway_protocol(
         model: str, credential_type: CredentialType | None, base_url: str | None
     ) -> str | None:
-        """The endpoint OpenCode serves ``model`` on; None for any other gateway or for Chat."""
+        """The API ``model`` is served on; None for Chat Completions and any other gateway."""
+        if credential_type == CredentialType.google and is_agent_platform_base_url(base_url):
+            return "google"
         if credential_type == CredentialType.custom and is_opencode_base_url(base_url):
             protocol = opencode_model_protocol(model)
             return protocol if protocol != "chat" else None
@@ -2837,6 +2847,17 @@ class LLMService:
         )
         return result
 
+    def _google_image_url(self, model: str) -> str:
+        if is_agent_platform_base_url(self.base_url):
+            return agent_platform_model_url(self.base_url, model)
+        return f"{GOOGLE_IMAGEN_BASE_URL}/{model}:generateContent"
+
+    def _google_image_content(self, parts: list[dict[str, Any]]) -> dict[str, Any]:
+        """Agent Platform refuses a content without a role; AI Studio's requests carry none."""
+        if is_agent_platform_base_url(self.base_url):
+            return {"role": "user", "parts": parts}
+        return {"parts": parts}
+
     async def _execute_google_image_generation(
         self,
         model: str,
@@ -2844,10 +2865,10 @@ class LLMService:
         size: str = "1024x1024",
         n: int = 1,
     ) -> dict[str, Any]:
-        url = f"{GOOGLE_IMAGEN_BASE_URL}/{model}:generateContent"
+        url = self._google_image_url(model)
 
         request_body = {
-            "contents": [{"parts": [{"text": prompt}]}],
+            "contents": [self._google_image_content([{"text": prompt}])],
             "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
         }
 
@@ -2928,24 +2949,19 @@ class LLMService:
         prompt: str,
         image_input: str,
     ) -> dict[str, Any]:
-        url = f"{GOOGLE_IMAGEN_BASE_URL}/{model}:generateContent"
+        url = self._google_image_url(model)
 
         image_bytes, mime_type = _load_image_bytes(image_input)
         b64_image_data = base64.b64encode(image_bytes).decode("utf-8")
 
         request_body = {
             "contents": [
-                {
-                    "parts": [
-                        {
-                            "inline_data": {
-                                "mime_type": mime_type,
-                                "data": b64_image_data,
-                            }
-                        },
+                self._google_image_content(
+                    [
+                        {"inline_data": {"mime_type": mime_type, "data": b64_image_data}},
                         {"text": prompt},
                     ]
-                }
+                )
             ],
             "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
         }

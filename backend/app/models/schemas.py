@@ -767,7 +767,11 @@ class CredentialConfigCodex(BaseModel):
 
 
 class CredentialConfigGoogle(BaseModel):
+    """Google AI Studio, or Gemini on Agent Platform (Vertex AI) when `project_id` is set."""
+
     api_key: str
+    project_id: str | None = None
+    location: str | None = None
 
 
 class CredentialConfigGitHub(BaseModel):
@@ -1080,6 +1084,10 @@ class LLMModel(BaseModel):
     supports_responses: bool = False
     responses_support_reason: str | None = None
     context_window: int | None = None
+    # The model to preselect for this credential, when it has one.
+    is_default: bool = False
+    # Reasoning efforts this model takes next to a temperature, unlike an `is_reasoning` model.
+    reasoning_efforts: list[str] = Field(default_factory=list)
 
 
 class FolderCreate(BaseModel):

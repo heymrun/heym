@@ -7,9 +7,14 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from app.services.google_endpoint import is_agent_platform_base_url
 from app.services.llm_chat_bridge import completion_caller
 from app.services.llm_provider import is_reasoning_model
-from app.services.openai_client import create_guarded_openai_client, create_openai_client
+from app.services.openai_client import (
+    create_google_client,
+    create_guarded_openai_client,
+    create_openai_client,
+)
 
 if TYPE_CHECKING:
     from app.services.llm_trace import LLMTraceContext
@@ -247,7 +252,10 @@ def _check_llm_classification(
                 "Please select a credential and model for guardrails in the node."
             )
 
-        if base_url:
+        on_agent_platform = is_agent_platform_base_url(base_url)
+        if on_agent_platform:
+            client = create_google_client(api_key=api_key, base_url=base_url)
+        elif base_url:
             client = create_guarded_openai_client(
                 api_key=api_key,
                 base_url=base_url,
@@ -264,6 +272,9 @@ def _check_llm_classification(
         # send no sampling or effort parameters for them.
         if is_reasoning_model(model):
             sampling_kwargs: dict = {} if "-chat" in model.lower() else {"reasoning_effort": "low"}
+        elif on_agent_platform:
+            # Gemini counts its thinking against the cap, so 200 tokens can leave no answer.
+            sampling_kwargs = {"temperature": 0, "reasoning_effort": "low"}
         else:
             sampling_kwargs = {"temperature": 0, "max_tokens": 200}
         # Pick the endpoint the way Chat does; it is not always Chat Completions.

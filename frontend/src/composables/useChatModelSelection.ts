@@ -4,6 +4,7 @@ import type { ComputedRef, Ref } from "vue";
 import type { CredentialListItem, LLMModel } from "@/types/credential";
 
 import { useAiDefaults } from "@/composables/useAiDefaults";
+import { defaultModelId } from "@/lib/modelChoice";
 import { credentialsApi } from "@/services/api";
 
 export interface ChatSelectOption {
@@ -112,7 +113,7 @@ export function useChatModelSelection(
           savedModel: preferredModelId ?? null,
         });
         selectedModel.value =
-          preferredModel ?? (match ? match.id : models.value[models.value.length - 1].id);
+          preferredModel ?? (match ? match.id : defaultModelId(models.value));
       }
     } catch {
       modelsLoadFailed.value = true;

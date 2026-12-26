@@ -99,7 +99,7 @@ class BuildMemoryInsertPayloadTests(unittest.TestCase):
 
 class MemoryLlmEndpointTests(unittest.TestCase):
     def test_google_without_base_url_gets_default(self) -> None:
-        from app.services.llm_service import GOOGLE_OPENAI_BASE_URL
+        from app.services.google_endpoint import GOOGLE_OPENAI_BASE_URL
 
         self.assertEqual(
             memory_llm_endpoint("google", {"api_key": "k"}), ("k", GOOGLE_OPENAI_BASE_URL)

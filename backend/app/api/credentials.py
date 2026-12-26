@@ -58,6 +58,7 @@ from app.services.embedding import (
 )
 from app.services.encryption import decrypt_config, encrypt_config, mask_api_key
 from app.services.exchange_server import connection as exchange_connection
+from app.services.google_endpoint import google_base_url, google_location, google_project_id
 from app.services.k8s_credentials.store import CredentialUnavailableError
 from app.services.model_router import ModelRouterConfigError, parse_router_config
 from app.services.opencode_usage_service import fetch_opencode_usage
@@ -431,7 +432,6 @@ def merge_credential_config_for_update(
 
     single_secret_fields = {
         CredentialType.openai: "api_key",
-        CredentialType.google: "api_key",
         CredentialType.elevenlabs: "api_key",
         CredentialType.discord: "webhook_url",
         CredentialType.discord_trigger: "public_key",
@@ -446,6 +446,22 @@ def merge_credential_config_for_update(
         incoming_value = str(incoming_config.get(secret_field, "") or "").strip()
         if incoming_value:
             merged_config[secret_field] = incoming_value
+        return merged_config
+
+    if credential_type == CredentialType.google:
+        merged_config = dict(existing_config)
+        incoming_key = str(incoming_config.get("api_key", "") or "").strip()
+        if incoming_key:
+            merged_config["api_key"] = incoming_key
+        # Both are public fields; a blank one goes back to its default. The key may stay, since
+        # every host they can name is Google's.
+        for key in ("project_id", "location"):
+            if key in incoming_config:
+                value = str(incoming_config.get(key) or "").strip()
+                if value:
+                    merged_config[key] = value
+                else:
+                    merged_config.pop(key, None)
         return merged_config
 
     if credential_type == CredentialType.grist:
@@ -859,6 +875,11 @@ def get_public_credential_fields(
             "redis_host": str(config.get("redis_host", "")).strip() or None,
             "redis_port": str(config.get("redis_port", "")).strip() or None,
             "redis_db": str(config.get("redis_db", "")).strip() or None,
+        }
+    if credential_type == CredentialType.google:
+        return {
+            "project_id": google_project_id(config) or None,
+            "location": google_location(config) if google_project_id(config) else None,
         }
     if credential_type == CredentialType.opencode:
         return {"base_url": str(config.get("base_url") or "").strip() or None}
@@ -2427,6 +2448,10 @@ def validate_credential_config(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Google credential requires api_key",
             )
+        try:
+            google_base_url(config)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     elif credential_type == CredentialType.github:
         if "api_key" not in config or not config["api_key"]:
             raise HTTPException(

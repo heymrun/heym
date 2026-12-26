@@ -6,6 +6,12 @@ import httpx
 from app.db.models import CredentialType
 from app.http_identity import HEYM_USER_AGENT
 from app.models.schemas import LLMModel
+from app.services.google_endpoint import (
+    AGENT_PLATFORM_CONTEXT_WINDOW,
+    agent_platform_models,
+    google_location,
+    google_project_id,
+)
 from app.services.opencode_catalog import is_opencode_base_url, opencode_model_protocol
 from app.services.ssrf_guard import (
     SsrfBlockedError,
@@ -21,6 +27,10 @@ NON_OPENAI_LLM_BATCH_MESSAGE = "Batch mode is only available for OpenAI credenti
 
 OPENAI_RESPONSES_SUPPORT_MESSAGE = "The Responses API is available for this credential."
 GOOGLE_RESPONSES_UNSUPPORTED_MESSAGE = "Google credentials do not support the Responses API."
+AGENT_PLATFORM_RESPONSES_MESSAGE = (
+    "Not needed here: Gemini already keeps its reasoning across tool calls. Google does not "
+    "accept API keys on its Responses API."
+)
 CUSTOM_RESPONSES_SUPPORT_MESSAGE = (
     "Your gateway must support the Responses API. If it does not, runs on this node will fail."
 )
@@ -104,6 +114,8 @@ async def fetch_models(credential_type: CredentialType, config: dict) -> list[LL
     if credential_type == CredentialType.openai:
         return await fetch_openai_models(config["api_key"])
     elif credential_type == CredentialType.google:
+        if google_project_id(config):
+            return get_agent_platform_models(google_location(config))
         return await fetch_google_models(config["api_key"])
     elif credential_type == CredentialType.custom:
         return await fetch_custom_models(config["base_url"], config["api_key"])
@@ -269,6 +281,25 @@ def get_default_google_models() -> list[LLMModel]:
             supports_responses=False,
             responses_support_reason=GOOGLE_RESPONSES_UNSUPPORTED_MESSAGE,
         ),
+    ]
+
+
+def get_agent_platform_models(location: str) -> list[LLMModel]:
+    """The Gemini models to offer for an Agent Platform location, its default first."""
+    return [
+        LLMModel(
+            id=model.id,
+            name=model.name,
+            is_reasoning=is_reasoning_model(model.id),
+            is_default=index == 0,
+            reasoning_efforts=model.reasoning_efforts,
+            supports_batch=False,
+            batch_support_reason=GOOGLE_BATCH_UNSUPPORTED_MESSAGE,
+            supports_responses=False,
+            responses_support_reason=AGENT_PLATFORM_RESPONSES_MESSAGE,
+            context_window=AGENT_PLATFORM_CONTEXT_WINDOW,
+        )
+        for index, model in enumerate(agent_platform_models(location))
     ]
 
 

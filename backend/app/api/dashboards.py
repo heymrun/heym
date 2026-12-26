@@ -94,6 +94,7 @@ from app.services.dashboard_widget_policy import dashboard_widget_blocked_nodes_
 from app.services.data_table_access import get_data_table_with_permission
 from app.services.encryption import decrypt_config
 from app.services.file_run_widget import FILE_RUN_WIDGET_TYPE, run_widget_payload
+from app.services.google_endpoint import llm_base_url
 from app.services.hitl_service import build_public_base_url, list_review_sources
 from app.services.hitl_widget_service import (
     AI_FILTER_ERROR,
@@ -226,8 +227,7 @@ async def generate_widget_dsl(
         config=config,
     )
     api_key = str(config.get("api_key") or "")
-    raw_base_url = config.get("base_url")
-    base_url = str(raw_base_url) if raw_base_url else None
+    base_url = llm_base_url(credential.type, config)
     system_prompt = build_assistant_prompt(current_workflow, [], getattr(user, "user_rules", None))
     trace_context = LLMTraceContext(
         user_id=user.id,

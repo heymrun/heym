@@ -550,7 +550,7 @@ async function handleRunEvals(): Promise<void> {
               @update:model-value="(v) => { if (!isViewingHistory) reasoningEffort = v as ReasoningEffort }"
             />
             <p class="text-xs text-muted-foreground mt-1">
-              For reasoning models (GPT-5, o1, o3)
+              For reasoning models (GPT-5, o1, o3) and Gemini on Agent Platform
             </p>
           </div>
         </template>

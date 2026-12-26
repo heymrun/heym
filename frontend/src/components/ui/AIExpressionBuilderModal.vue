@@ -6,6 +6,7 @@ import type { ExpressionEvaluateResponse } from "@/types/workflow";
 import type { CredentialListItem, LLMModel } from "@/types/credential";
 import type { ExpressionGeneratePriorAttempt } from "@/types/expression";
 import { useAiDefaults } from "@/composables/useAiDefaults";
+import { defaultModelId } from "@/lib/modelChoice";
 import { credentialsApi, expressionApi } from "@/services/api";
 
 /** Visible row cap; taller content scrolls inside the control. */
@@ -226,7 +227,7 @@ async function loadModelsForSelectedCredential(): Promise<void> {
   if (models.value.length > 0) {
     modelName.value =
       aiDefaults.resolveModel(credentialId.value, models.value, {}) ??
-      models.value[models.value.length - 1].id;
+      defaultModelId(models.value);
   }
 }
 

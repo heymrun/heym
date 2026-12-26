@@ -90,6 +90,7 @@ from app.services.expression_evaluator import (
 from app.services.file_origin import files_from_session
 from app.services.file_sandbox.scope import RunFileScope
 from app.services.file_sandbox.tools import FileToolbox
+from app.services.google_endpoint import is_agent_platform_base_url, llm_base_url
 from app.services.held_steps import HeldSteps
 from app.services.highlight.highlight_builder import build_highlight_payload
 from app.services.llm_trace import LLMTraceContext
@@ -3514,7 +3515,6 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                 GuardrailSeverity,
                 check_guardrails,
             )
-            from app.services.llm_service import GOOGLE_OPENAI_BASE_URL
 
             raw_categories = guardrails_config.get("categories") or []
             parsed_categories: list[GuardrailCategory] = []
@@ -3553,10 +3553,8 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                     guardrail_credential_type = guardrail_cred.type
                     gcred_cfg = decrypt_config(guardrail_cred.encrypted_config)
                     guardrail_api_key = gcred_cfg.get("api_key")
-                    guardrail_base_url = gcred_cfg.get("base_url")
-                    if not guardrail_base_url and guardrail_cred.type.value == "google":
-                        guardrail_base_url = GOOGLE_OPENAI_BASE_URL
-                    elif guardrail_base_url and guardrail_cred.type.value == "custom":
+                    guardrail_base_url = llm_base_url(guardrail_cred.type, gcred_cfg)
+                    if guardrail_base_url and guardrail_cred.type.value == "custom":
                         guardrail_base_url = guardrail_base_url.rstrip("/")
                         if not guardrail_base_url.endswith("/v1"):
                             guardrail_base_url = guardrail_base_url + "/v1"
@@ -3640,7 +3638,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                         credential_name = cred.name
                         credential_config = decrypt_config(cred.encrypted_config)
                         api_key = credential_config.get("api_key")
-                        base_url = credential_config.get("base_url")
+                        base_url = llm_base_url(credential_type, credential_config)
             except Exception as e:
                 last_error = e
                 last_model = mod
@@ -4524,7 +4522,8 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                     system_instruction=classifier_system_instruction,
                     user_message=classifier_user_message,
                     temperature=0,
-                    max_tokens=250,
+                    # Gemini counts its thinking against the cap and would return no JSON.
+                    max_tokens=None if is_agent_platform_base_url(base_url) else 250,
                     response_format={"type": "json_object"},
                     trace_context=trace_context,
                     content_only=True,
@@ -5236,7 +5235,6 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                 GuardrailSeverity,
                 check_guardrails,
             )
-            from app.services.llm_service import GOOGLE_OPENAI_BASE_URL
 
             raw_categories = guardrails_config.get("categories") or []
             parsed_categories: list[GuardrailCategory] = []
@@ -5275,10 +5273,8 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                     guardrail_credential_type = guardrail_cred.type
                     gcred_cfg = decrypt_config(guardrail_cred.encrypted_config)
                     guardrail_api_key = gcred_cfg.get("api_key")
-                    guardrail_base_url = gcred_cfg.get("base_url")
-                    if not guardrail_base_url and guardrail_cred.type.value == "google":
-                        guardrail_base_url = GOOGLE_OPENAI_BASE_URL
-                    elif guardrail_base_url and guardrail_cred.type.value == "custom":
+                    guardrail_base_url = llm_base_url(guardrail_cred.type, gcred_cfg)
+                    if guardrail_base_url and guardrail_cred.type.value == "custom":
                         guardrail_base_url = guardrail_base_url.rstrip("/")
                         if not guardrail_base_url.endswith("/v1"):
                             guardrail_base_url = guardrail_base_url + "/v1"
@@ -5613,7 +5609,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                         credential_name = cred.name
                         credential_config = decrypt_config(cred.encrypted_config)
                         api_key = credential_config.get("api_key")
-                        base_url = credential_config.get("base_url")
+                        base_url = llm_base_url(credential_type, credential_config)
             except Exception as e:
                 agent_last_error = e
                 agent_last_model = mod
