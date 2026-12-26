@@ -3208,6 +3208,8 @@ export function usePropertiesPanelController() {
         return googleMeetExpressionFields.fields.value.length > 0;
       case "outlookCalendar":
         return outlookCalendarExpressionFields.fields.value.length > 0;
+      case "approval":
+        return approvalExpressionFields.fields.value.length > 0;
       case "heym":
         return heymExpressionFields.value.length > 0;
       case "googleDrive":

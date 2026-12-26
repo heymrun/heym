@@ -97,6 +97,17 @@ const NAVIGATION_CASES: NavigationTargetCase[] = [
     expectedHeading: "Outlook Calendar Target – Calendar",
   },
   {
+    id: "appr",
+    type: "approval",
+    label: "Approval Target",
+    data: {
+      approvalKind: "approval",
+      message: "Go on with this?",
+      approvalDraft: "$input.text",
+    },
+    expectedHeading: "Approval Target – What Heym asks",
+  },
+  {
     id: "heym-hist",
     type: "heym",
     label: "Heym History",
