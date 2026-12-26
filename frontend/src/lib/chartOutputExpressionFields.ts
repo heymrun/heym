@@ -26,6 +26,8 @@ export function getChartOutputExpressionFields(
   chartType: NodeData["chartType"] | undefined,
 ): ChartOutputExpressionField[] {
   const type = chartType || "bar";
+  if (type === "hitl") return [];
+
   const fields: ChartOutputExpressionField[] = [];
 
   // `text` is a static markdown message, edited in its own field: the run does not resolve

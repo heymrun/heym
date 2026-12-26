@@ -35,4 +35,8 @@ describe("getChartOutputExpressionFields", () => {
   it("leaves the static text of a text widget out of the expression fields", () => {
     expect(keys("text")).toEqual(["valueField", "dataPath", "title", "url"]);
   });
+
+  it("has no expression fields for the human review widget", () => {
+    expect(keys("hitl")).toEqual([]);
+  });
 });

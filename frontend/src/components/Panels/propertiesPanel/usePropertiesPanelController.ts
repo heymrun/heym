@@ -822,6 +822,7 @@ export function usePropertiesPanelController() {
   const currentDataTableExpressionFieldIndex = ref(0);
   const driveFileIdExpressionInputRef = ref<ExpandableFieldRef | null>(null);
   const drivePasswordExpressionInputRef = ref<ExpandableFieldRef | null>(null);
+  const driveSourceUrlExpressionInputRef = ref<ExpandableFieldRef | null>(null);
   const driveFilenameExpressionInputRef = ref<ExpandableFieldRef | null>(null);
   const driveBase64ContentExpressionInputRef = ref<ExpandableFieldRef | null>(null);
   const currentDriveExpressionFieldIndex = ref(0);
@@ -2217,6 +2218,7 @@ export function usePropertiesPanelController() {
     }
     driveFileIdExpressionInputRef.value?.closeExpandDialog();
     drivePasswordExpressionInputRef.value?.closeExpandDialog();
+    driveSourceUrlExpressionInputRef.value?.closeExpandDialog();
     driveFilenameExpressionInputRef.value?.closeExpandDialog();
     driveBase64ContentExpressionInputRef.value?.closeExpandDialog();
     closeAllPlaywrightExpressionDialogs();
@@ -3083,7 +3085,9 @@ export function usePropertiesPanelController() {
         const firstRef =
           operation === "save"
             ? driveFilenameExpressionInputRef.value
-            : driveFileIdExpressionInputRef.value;
+            : operation === "downloadUrl"
+              ? driveSourceUrlExpressionInputRef.value
+              : driveFileIdExpressionInputRef.value;
         if (firstRef) {
           nextTick(() => openDriveExpressionFieldAtIndex(0));
         } else {
@@ -3137,15 +3141,14 @@ export function usePropertiesPanelController() {
     switch (n.type) {
       case "set":
       case "jsonOutputMapper":
+        return (n.data.mappings ?? []).length > 0;
       case "htmlOutputMapper":
         return true;
       case "output":
-      case "chartOutput":
       case "http":
       case "websocketSend":
       case "llm":
       case "agent":
-      case "mcpCall":
       case "slack":
       case "discord":
       case "sendEmail":
@@ -3170,11 +3173,7 @@ export function usePropertiesPanelController() {
       }
       case "variable":
       case "redis":
-      case "rag":
       case "codex":
-      case "github":
-      case "jira":
-      case "linear":
       case "throwError":
       case "crawler":
       case "consoleLog":
@@ -3183,15 +3182,37 @@ export function usePropertiesPanelController() {
       case "switch":
       case "loop":
       case "grist":
-      case "googleSheets":
-      case "bigquery":
       case "supabase":
-      case "clickhouse":
-      case "dataTable":
-      case "drive":
-      case "s3":
-      case "rabbitmq":
         return true;
+      case "chartOutput":
+        return chartOutputExpressionFieldCount.value > 0;
+      case "mcpCall":
+        return (
+          n.data.connection?.transport === "stdio" ||
+          (Boolean(n.data.selectedTool) && mcpCallExpressionFieldCount.value > 0)
+        );
+      case "rag":
+        return ragExpressionFieldCount.value > 0;
+      case "github":
+        return githubExpressionFieldCount.value > 0;
+      case "jira":
+        return jiraExpressionFieldCount.value > 0;
+      case "linear":
+        return linearExpressionFieldCount.value > 0;
+      case "googleSheets":
+        return Boolean(n.data.gsOperation);
+      case "bigquery":
+        return Boolean(n.data.bqOperation);
+      case "clickhouse":
+        return Boolean(n.data.clickhouseOperation);
+      case "dataTable":
+        return Boolean(n.data.dataTableOperation);
+      case "drive":
+        return driveExpressionFieldCount.value > 0;
+      case "s3":
+        return s3ExpressionFieldCount.value > 0;
+      case "rabbitmq":
+        return n.data.rabbitmqOperation === "send" || n.data.rabbitmqOperation === "receive";
       case "playwright":
         return playwrightExpressionNavPlan.value.total > 0;
       case "telegram":
@@ -5667,6 +5688,10 @@ export function usePropertiesPanelController() {
       return;
     }
     currentDriveExpressionFieldIndex.value = index;
+    if (n.data.driveOperation === "downloadUrl") {
+      driveSourceUrlExpressionInputRef.value?.openExpandDialog();
+      return;
+    }
     if (n.data.driveOperation === "setPassword") {
       if (index === 0) {
         driveFileIdExpressionInputRef.value?.openExpandDialog();
@@ -9446,6 +9471,7 @@ export function usePropertiesPanelController() {
     dataTableSortExpressionInputRef,
     driveFileIdExpressionInputRef,
     drivePasswordExpressionInputRef,
+    driveSourceUrlExpressionInputRef,
     driveFilenameExpressionInputRef,
     driveBase64ContentExpressionInputRef,
     s3BucketExpressionInputRef,
