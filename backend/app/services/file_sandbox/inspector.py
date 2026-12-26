@@ -30,6 +30,9 @@ MAX_TITLE_ROWS = 5
 MAX_KEY_VALUES = 20
 # An image's OCR text is all there is to read of it, so more of it is shown than a sample.
 IMAGE_TEXT_CHARS = 6000
+# The copy of a picture a model looks at: large enough for small print, light enough to send.
+PREVIEW_EDGE = 2048
+PREVIEW_QUALITY = 85
 
 _EXTENSION_KINDS = {
     ".pdf": "pdf",
@@ -301,8 +304,41 @@ def _image_details(path: Path) -> tuple[dict[str, Any], bytes]:
     return details, data
 
 
+def _picture_preview(path: Path, edge: int = PREVIEW_EDGE) -> str | None:
+    """The picture upright and within ``edge`` pixels, as a JPEG data URL; None if unreadable."""
+    try:
+        import base64
+        import io
+
+        from PIL import Image, ImageOps
+
+        with Image.open(path) as image:
+            picture = ImageOps.exif_transpose(image).convert("RGBA")
+        picture.thumbnail((edge, edge))
+        page = Image.new("RGB", picture.size, "white")
+        page.paste(picture, mask=picture.getchannel("A"))
+        buffer = io.BytesIO()
+        page.save(buffer, format="JPEG", quality=PREVIEW_QUALITY)
+    except Exception:  # a file Pillow cannot read has no preview
+        return None
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
 def _inspect_image(path: Path, options: dict[str, Any]) -> dict[str, Any]:
-    """An image's size and format, and its text read with OCR."""
+    """An image's size and format, and its text read with OCR.
+
+    ``preview`` adds a copy for a model that looks at the picture; ``"only"`` skips the OCR.
+    """
+    wanted = options.get("preview")
+    if wanted == "only":
+        return {"preview": _picture_preview(path, int(options.get("edge") or PREVIEW_EDGE))}
+    result = _read_image(path)
+    if wanted:
+        result["preview"] = _picture_preview(path)
+    return result
+
+
+def _read_image(path: Path) -> dict[str, Any]:
     details, data = _image_details(path)
     engine = _ocr_engine()
     try:

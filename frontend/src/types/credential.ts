@@ -1,3 +1,5 @@
+import type { ReasoningEffort } from "@/types/workflow";
+
 export type CredentialType =
   | "openai"
   | "codex"
@@ -95,6 +97,10 @@ export interface LLMModel {
   id: string;
   name: string;
   is_reasoning: boolean;
+  /** The model to preselect when the user has no preference. */
+  is_default?: boolean;
+  /** Reasoning efforts the model takes next to a temperature, unlike an `is_reasoning` model. */
+  reasoning_efforts?: ReasoningEffort[];
   supports_batch: boolean;
   batch_support_reason?: string | null;
   supports_responses?: boolean;
@@ -185,6 +191,9 @@ export interface CredentialConfigModelRouter {
 
 export interface CredentialConfigGoogle {
   api_key: string;
+  /** Set for Gemini on Google Cloud's Agent Platform (Vertex AI); blank means AI Studio. */
+  project_id?: string;
+  location?: string;
 }
 
 export interface CredentialConfigGitHub {
@@ -616,7 +625,7 @@ export const CREDENTIAL_TYPE_DESCRIPTIONS: Record<CredentialType, string> = {
     "Let a decision model pick which of your models serves each request",
   codex: "Use a ChatGPT/Codex access token for the local Codex runner",
   opencode: "Use an OpenCode Go gateway API key for the OpenCode Go coding agent",
-  google: "Connect to Google AI for Gemini models",
+  google: "Connect to Gemini through Google AI Studio or your Google Cloud project",
   github: "Store a GitHub personal access token for GitHub API, MCP, and agent workflows",
   jira: "Connect to Jira for project, issue, comment, attachment, user, notification, and transition automation",
   linear: "Connect to Linear for workspace, project, issue, and comment automation",

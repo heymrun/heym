@@ -183,6 +183,15 @@ class EarlierReplyTests(TestCase):
         self.assertEqual(refusal["status"], "not_run")
         self.assertIn("execute_workflow was not run", refusal["error"])
 
+    def test_a_reply_with_a_picture_may_draw_a_new_one(self) -> None:
+        drawn = {"name": "generate_image", "label": "Drawing a picture..."}
+        earlier = EarlierReply.of(_reply("![cat](/api/files/x/download)", [drawn]), [])
+        self.assertFalse(earlier.locks_actions)
+
+        acted = EarlierReply.of(_reply("Sent.", [RAN, drawn]), [])
+        self.assertTrue(acted.allows("generate_image"))
+        self.assertFalse(acted.allows("execute_workflow"))
+
     def test_the_prompt_names_the_earlier_answer_and_what_already_happened(self) -> None:
         block = EarlierReply.of(_reply(f"Sent the report.\n{MARKER}", [RAN]), []).prompt_block()
 

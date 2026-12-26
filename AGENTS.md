@@ -157,6 +157,14 @@ A running chat turn has a row in `dashboard_chat_turns`. When its process goes a
 - Pictures never enter the chat stream: its events are stored and replayed. `browser_frame` carries numbers, `browser_step` one action with its time, `browser_question` the form that waits and how it was answered, and the frame route serves the newest picture to whoever may open the conversation.
 - Heym Work shows the same events with `ChatBrowserView.vue`, its lightbox and `ChatBrowserApproval.vue`, so keep those components presentational.
 
+### Pictures in Chat
+`inspect_file` reads an image with OCR. Without readable text, or with a `question` (meant only for what text cannot tell), `ChatPictures.look` (`backend/app/api/chat_pictures.py`) sends the picture to the chat's model. `generate_image` draws with the chat's model too.
+
+- Only the model the user picked is asked, for both. A model that cannot do it says so. Never add a fallback to another model or credential, and never take a model or a credential from the tool arguments: `tests/test_chat_pictures.py` guards it.
+- `image_models.py` knows image models by name. One that only draws (`only_draws`) refuses tools, so its turn runs the normal chat loop with `DrawingClient` in the model's place, and Heym writes no title and no next prompt with it.
+- Pictures stay out of the conversation, the stored steps and the traces. The file in Drive is the only copy, and the reply links it.
+- The Agent node and the canvas assistant do not have either: they share the sandbox rules, so keep `_IMAGE_RULE` and `_CHAT_IMAGE_RULE` apart.
+
 ### Files in the canvas AI Assistant
 `AIAssistantRequest.attachments` carries the files of a message, and each `conversation_history` entry carries its own, because the canvas keeps the conversation, not the server. `_assistant_messages` writes both with `_build_user_message`, so a message reads the same in every later turn.
 

@@ -23,6 +23,8 @@ The **LLM** node processes text with a language model or generates images. It su
 
 If the primary credential or model returns an error, the node automatically retries with the fallback credential and model before failing.
 
+With a Google credential for [Agent Platform (Vertex AI)](../reference/credentials.md#gemini-ai-studio-or-google-cloud), the model list depends on the location of the credential. To use a Gemini model that is not listed, type its ID in the model field and pick **Use "..."**.
+
 Heym also checks **batch capability** from the selected credential and model. Batch mode is available for:
 
 - OpenAI credentials
@@ -58,6 +60,8 @@ If the selected provider or model does not support batch execution, the Properti
 |-----------|------|-------------|
 | `isReasoningModel` | boolean | Enable for reasoning models |
 | `reasoningEffort` | `"low"` \| `"medium"` \| `"high"` \| `"xhigh"` \| `"max"` | Reasoning depth. `xhigh` and `max` work only on models that accept them, such as GPT 5.6 and GPT 6; other models answer with a 400 |
+
+Gemini models on [Agent Platform](../reference/credentials.md#reasoning-and-temperature) take a reasoning effort and a temperature together, so the node shows both.
 
 ### Batch Mode
 
@@ -181,7 +185,7 @@ also needs to support the endpoint.
 
 ## Image Generation
 
-- **Models:** `nanobanana`, `gemini-2.0-flash-exp`
+- **Models:** `nanobanana`, `gemini-2.0-flash-exp`. On Agent Platform: `gemini-nano-banana-3` (Global only), `gemini-3.1-flash-image`
 - **Output:** `$nodeLabel.image` (base64 data URL)
 - When using [Input](./input-node.md) for the prompt, use `$userPrompt.body.text` in `userMessage`
 

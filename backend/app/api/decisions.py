@@ -21,6 +21,7 @@ from app.models.schemas import (
 )
 from app.services.decision_models import QUESTION_TYPES
 from app.services.encryption import decrypt_config
+from app.services.google_endpoint import llm_base_url
 from app.services.llm_provider import is_reasoning_model
 from app.services.llm_service import execute_llm
 from app.services.llm_trace import LLMTraceContext
@@ -204,7 +205,6 @@ async def _draft_decision_questions(
         credential_type=credential.type.value,
         config=config,
     )
-    raw_base_url = config.get("base_url")
 
     user_message = f"Intent: {request.prompt.strip()}"
     if request.state_sample:
@@ -223,7 +223,7 @@ async def _draft_decision_questions(
     result = await execute_llm(
         credential_type=credential.type.value,
         api_key=str(config.get("api_key") or ""),
-        base_url=str(raw_base_url) if raw_base_url else None,
+        base_url=llm_base_url(credential.type, config),
         model=request.model,
         system_instruction=system_instruction,
         user_message=user_message,

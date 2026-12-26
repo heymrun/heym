@@ -1,10 +1,11 @@
-"""Let Chat and the AI assistant call models that OpenCode serves off Chat Completions.
+"""Let Chat and the AI assistant call models that are served off Chat Completions.
 
 Those surfaces build an OpenAI client and call ``chat.completions.create`` themselves, so the
 transports ``LLMService`` picks per model never see them. ``completion_caller`` hands back
 ``client.chat.completions.create`` untouched for every credential and model that works there. Only
-an OpenCode model served on Responses, Messages or generateContent goes through the matching
-transport, and its answer is reshaped into the Chat Completions objects the callers already read.
+an OpenCode model served on Responses, Messages or generateContent, or Gemini on Google's Agent
+Platform, goes through the matching transport, and its answer is reshaped into the Chat Completions
+objects the callers already read.
 OpenAI itself refuses some models, or their function tools, on Chat Completions; such a request is
 retried on Responses, and later requests of the same shape go there directly. Agents get the same
 through ``OpenAIChatTransport``.
@@ -12,11 +13,14 @@ through ``OpenAIChatTransport``.
 Thinking blocks (Claude), thought signatures (Gemini) and reasoning items (GPT, Grok) must come back
 verbatim on the next tool round, but the callers keep a plain OpenAI message list. Each answer's raw
 items are remembered by tool call id and replayed when that call shows up in the history again.
+Agent Platform signs plain text answers too; those are remembered per conversation.
 """
 
 from __future__ import annotations
 
+import copy
 import functools
+import hashlib
 import json
 import logging
 import threading
@@ -26,6 +30,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.services.google_endpoint import is_agent_platform_base_url
 from app.services.llm_transport import (
     ChatCompletionsTransport,
     LLMTransport,
@@ -38,8 +43,13 @@ from app.services.llm_transport import (
     TurnResult,
     provider_detail,
 )
-from app.services.llm_transport_gemini import GEMINI_SKIP_SIGNATURE, GeminiTransport
+from app.services.llm_transport_gemini import (
+    GEMINI_SKIP_SIGNATURE,
+    GeminiHistory,
+    GeminiTransport,
+)
 from app.services.llm_transport_messages import AnthropicMessagesTransport
+from app.services.openai_client import SESSION_ATTRIBUTE
 from app.services.opencode_catalog import is_opencode_base_url, opencode_model_protocol
 
 _TRANSPORTS: dict[str, Callable[[], LLMTransport]] = {
@@ -129,6 +139,8 @@ class _RawTurn:
 
 
 _raw_turns: OrderedDict[str, _RawTurn] = OrderedDict()
+# Signed text answers of Agent Platform, by conversation, model and text.
+_signed_answers: OrderedDict[str, tuple[dict[str, Any], ...]] = OrderedDict()
 _raw_lock = threading.Lock()
 
 # (model, tools sent, reasoning_effort sent) requests OpenAI refused on Chat Completions here.
@@ -136,9 +148,12 @@ _openai_responses_routes: set[tuple[str, bool, bool]] = set()
 
 
 def gateway_protocol(client: Any, model: str) -> str | None:
-    """The non-Chat-Completions API OpenCode serves ``model`` on, else None."""
+    """The non-Chat-Completions API the client's host serves ``model`` on, else None."""
+    base_url = str(getattr(client, "base_url", "") or "")
+    if is_agent_platform_base_url(base_url):
+        return "google"
     try:
-        if not is_opencode_base_url(str(getattr(client, "base_url", "") or "")):
+        if not is_opencode_base_url(base_url):
             return None
     except ValueError:
         return None
@@ -174,8 +189,8 @@ def open_chat_round(client: Any, **kwargs: Any) -> Any:
     """A streamed Chat Completions answer, or the whole answer where the model cannot stream.
 
     Responses streams too: a whole workflow written in one silent answer outlasts the gateways
-    and proxies on the way. Only the models OpenCode serves on Messages or generateContent
-    answer in one piece. Tell the two apart with `is_completion`.
+    and proxies on the way. Only the models served on Messages or generateContent answer in one
+    piece. Tell the two apart with `is_completion`.
     """
     model = str(kwargs.get("model") or "")
     protocol = gateway_protocol(client, model)
@@ -243,6 +258,42 @@ def forget_remembered_turns() -> None:
     """Drop every remembered turn; tests start from a clean slate."""
     with _raw_lock:
         _raw_turns.clear()
+        _signed_answers.clear()
+
+
+def _signed_answer_key(client: Any, model: str, text: str) -> str | None:
+    """Names an answer within one conversation, so its signature never reaches another one."""
+    session_id = getattr(client, SESSION_ATTRIBUTE, None)
+    if not isinstance(session_id, str) or not is_agent_platform_base_url(client.base_url):
+        return None
+    scope = json.dumps([session_id, str(client.base_url), model, text.strip()])
+    return hashlib.sha256(scope.encode()).hexdigest()
+
+
+def _remember_signed_answer(client: Any, model: str, turn: TurnResult) -> None:
+    if turn.tool_calls or not any("thoughtSignature" in part for part in turn.raw_items):
+        return
+    key = _signed_answer_key(client, model, turn.text)
+    if key is None:
+        return
+    with _raw_lock:
+        _signed_answers[key] = tuple(turn.raw_items)
+        _signed_answers.move_to_end(key)
+        while len(_signed_answers) > _RAW_TURN_LIMIT:
+            _signed_answers.popitem(last=False)
+
+
+def _restore_signed_answers(client: Any, model: str, history: GeminiHistory) -> None:
+    """Put the signed parts of this conversation's earlier text answers back in place."""
+    for content in history.contents:
+        parts = content.get("parts") or []
+        if content.get("role") != "model" or len(parts) != 1 or set(parts[0]) != {"text"}:
+            continue
+        key = _signed_answer_key(client, model, parts[0]["text"])
+        with _raw_lock:
+            signed = _signed_answers.get(key) if key else None
+        if signed is not None:
+            content["parts"] = copy.deepcopy(list(signed))
 
 
 def _arguments(raw: str) -> dict[str, Any]:
@@ -550,11 +601,15 @@ def _create_turn(
     """Send an OpenAI message list to ``model`` on ``protocol``'s own API."""
     transport = _TRANSPORTS[protocol]()
     history = build_history(transport, protocol, messages)
+    if protocol == "google":
+        _restore_signed_answers(client, model, history)
     try:
         turn = transport.create(client=client, model=model, history=history, tools=tools, opts=opts)
     except ResponsesTransportError as exc:
         raise _not_on_responses(model, exc) from exc
     _remember(protocol, turn)
+    if protocol == "google":
+        _remember_signed_answer(client, model, turn)
     return turn
 
 
@@ -569,13 +624,18 @@ def _complete(client: Any, protocol: str, **kwargs: Any) -> Any:
             return _single_chunk_stream(answer)
         return _streamed_or_whole(answer, client, kwargs)
     model = str(kwargs["model"])
+    opts = _request_opts(kwargs)
+    if (kwargs.get("extra_body") or {}).get("disable_reasoning") and is_agent_platform_base_url(
+        client.base_url
+    ):
+        opts.reasoning_effort = opts.reasoning_effort or "none"
     turn = _create_turn(
         protocol,
         client=client,
         model=model,
         messages=kwargs.get("messages") or [],
         tools=kwargs.get("tools") or None,
-        opts=_request_opts(kwargs),
+        opts=opts,
     )
     completion = _to_completion(model, turn)
     if kwargs.get("stream"):

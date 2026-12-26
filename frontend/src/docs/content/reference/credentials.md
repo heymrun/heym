@@ -12,7 +12,7 @@ Credentials store API keys and secrets used by workflow nodes. You add them in t
 
 | Node type | Typical credential | Purpose |
 |-----------|--------------------|---------|
-| [LLM](../nodes/llm-node.md), [Agent](../nodes/agent-node.md), [Evals](../tabs/evals-tab.md) | OpenAI, Google, Custom | API key for the model |
+| [LLM](../nodes/llm-node.md), [Agent](../nodes/agent-node.md), [Evals](../tabs/evals-tab.md) | OpenAI, Google, Custom | API key for the model. Google also takes a Google Cloud project, see [Gemini](#gemini-ai-studio-or-google-cloud) |
 | [Decision](../nodes/decision-node.md), [Evals](../tabs/evals-tab.md) judge, [RAG](../nodes/rag-node.md#reranking) reranker | Decision Model | Base URL of a decision model endpoint, plus an optional API key |
 | [LLM](../nodes/llm-node.md), [Agent](../nodes/agent-node.md), Chat, AI Defaults, [Evals](../tabs/evals-tab.md) prompt suites | Model Router (Auto Model) | Picks which of your models serves each request, using a decision model |
 | [Codex](../nodes/codex-node.md) | OpenAI Codex + GitHub | ChatGPT subscription sign-in (OAuth) or a Codex access token for the runner, plus a GitHub PAT for repository operations |
@@ -68,6 +68,47 @@ Notion setup details.
 The **AI Defaults** tab in [Settings](./user-settings.md) shows remaining coding-package usage for your Codex credentials (owned and shared). For each Codex credential it renders a horizontal bar per active rate-limit window — typically a **5 hours** and/or **Weekly** window, depending on your plan — with the percentage of quota left and a reset countdown. The data comes from the Codex backend's rate-limit response headers, fetched on demand.
 
 OpenCode Go credentials are listed there too, but marked **"usage unavailable"**: the OpenCode zen gateway does not expose remaining-quota data, so no bar can be shown.
+
+## Gemini: AI Studio or Google Cloud
+
+A **Google** credential calls Gemini in one of two places. Choose it under **Endpoint** in the credential dialog:
+
+| Endpoint | Key | Who pays |
+|----------|-----|----------|
+| **Google AI Studio** (default) | API key from Google AI Studio | The project behind that key |
+| **Agent Platform (Vertex AI)** | Google Cloud API key [bound to a service account](https://docs.cloud.google.com/gemini/platform/models/start/api-keys) | The Google Cloud project you enter |
+
+For Agent Platform, fill in two more fields:
+
+- **Project ID** – the ID of the Google Cloud project, for example `my-project-123`. This is not the project number.
+- **Location** – where Google processes the request: **Global** (default), **European Union**, **United States**, or **a single region** such as `europe-west4`.
+
+The location decides which models Heym offers. `gemini-helium` is the default in Global and United States. It is not available in the European Union, where `gemini-4-hydrogen` is the default. Single regions serve the Gemini 2.5 models. Google keeps the current list in [Locations](https://docs.cloud.google.com/gemini/platform/resources/locations).
+
+Agent Platform does not list its models for an API key, so Heym offers a maintained list. In the LLM and Agent nodes and in Model Router options you can also type any other Gemini model ID and pick **Use "..."**.
+
+You can change the project or the location of a saved credential without entering the key again. Answers arrive in one piece, not word by word. Batch mode and the Responses API are not available with a Google credential. Gemini keeps its reasoning across tool calls without the Responses API.
+
+### Reasoning and temperature
+
+On Agent Platform, the LLM and Agent nodes show **Reasoning effort** next to **Temperature**, and both apply. **Model default** leaves the choice to Google. The levels depend on the model:
+
+| Model | Levels |
+|-------|--------|
+| `gemini-helium`, `gemini-4-hydrogen`, `gemini-4-neon` | Low, Medium, High, Extra high |
+| `gemini-4-carbon`, `gemini-4-argon`, `gemini-3.8-flash`, `gemini-3.5-flash-lite` | Low, Medium, High |
+
+If a node holds a level that the model does not have, for example after a change of model or from a fallback model, Heym uses the closest lower one. A model whose ID you typed runs with Google's default.
+
+Gemini counts its thinking as output tokens. If a node has a low **Max tokens**, the thinking can use all of them and leave no answer.
+
+If Google refuses a request, Heym shows Google's own message:
+
+| Status | Usual reason |
+|--------|--------------|
+| `401` | The key is not valid, or it is not bound to a service account |
+| `403` | The key is restricted to other IP addresses or APIs, or the service account has no access to Agent Platform. With an IP restriction, allow the address of the Heym server |
+| `429` | The project has used up its quota for the model |
 
 ## When an Account Has to Sign In Again
 

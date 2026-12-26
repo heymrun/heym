@@ -10,7 +10,7 @@ The **Credentials** tab manages API keys and secrets used by nodes. Add credenti
 | Type | Use Case |
 |------|----------|
 | **OpenAI** | OpenAI API key for LLM, Agent, and RAG nodes |
-| **Google** | Google AI (Gemini) API key |
+| **Google** | Gemini API key from Google AI Studio, or a Google Cloud API key with a project ID and a location for [Agent Platform (Vertex AI)](../reference/credentials.md#gemini-ai-studio-or-google-cloud) |
 | **GitHub** | GitHub personal access token (PAT) for GitHub API, GitHub node workflows, MCP servers, and agent workflows; optional GitHub Enterprise `base_url` |
 | **Linear** | Linear personal API key or OAuth2 for teams, projects, issues, and comments |
 | **Notion** | Internal integration token or public-integration OAuth workspace authorization |
@@ -35,6 +35,8 @@ The **Credentials** tab manages API keys and secrets used by nodes. Add credenti
 2. Choose the credential type
 3. Enter the required values (API key, URL, etc.)
 4. Give it a name for reference in nodes
+
+For Google, **Endpoint** decides where Gemini runs. **Google AI Studio** needs only the API key. **Agent Platform (Vertex AI)** also asks for the **Project ID** and the **Location**, and Google bills that project. When you edit the credential, leave the API key blank to keep it.
 
 For GitHub, the current credential flow is PAT-based. Fine-grained PATs are recommended. GitHub App installation flows are not first-class in the UI today. If you use GitHub Enterprise Server, you can also set an optional GitHub API base URL such as `https://github.example.com/api/v3`.
 

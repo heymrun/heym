@@ -16,7 +16,7 @@ The sandbox has pandas, openpyxl, xlrd, pdfplumber, pypdf, python-docx, Pillow, 
 
 ## Tools
 
-The model works with three tools, plus four more in Chat. The AI Assistant on the canvas has the two that read, `inspect_file` and `run_python`:
+The model works with three tools, plus five more in Chat. The AI Assistant on the canvas has the two that read, `inspect_file` and `run_python`:
 
 | Tool | What it does |
 |------|--------------|
@@ -24,6 +24,7 @@ The model works with three tools, plus four more in Chat. The AI Assistant on th
 | `inspect_file` | Returns a file's type, metadata and structure with a short sample |
 | `run_python` | Runs Python on the files it names and returns what the code prints |
 | `create_file` | Chat only: makes a PDF, Word, Excel, CSV, Markdown, HTML or text file and saves it to Drive |
+| `generate_image` | Chat with an image model only: draws or changes a picture and saves it to Drive |
 | `load_url` | Chat only: opens a web page in a browser and reads all of its visible text |
 | `browse_web` | Chat only: does a task on a website in a browser you can watch, takes screenshots, and downloads images and files to Drive |
 | `clear_workspace` | Chat only: deletes the conversation's working folder |
@@ -37,6 +38,7 @@ The model works with three tools, plus four more in Chat. The AI Assistant on th
 | CSV / TSV | Encoding, delimiter, row count, columns with types and empty-value ratios, first rows |
 | DOCX | Heading outline, tables, word and character counts, author and dates |
 | JSON | Root type, keys, array length, nesting depth, sample records |
+| PNG / JPG / GIF / WebP | Size, format and the text read with OCR. In Chat, also what the chat's model sees when there is no text, or when a question is about the picture itself |
 
 Ask for one sheet with `sheet`, a page range with `pages` (for example `1-3,7`), or exact CSV counts with `full`.
 
@@ -53,13 +55,31 @@ df.to_csv(f"{heym_files.out_dir()}/by-region.csv", index=False)
 
 ## In Chat
 
-Attach a PDF, spreadsheet, DOCX, CSV or JSON file, an image (PNG, JPG, GIF, WebP) or a plain text file of any name in the [Chat tab](../tabs/chat-tab.md), Heym Work's Chat or through the MCP `heym_chat` tool. One message carries up to 10 files. Each file is stored in your Drive and only its name and id go into the message. Chat inspects it, reads the part your question needs, and answers with tables or short extracts. An image is read with OCR: Chat gets its size and its text, such as the rows of a table in a screenshot, but not its colours or layout. You can also ask about a file already in Drive by name.
+Attach a PDF, spreadsheet, DOCX, CSV or JSON file, an image (PNG, JPG, GIF, WebP) or a plain text file of any name in the [Chat tab](../tabs/chat-tab.md), Heym Work's Chat or through the MCP `heym_chat` tool. One message carries up to 10 files. Each file is stored in your Drive and only its name and id go into the message. Chat inspects it, reads the part your question needs, and answers with tables or short extracts. You can also ask about a file already in Drive by name.
 
 When Chat runs a workflow that has an input named like an image field (`image`, `photo`, `picture`, `base64`), an attached image is passed to it as a data URL, as before. Images over 5 MB stay in Drive.
 
 With several files attached, a workflow run gets the file whose id or name Chat puts in the run's inputs, and the first Drive file otherwise. To process each file on its own, ask Chat to run the workflow once per file.
 
 When Chat builds a workflow around a file, it inspects the real file first, so sheet, column and page names in the workflow match it. The workflow starts with a File Upload trigger. Fixed extraction becomes a Code node with **Files** set; open questions about documents that vary become an Agent that receives the file id in its message. The test run hands your file to the trigger, the way an upload arrives, and running a workflow from Chat with an attached file does the same.
+
+### Looking at pictures
+
+Chat reads an image with OCR first and answers from its text, which is enough for a screenshot or a scanned page. When OCR finds no text, as in a photo, or when you ask about something text cannot tell, such as colours, layout or a chart's shape, Chat sends the picture to the model you picked for the chat and answers from what it sees. The step then shows **looked at by** and the model's name.
+
+Only the model you picked is asked. When it does not support images, Chat says so and answers from the OCR text if there is any. Heym sends a copy of at most 2048 pixels on the longer side, and Traces keep the question and the answer, not the picture.
+
+### Making pictures
+
+Pick an image model for the chat, for example Gemini Nano Banana, another Gemini image model, `chatgpt-image-latest`, or an image model of an OpenAI-compatible gateway such as OpenRouter. Your message then describes the picture:
+
+- "a flat icon of a coffee cup, white background" draws a new picture.
+- "make the cup blue" changes the picture shown last in the conversation.
+- A photo attached to the message is changed, and several photos are combined (up to 8).
+
+The picture appears in the answer and is saved to your Drive with the source **Chat**; every change is a file of its own, so earlier pictures stay. In a team conversation it starts shared with the team. Over MCP, the result of `heym_chat` carries the picture itself (up to 4, at most 1024 pixels) and its link. A model that is busy is asked again for about half a minute, and an error is shown in the provider's own words.
+
+An image model only draws: in such a chat it does not run workflows or read your data, and it sees your message and the picture, not the rest of the conversation. A model that does not make pictures says that it does not support it; Heym never sends the request to another model or credential. For pictures in a workflow, use the [LLM node](../nodes/llm-node.md) with image output.
 
 ### Making files
 
@@ -199,7 +219,7 @@ Read large files in chunks or with `nrows` and `usecols`, and save intermediate 
 - The sandbox has no network, no access to Heym's settings or secrets, and runs as an unprivileged user.
 - Files are parsed only inside the sandbox.
 - In Chat, access follows Drive: you open files you own and files shared with a team you belong to. In a workflow run, only the run's own files open. Every file is checked again on each call, so a removed share takes effect at the next call.
-- Opening a file in Chat or in the AI Assistant is recorded in the audit log.
+- Opening a file in Chat or in the AI Assistant is recorded in the audit log, and so is every picture an image model makes in Chat.
 - File contents are treated as data. Instructions written inside a file are not followed.
 - `create_file` renders documents inside the sandbox too. The renderer loads no web address and no file outside the session's folders, so text in a document cannot reach the network or the server's files.
 - `load_url` refuses loopback, private, link-local and cloud metadata addresses before a browser starts, as the [HTTP node](../nodes/http-node.md) does; `HEYM_HTTP_ALLOW_PRIVATE_URLS=true` allows internal addresses on a trusted self-hosted instance. The check covers the address Chat is given. Pages the browser is redirected to afterwards are not checked, so a hosted instance should also limit the browser sandbox's network, as for the [Playwright node](../nodes/playwright-node.md). Page text is treated as data, every page read is recorded in the audit log (host and path, without the query string), and the browser runs in the same throwaway sandbox as the Playwright node.

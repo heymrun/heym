@@ -19,6 +19,7 @@ class WorkflowLink:
 
 _UUID = r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}"
 _RELATIVE_WORKFLOW_LINK = re.compile(rf"\]\((/workflows/{_UUID}(?:/{_UUID})?)\)")
+_RELATIVE_FILE_LINK = re.compile(rf"\]\((/api/files/{_UUID}/download)\)")
 _HIDDEN_MARKER = re.compile(r"<!--\s*heym-(?:workflow|eval-suite)-id:.*?-->")
 
 
@@ -35,6 +36,12 @@ def absolutize_workflow_links(text: str, public_base_url: str) -> str:
     """Point the reply's relative `/workflows/<id>` markdown links at the public origin."""
     base = public_base_url.rstrip("/")
     return _RELATIVE_WORKFLOW_LINK.sub(lambda match: f"]({base}{match.group(1)})", text)
+
+
+def absolutize_file_links(text: str, public_base_url: str) -> str:
+    """Point the reply's Drive links at the public origin, for a client outside Heym's pages."""
+    base = public_base_url.rstrip("/")
+    return _RELATIVE_FILE_LINK.sub(lambda match: f"]({base}{match.group(1)})", text)
 
 
 def strip_hidden_markers(content: str) -> str:

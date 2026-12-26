@@ -13,6 +13,19 @@ from app.http_identity import HEYM_USER_AGENT
 from app.services.ssrf_guard import get_guarded_http_client, guard_http_url
 
 
+def sniff_image_type(data: bytes) -> str | None:
+    """The image type the bytes themselves say they are; None for anything else."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 def load_image_bytes(image_input: str, *, subject: str) -> tuple[bytes, str]:
     """Return the image bytes and their MIME type.
 

@@ -42,6 +42,7 @@ from app.api.chat_knowledge_bases import (
     knowledge_base_clarification_prompt,
     knowledge_bases_prompt_block,
 )
+from app.api.chat_pictures import shown_pictures
 from app.api.chat_work import ChatWorkTools
 from app.api.deps import get_current_user, get_current_user_id, get_db, get_token_client
 from app.api.workflows import get_workflow_for_user
@@ -109,6 +110,7 @@ from app.services.chat_history_search import (
     title_matches,
     with_search,
 )
+from app.services.chat_image_input import is_image
 from app.services.chat_instructions_draft import draft_instructions, draft_prompt
 from app.services.chat_message_edit import (
     EDIT_NOT_FOUND,
@@ -173,6 +175,7 @@ from app.services.heym_agent.links import (
 from app.services.heym_agent.turn import AgentOutcome, AgentTurnResult, outcome_of
 from app.services.heym_chat_node import TEMPORARY_CONVERSATION_SOURCE
 from app.services.hitl_service import build_public_base_url
+from app.services.image_models import only_draws
 from app.services.llm_trace import LLMTraceContext, record_llm_trace
 from app.services.mcp_elicitation import MCPClientChannel
 from app.services.prompt_suite_service import owned_suite_name
@@ -555,8 +558,11 @@ def _start_intent_title(
     """Name the conversation after what `text` asks for, beside its first turn.
 
     It runs on its own task: stopping the turn does not stop it, and a slow model never
-    holds up the reply.
+    holds up the reply. A model that only draws would draw the title, so its conversations
+    keep the first words of the message.
     """
+    if only_draws(model):
+        return
     task = asyncio.create_task(
         _write_intent_title(conv_id, user_id, credential_id, model, text, provisional)
     )
@@ -662,7 +668,7 @@ async def _write_next_prompt(
             if reply.next_prompt is not None:
                 return reply.next_prompt or None
             context = suggestion_context(messages)
-            if context is None:
+            if context is None or only_draws(model):
                 return None
             credential = await get_accessible_credential(db, credential_id, user_id)
             if credential is None or credential.type not in LLM_CREDENTIAL_TYPES:
@@ -853,6 +859,7 @@ async def _run_chat_turn(
                 user=user,
                 conversation_id=conv_uuid,
                 allow_python=build is None or build.python_allowed,
+                team_id=team_id,
             )
             parts = await _assemble_system_prompt_parts(
                 user,
@@ -924,42 +931,71 @@ async def _run_chat_turn(
                 message=turn.content,
             )
 
-            stream_started = True
-            async for chunk in stream_dashboard_chat(
-                client,
-                model,
-                parts.full_system_prompt,
-                list(history),
-                db,
-                user,
-                provider,
-                public_base_url,
-                trace_context,
-                cancel_event,
-                attachments,
-                credential,
-                system_prompt_parts=parts,
-                credential_mode=turn.credential_mode,
-                build=build,
-                files=files,
-                work=work,
-                browser=ChatBrowserTools(
-                    user=user,
-                    conversation_id=conv_uuid,
-                    client=client,
-                    model=model,
-                    provider=provider,
-                    cancel_event=cancel_event,
-                    trace_context=trace_context,
+            files.pictures.use_model(
+                client, model, provider, message=turn.content, trace_context=trace_context
+            )
+            if only_draws(model):
+                # It refuses tools and sees no conversation: the message is what to draw.
+                stream = stream_dashboard_chat(
+                    files.pictures.drawing_client(
+                        turn.content,
+                        [str(a.file_id) for a in attachments if a.file_id and is_image(a.mime)],
+                        history,
+                    ),
+                    model,
+                    "",
+                    list(history[-1:]),
+                    db,
+                    user,
+                    provider,
+                    public_base_url,
+                    # The picture has its own trace; no other model call is made.
+                    None,
+                    cancel_event,
+                    files=files,
+                    repeat_guard=earlier,
                     team_id=team_id,
-                    approval=turn.browser_approval,
-                    user_fills=turn.browser_input,
-                    offer=turn.browser_offer,
-                ),
-                repeat_guard=earlier,
-                team_id=team_id,
-                journal=journal,
-            ):
+                    journal=journal,
+                )
+            else:
+                stream = stream_dashboard_chat(
+                    client,
+                    model,
+                    parts.full_system_prompt,
+                    list(history),
+                    db,
+                    user,
+                    provider,
+                    public_base_url,
+                    trace_context,
+                    cancel_event,
+                    attachments,
+                    credential,
+                    system_prompt_parts=parts,
+                    credential_mode=turn.credential_mode,
+                    build=build,
+                    files=files,
+                    work=work,
+                    browser=ChatBrowserTools(
+                        user=user,
+                        conversation_id=conv_uuid,
+                        client=client,
+                        model=model,
+                        provider=provider,
+                        cancel_event=cancel_event,
+                        trace_context=trace_context,
+                        team_id=team_id,
+                        approval=turn.browser_approval,
+                        user_fills=turn.browser_input,
+                        offer=turn.browser_offer,
+                    ),
+                    repeat_guard=earlier,
+                    team_id=team_id,
+                    journal=journal,
+                )
+
+            stream_started = True
+            async for chunk in stream:
                 payload = event_payload(chunk)
                 reply_record.add(payload)
                 if turn.on_event is not None and payload:
@@ -1841,6 +1877,7 @@ async def run_agent_chat_turn(
             paused_for_clarification=result.paused_for_clarification,
         ),
         verified=verified,
+        picture_ids=tuple(shown_pictures(assistant_message.content)),
         credential_form_urls=form_urls,
         workflow_links=workflow_links,
         eval_suite_links=eval_suite_links,

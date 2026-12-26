@@ -18,14 +18,39 @@ import type { ReleaseEntry } from "@/features/release-tour/releaseTour.types";
  */
 export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
-    releaseId: "2026.42",
-    publishedAt: new Date("2026-12-07T12:00:00Z"),
-    headline: "Approval steps with change requests, files in the AI Assistant, a browser in Chat you can watch, partial workflow edits and AI Fix, and Prompt Suite imports",
+    releaseId: "2026.43",
+    publishedAt: new Date("2026-12-26T12:00:00Z"),
+    headline: "Gemini in your own Google Cloud project",
     releaseTour: {
       label: "New in Heym",
       introTitle: "New in this release",
-      introDescription: "Ask a person before a workflow goes on, give the AI Assistant a file and have it build for what is in it, watch Chat work on a website, fix a failed run with one click, change parts of a large workflow without rewriting it, and import past runs into Prompt Suites.",
-      sectionOrder: ["approval-step", "assistant-files", "chat-browse-web", "assistant-changes", "prompt-history"],
+      introDescription: "Run Gemini in your own Google Cloud project, in the location you choose.",
+      sectionOrder: ["google-agent-platform"],
+    },
+    sections: [{
+      id: "google-agent-platform",
+      title: "Run Gemini in your Google Cloud project",
+      blocks: [{
+        type: "prose",
+        markdown: "A **Google** credential can now call Gemini on Google Cloud's **Agent Platform (Vertex AI)**. Choose the endpoint in the credential, enter your project ID and a location, and Google bills that project. Keep requests in the European Union or the United States, or use the global endpoint for Gemini Helium. Chat, LLM and Agent nodes, guardrails, memory, Evals and Model Router all use it, and in the LLM and Agent nodes you set the reasoning effort next to the temperature. Credentials for Google AI Studio work as before.",
+      }],
+      tour: {
+        description: "Add your project ID to a Google credential, and Gemini runs and is billed in your Google Cloud project.",
+        useCases: ["Bill Gemini to your company's Google Cloud project", "Keep model requests in the European Union", "Use Gemini Helium in Chat and in your agents"],
+        tourVisual: "google-agent-platform",
+        docTarget: { categoryId: "reference", slug: "credentials", title: "Credentials" },
+      },
+    }],
+  },
+  {
+    releaseId: "2026.42",
+    publishedAt: new Date("2026-12-07T12:00:00Z"),
+    headline: "Approval steps with change requests, files in the AI Assistant, a browser in Chat you can watch, and partial workflow edits with AI Fix",
+    releaseTour: {
+      label: "New in Heym",
+      introTitle: "New in this release",
+      introDescription: "Ask a person before a workflow goes on, give the AI Assistant a file and have it build for what is in it, watch Chat work on a website, fix a failed run with one click, and change parts of a large workflow without rewriting it.",
+      sectionOrder: ["approval-step", "assistant-files", "chat-browse-web", "assistant-changes"],
     },
     sections: [{
       id: "approval-step",
@@ -78,19 +103,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Fix a failed node from the execution log", "Change one rule in a very long prompt", "Find a failed node on a crowded canvas"],
         tourVisual: "assistant-changes",
         docTarget: { categoryId: "reference", slug: "ai-assistant", title: "AI Assistant" },
-      },
-    }, {
-      id: "prompt-history",
-      title: "Turn past runs into test cases",
-      blocks: [{
-        type: "prose",
-        markdown: "In a Prompt Suite, choose **Import from History** to review recorded inputs and replies from an LLM or Agent node. Select examples and edit the expected answers before comparing models. To start a new suite, use the **+** button at the bottom right of Evals.",
-      }],
-      tour: {
-        description: "Build a Prompt Suite from workflow examples you already have. The + button at the bottom right starts a new suite.",
-        useCases: ["Save a tricky support question", "Check a prompt change against past replies", "Review cases that used tools"],
-        tourVisual: "prompt-history",
-        docTarget: { categoryId: "tabs", slug: "evals-tab", title: "Evals" },
       },
     }],
   },

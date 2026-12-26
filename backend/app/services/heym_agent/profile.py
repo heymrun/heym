@@ -35,6 +35,8 @@ AGENT_CAPABILITIES = (
     "insert, update and delete rows on tables the user owns or has write access to; "
     "list the user's knowledge bases and the documents in each, and search their content to "
     "answer questions with the source documents; "
+    "open Heym Drive files, read images with OCR and, when the selected model supports images, by "
+    "looking at them; draw or change pictures when the selected model is an image model; "
     "when Heym Work is linked, answer from it for Work members: the world's corners and "
     "their data tables, flows, skills with counts and details, Discover searches and "
     "results, start a new Discover search, create, rename, move and delete Drive folders and "
@@ -173,6 +175,14 @@ AGENT_SKILLS: tuple[AgentSkillInfo, ...] = (
             "What does our refund policy say about digital goods?",
             "Which documents are in the HR knowledge base?",
         ),
+    ),
+    AgentSkillInfo(
+        "pictures",
+        "Pictures",
+        "Look at images in the user's Drive when the selected model supports images, and draw or "
+        "change pictures when it is an image model such as Gemini Nano Banana or GPT Image.",
+        ("images", "drive", "generation"),
+        ("Draw a logo for the coffee workflow project.", "What does photo.jpg in my Drive show?"),
     ),
     AgentSkillInfo(
         "docs",

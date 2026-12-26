@@ -7,7 +7,10 @@ failures come back as ``{"error": ...}``.
 
 from __future__ import annotations
 
+import base64
+import copy
 import logging
+import re
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -18,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.db.models import FileTeamShare, GeneratedFile, TeamMember
 from app.services.file_origin import CHAT_CONVERSATION_KEY
 from app.services.file_sandbox import docs_writer
-from app.services.file_sandbox.executor import build_payload, run_in_sandbox
+from app.services.file_sandbox.executor import SandboxOutcome, build_payload, run_in_sandbox
 from app.services.file_sandbox.limits import (
     LIST_FILES_DEFAULT_LIMIT,
     LIST_FILES_MAX_LIMIT,
@@ -37,6 +40,7 @@ from app.services.file_sandbox.manifest import (
 from app.services.file_sandbox.scope import RunFileScope
 from app.services.file_sandbox.workspace import CollectedFile, FileWorkspace, WorkspaceQuotaError
 from app.services.file_storage import _normalize_storage_filename, previous_version
+from app.services.image_input import sniff_image_type
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +54,9 @@ FILE_TOOL_NAMES = frozenset(
 )
 # What a surface gets that reads attached files and saves none (the canvas AI Assistant).
 READ_TOOL_NAMES = (INSPECT_FILE_TOOL, RUN_PYTHON_TOOL)
+# A larger picture is sent to a model as its smaller copy.
+MAX_MODEL_PICTURE_BYTES = 7 * 1024 * 1024
+_MODEL_PICTURE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 
 _PARAMETERS: dict[str, dict[str, Any]] = {
     LIST_FILES_TOOL: {
@@ -193,9 +200,14 @@ def tool_names(*, include_clear: bool, include_create: bool = False) -> list[str
     return names + [CLEAR_WORKSPACE_TOOL] if include_clear else names
 
 
-def tool_schemas(*, include_clear: bool, include_create: bool = False) -> list[dict[str, Any]]:
-    """OpenAI function-tool schemas for a Chat turn."""
-    return [
+def tool_schemas(
+    *, include_clear: bool, include_create: bool = False, with_question: bool = False
+) -> list[dict[str, Any]]:
+    """OpenAI function-tool schemas for a Chat turn.
+
+    ``with_question`` is for a turn whose model also looks at pictures.
+    """
+    schemas = [
         {
             "type": "function",
             "function": {
@@ -206,6 +218,19 @@ def tool_schemas(*, include_clear: bool, include_create: bool = False) -> list[d
         }
         for name in tool_names(include_clear=include_clear, include_create=include_create)
     ]
+    if with_question:
+        inspect = next(s["function"] for s in schemas if s["function"]["name"] == INSPECT_FILE_TOOL)
+        inspect["parameters"] = copy.deepcopy(inspect["parameters"])
+        inspect["parameters"]["properties"]["question"] = {
+            "type": "string",
+            "description": (
+                "Images only, and only when the user's message asks about something the image's "
+                "text cannot tell: colours, layout, a chart's shape. Ask what the user asked and "
+                "no more: no hex codes or sizes unless they want them. It costs another model "
+                "request. Leave it out otherwise: a picture without text is looked at anyway."
+            ),
+        }
+    return schemas
 
 
 def read_tool_schemas() -> list[dict[str, Any]]:
@@ -290,6 +315,7 @@ class FileToolbox:
         scope: RunFileScope | None = None,
         conversation_id: uuid.UUID | None = None,
         save_outputs: bool = True,
+        previews: bool = False,
     ) -> None:
         self.workspace = workspace
         self.actor_id = actor_id
@@ -306,6 +332,8 @@ class FileToolbox:
         self.conversation_id = conversation_id
         # Off where the tools only read: files a call writes stay in the workspace.
         self.save_outputs = save_outputs
+        # On where the caller shows an image to a model: `inspect_file` then returns a `preview`.
+        self.previews = previews
         # What this toolbox saved so far: a draft it replaces again was never shown to anybody.
         self._made: set[uuid.UUID] = set()
 
@@ -416,28 +444,72 @@ class FileToolbox:
         if not target:
             raise ValueError("Pass `file`: a Drive file id or exact file name.")
         options = {key: args[key] for key in ("sheet", "pages", "full") if args.get(key)}
+        if self.previews:
+            options["preview"] = True
         with self.workspace.lock:
             entries, pruned = self._prepare([target])
             entry = entries[0]
-            outcome = run_in_sandbox(
-                self.workspace,
-                build_payload(
-                    "inspect",
-                    target={"path": entry["path"], "name": entry["name"], "mime": entry["mime"]},
-                    options=options,
-                ),
-            )
+            outcome = self._inspect_entry(entry, options)
             self.workspace.touch()
         if not outcome.success:
             return {"error": outcome.error or "Inspection failed.", "file": entry}
+        summary = outcome.result
+        preview = summary.pop("preview", None) if isinstance(summary, dict) else None
         result: dict[str, Any] = {
             "untrusted_file_content": True,
             "file": entry,
-            "summary": outcome.result,
+            "summary": summary,
         }
+        if preview:
+            result["preview"] = preview
         if pruned:
             result["removed_inputs"] = pruned
         return result
+
+    def _inspect_entry(self, entry: dict[str, Any], options: dict[str, Any]) -> SandboxOutcome:
+        return run_in_sandbox(
+            self.workspace,
+            build_payload(
+                "inspect",
+                target={"path": entry["path"], "name": entry["name"], "mime": entry["mime"]},
+                options=options,
+            ),
+        )
+
+    def can_open(self, file_id: str) -> bool:
+        """Whether the actor still reaches this Drive file."""
+        try:
+            with self._session() as db:
+                return bool(resolve_files(db, self.actor_id, [file_id], scope=self.scope))
+        except FileAccessError:
+            return False
+
+    def pictures(self, requested: list[str], *, edge: int | None = None) -> list[str]:
+        """Drive images as data URLs for a model request, opened and audited like any file.
+
+        PNG, JPEG and WebP go as they are; another format or a very large picture goes as the
+        JPEG copy the sandbox makes, and so does every picture with ``edge``, its longest side in
+        pixels. Nothing is decoded here.
+
+        Raises:
+            FileAccessError, ValueError: a file the actor cannot open, or one that is no picture.
+        """
+        found: list[str] = []
+        with self.workspace.lock:
+            entries, _pruned = self._prepare(requested)
+            for entry in entries:
+                data = b"" if edge else self.workspace.input_bytes(entry, MAX_MODEL_PICTURE_BYTES)
+                kind = sniff_image_type(data)
+                if kind in _MODEL_PICTURE_TYPES:
+                    found.append(f"data:{kind};base64,{base64.b64encode(data).decode('ascii')}")
+                    continue
+                outcome = self._inspect_entry(entry, {"preview": "only", "edge": edge})
+                preview = (outcome.result or {}).get("preview") if outcome.success else None
+                if not preview:
+                    raise ValueError(f"{entry['name']} is not a picture that can be opened.")
+                found.append(preview)
+            self.workspace.touch()
+        return found
 
     def _run(self, args: dict[str, Any]) -> dict[str, Any]:
         code = str(args.get("code") or "")
@@ -506,6 +578,14 @@ class FileToolbox:
         if pruned:
             result["removed_inputs"] = pruned
         return result
+
+
+def with_markdown(file: dict[str, Any]) -> dict[str, Any]:
+    """A saved file with the text that shows it in the answer: a picture, or a link."""
+    # A name from outside must not end the link text early.
+    name = re.sub(r"([\\\[\]])", r"\\\1", file["name"])
+    picture = "!" if str(file["mime"]).startswith("image/") else ""
+    return {**file, "markdown": f"{picture}[{name}]({file['download_path']})"}
 
 
 def store_outputs(

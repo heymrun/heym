@@ -12,6 +12,10 @@ import logging
 import time
 from typing import Any
 
+from app.services.google_endpoint import (
+    AGENT_PLATFORM_CONTEXT_WINDOW,
+    is_agent_platform_base_url,
+)
 from app.services.llm_provider import is_reasoning_model
 from app.services.text_truncation import keep_head_and_tail
 
@@ -314,6 +318,10 @@ def get_context_limit(model: str, client: Any) -> int:
     for key, limit in KNOWN_LIMITS.items():
         if key in model_lower:
             return limit
+
+    if is_agent_platform_base_url(getattr(client, "base_url", None)):
+        # It has no `/models` lookup in OpenAI's shape.
+        return AGENT_PLATFORM_CONTEXT_WINDOW
 
     try:
         model_info = client.models.retrieve(model)

@@ -11,6 +11,7 @@ import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Textarea from "@/components/ui/Textarea.vue";
 import { useAiDefaults } from "@/composables/useAiDefaults";
+import { defaultModelId } from "@/lib/modelChoice";
 import { credentialsApi, dataTablesApi } from "@/services/api";
 import { playSuccessSound } from "@/utils/audio";
 import { randomUUID } from "@/lib/uuid";
@@ -97,7 +98,7 @@ async function loadModels(): Promise<void> {
   if (models.value.length > 0) {
     modelName.value =
       aiDefaults.resolveModel(credentialId.value, models.value, {}) ??
-      models.value[models.value.length - 1].id;
+      defaultModelId(models.value);
   }
 }
 

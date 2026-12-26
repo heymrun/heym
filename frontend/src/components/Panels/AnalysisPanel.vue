@@ -20,6 +20,7 @@ import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import { preserveExplicitOrderedListNumbers } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
 import { useAiDefaults } from "@/composables/useAiDefaults";
+import { defaultModelId } from "@/lib/modelChoice";
 import { aiApi, credentialsApi, workflowApi } from "@/services/api";
 import { useWorkflowStore } from "@/stores/workflow";
 
@@ -157,7 +158,7 @@ async function loadModels(): Promise<void> {
   if (models.value.length > 0) {
     model.value =
       aiDefaults.resolveModel(credentialId.value, models.value, {}) ??
-      models.value[models.value.length - 1].id;
+      defaultModelId(models.value);
   }
 }
 

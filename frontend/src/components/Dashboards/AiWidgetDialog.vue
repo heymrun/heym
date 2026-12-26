@@ -5,6 +5,7 @@ import { Loader2, Sparkles, X } from "lucide-vue-next";
 import Button from "@/components/ui/Button.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import { useAiDefaults } from "@/composables/useAiDefaults";
+import { defaultModelId } from "@/lib/modelChoice";
 import { credentialsApi } from "@/services/api";
 import type { CredentialListItem, LLMModel } from "@/types/credential";
 
@@ -60,7 +61,7 @@ async function loadModels(): Promise<void> {
     models.value = await credentialsApi.getModels(selectedCredentialId.value);
     selectedModel.value =
       aiDefaults.resolveModel(selectedCredentialId.value, models.value, {}) ??
-      (models.value.length > 0 ? models.value[models.value.length - 1].id : "");
+      defaultModelId(models.value);
   } catch {
     models.value = [];
     selectedModel.value = "";

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.api.workflows import get_credentials_context, get_workflow_for_user
-from app.db.models import LLM_CREDENTIAL_TYPES, CredentialType, User, Workflow
+from app.db.models import LLM_CREDENTIAL_TYPES, User, Workflow
 from app.db.session import get_db
 from app.services.credential_access import get_accessible_credential
 from app.services.encryption import decrypt_config
@@ -29,6 +29,7 @@ from app.services.expression_evaluator import (
     get_selected_loop_total,
 )
 from app.services.global_variables_service import get_global_variables_context
+from app.services.google_endpoint import llm_base_url
 from app.services.hitl_service import build_public_base_url
 from app.services.llm_provider import is_reasoning_model
 from app.services.llm_service import execute_llm
@@ -253,7 +254,7 @@ async def _generate_expression(
         config=config,
     )
     api_key = config.get("api_key", "")
-    base_url = config.get("base_url") if credential.type == CredentialType.custom else None
+    base_url = llm_base_url(credential.type, config, official_openai=True)
 
     workflow = await get_workflow_by_id(request.workflow_id, db, current_user)
     if workflow is None:

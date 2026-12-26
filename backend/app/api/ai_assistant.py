@@ -127,7 +127,7 @@ from app.services.assistant_yolo import (
 )
 from app.services.background_tasks import spawn_background_task
 from app.services.chat_attachments import MAX_CHAT_ATTACHMENTS, run_attachment
-from app.services.chat_image_input import IMAGE_FIELD_KEYWORDS, image_input
+from app.services.chat_image_input import IMAGE_FIELD_KEYWORDS, image_input, is_image
 from app.services.chat_progress import ToolProgress, follow_tool, workflow_draft_message
 from app.services.chat_reply_versions import NOT_RUN_AGAIN, EarlierReply
 from app.services.chat_round_stream import (
@@ -186,6 +186,7 @@ from app.services.generated_data_tables import (
 )
 from app.services.generated_node_match import previous_node_version
 from app.services.global_variables_service import get_global_variables_context
+from app.services.google_endpoint import llm_base_url
 from app.services.hitl_service import (
     build_public_base_url,
     ensure_hitl_request_is_actionable,
@@ -210,7 +211,11 @@ from app.services.model_router import (
     load_option_credential,
 )
 from app.services.node_analytics_rollup import pending_on_first_write
-from app.services.openai_client import create_guarded_openai_client, create_openai_client
+from app.services.openai_client import (
+    create_google_client,
+    create_guarded_openai_client,
+    create_openai_client,
+)
 from app.services.pending_execution import persist_pending_execution
 from app.services.review_deciders import ensure_may_decide
 from app.services.review_decisions import (
@@ -275,9 +280,6 @@ async def _await_chat_completions(
     if cancel_event is not None and cancel_event.is_set():
         return None
     return response
-
-
-GOOGLE_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 
 CANVAS_ASK_SYSTEM_PROMPT = """You are a helpful AI assistant integrated into the Heym workflow editor canvas. \
@@ -671,10 +673,11 @@ def _attachment_block(attachment: FileAttachment) -> str:
             )
             if part
         )
+        # A model told to use Python on a picture measures it instead of looking at it.
+        opener = "inspect_file" if is_image(attachment.mime) else "inspect_file and run_python"
         return (
             f"\n\n[ATTACHED DRIVE FILE: {attachment.name} · {details}]\n"
-            "The file is in Heym Drive; its content is not in this message. Open it with "
-            "inspect_file and run_python."
+            f"The file is in Heym Drive; its content is not in this message. Open it with {opener}."
         )
     if attachment.kind == "image":
         return (
@@ -1582,18 +1585,34 @@ def get_openai_client(
     session_id: str | None = None,
 ) -> tuple[OpenAI, str]:
     """Build an OpenAI client and provider label for the given credential type."""
+    return _client_for_endpoint(
+        credential_type,
+        config.get("api_key"),
+        llm_base_url(credential_type, config),
+        session_id=session_id,
+    )
+
+
+def _client_for_endpoint(
+    credential_type: CredentialType,
+    api_key: str | None,
+    base_url: str | None,
+    *,
+    session_id: str | None = None,
+) -> tuple[OpenAI, str]:
+    """The client for a credential whose base URL `llm_base_url` already resolved."""
     if credential_type == CredentialType.google:
-        return create_openai_client(
-            api_key=config.get("api_key"), base_url=GOOGLE_OPENAI_BASE_URL
+        return create_google_client(
+            api_key=api_key, base_url=base_url, session_id=session_id
         ), "Google"
 
     if credential_type == CredentialType.custom:
-        base_url = config.get("base_url", "").rstrip("/")
+        base_url = (base_url or "").rstrip("/")
         if not base_url.endswith("/v1"):
             base_url = base_url + "/v1"
         try:
             return create_guarded_openai_client(
-                api_key=config.get("api_key"),
+                api_key=api_key,
                 base_url=base_url,
                 subject="AI assistant credential base URL",
                 session_id=session_id,
@@ -1601,7 +1620,7 @@ def get_openai_client(
         except SsrfBlockedError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    return create_openai_client(api_key=config.get("api_key"), session_id=session_id), "OpenAI"
+    return create_openai_client(api_key=api_key, session_id=session_id), "OpenAI"
 
 
 def resolve_model_binding(
@@ -1651,9 +1670,10 @@ def resolve_model_binding(
         decision = RouteDecision(option=router.config.default_option or router.config.options[0])
     option = decision.option
     bound = load_option_credential(option)
-    client, provider = get_openai_client(
+    client, provider = _client_for_endpoint(
         CredentialType(bound.credential_type),
-        {"api_key": bound.api_key, "base_url": bound.base_url or ""},
+        bound.api_key,
+        bound.base_url,
         session_id=session_id,
     )
     routed_context = trace_context

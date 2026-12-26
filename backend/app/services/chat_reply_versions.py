@@ -30,7 +30,7 @@ from app.services.chat_cleanup import CLEANUP_TOOL_NAMES, PENDING
 from app.services.chat_steps import INTERNAL_STEPS
 
 # Tools that only read. Everything else, including every `work_*` tool and any tool added
-# later, is an action that a regenerated reply must not run again.
+# later, is an action that a regenerated reply must not run again (but see REPEATABLE_CHAT_TOOLS).
 READ_ONLY_CHAT_TOOLS = frozenset(
     {
         "list_workflows",
@@ -76,6 +76,9 @@ READ_ONLY_CHAT_TOOLS = frozenset(
     }
 )
 
+# A new picture beside the old one, nothing changed: regenerating a reply asks for exactly that.
+REPEATABLE_CHAT_TOOLS = frozenset({"generate_image"})
+
 REGENERATE_WHILE_RUNNING = "Wait for the reply to finish, or stop it, before regenerating it."
 SWITCH_WHILE_RUNNING = "Wait for the reply to finish, or stop it, before switching versions."
 REPLY_NOT_FOUND = "Reply not found"
@@ -114,7 +117,12 @@ def _took_action(call: Mapping[str, Any]) -> bool:
     if name in CLEANUP_TOOL_NAMES and call.get("status") == PENDING:
         # It only asked the user; nothing was deleted.
         return False
-    return is_action_tool(name) and call.get("response_summary") != NOT_RUN_AGAIN
+    return _is_locked(name) and call.get("response_summary") != NOT_RUN_AGAIN
+
+
+def _is_locked(name: str) -> bool:
+    """An action that a regenerated reply must not take a second time."""
+    return is_action_tool(name) and name not in REPEATABLE_CHAT_TOOLS
 
 
 def action_label(call: Mapping[str, Any]) -> str:
@@ -193,7 +201,7 @@ class EarlierReply:
         return bool(self.actions)
 
     def allows(self, name: str) -> bool:
-        return not self.locks_actions or not is_action_tool(name)
+        return not self.locks_actions or not _is_locked(name)
 
     def filter_tools(self, tools: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         """The tool schemas this turn may offer the model."""

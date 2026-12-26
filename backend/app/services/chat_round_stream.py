@@ -24,6 +24,7 @@ import httpx
 from openai import APIError, APITimeoutError
 
 from app.services.chat_progress import tool_draft_message
+from app.services.google_endpoint import is_agent_platform_base_url
 from app.services.llm_chat_bridge import completion_caller, is_completion, open_chat_round
 
 logger = logging.getLogger(__name__)
@@ -206,6 +207,16 @@ def _retryable_model_error(exc: BaseException) -> bool:
     return "streaming response failed" in message or "error occurred during streaming" in message
 
 
+def _refused_by_agent_platform(client: Any, exc: BaseException) -> bool:
+    """Google refused the key itself: its restrictions, its project or its rights.
+
+    Asking again cannot change that, and Google's message is what the user has to read.
+    """
+    return getattr(exc, "status_code", None) in (401, 403) and is_agent_platform_base_url(
+        getattr(client, "base_url", None)
+    )
+
+
 def _ran_out_of_time(exc: BaseException) -> bool:
     """The model or a gateway on the way took too long; a refused connection is not that."""
     if getattr(exc, "status_code", None) in _TIMEOUT_STATUS_CODES:
@@ -246,8 +257,8 @@ async def stream_round(
 
     Consumers that append each delta directly can disable draft batching.
     A model stream error or an HTTP error before any text is sent is tried again, up to
-    ten times, three seconds apart; one that ran out of time is tried once more. Text already on
-    its way to the turn is not replayed.
+    ten times, three seconds apart; one that ran out of time is tried once more, and a key that
+    Agent Platform refuses is not tried again. Text already on its way to the turn is not replayed.
     """
     if cancel_event is not None and cancel_event.is_set():
         yield RoundAnswer(None)
@@ -301,7 +312,12 @@ async def stream_round(
                     put("end", None)
                     return
                 attempts = _attempts_for(exc)
-                if forwarded or attempt >= attempts or not _retryable_model_error(exc):
+                if (
+                    forwarded
+                    or attempt >= attempts
+                    or not _retryable_model_error(exc)
+                    or _refused_by_agent_platform(client, exc)
+                ):
                     put("error", exc)
                     return
                 logger.warning(

@@ -26,6 +26,7 @@ from app.api.deps import get_current_user
 from app.db.models import LLM_CREDENTIAL_TYPES, User
 from app.db.session import get_db
 from app.services.encryption import decrypt_config
+from app.services.llm_chat_bridge import completion_caller
 from app.services.llm_provider import is_reasoning_model
 from app.services.llm_trace import LLMTraceContext, record_llm_trace
 
@@ -952,7 +953,7 @@ async def run_skill_builder(
 
     try:
         for _round in range(MAX_SKILL_BUILDER_ROUNDS):
-            response = client.chat.completions.create(
+            response = completion_caller(client, request.model)(
                 model=request.model,
                 messages=all_messages,
                 tools=SKILL_BUILDER_TOOLS,

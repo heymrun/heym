@@ -111,6 +111,7 @@ import {
   type ChatAnnotation,
 } from "@/lib/chatAnnotations";
 import { useAiDefaults } from "@/composables/useAiDefaults";
+import { defaultModelId } from "@/lib/modelChoice";
 import { useThinkingWord } from "@/composables/useThinkingWord";
 import { streamingWorkflowProgress } from "@/lib/workflowDraftProgress";
 import {
@@ -1598,7 +1599,7 @@ async function loadAiModels(): Promise<void> {
     if (aiModels.value.length > 0) {
       selectedModel.value =
         aiDefaults.resolveModel(selectedCredentialId.value, aiModels.value, {}) ??
-        aiModels.value[aiModels.value.length - 1].id;
+        defaultModelId(aiModels.value);
     }
   } catch {
     aiModels.value = [];

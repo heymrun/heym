@@ -23,6 +23,8 @@ The **AI Agent** node is an LLM node with tool calling. It can run Python tools,
 
 Add credentials in the [Credentials](../tabs/credentials-tab.md) tab. The model list is loaded from the selected credential. If the primary credential or model returns an error, the node automatically retries with the fallback credential and model before failing. When the error comes after the agent has already called tools, the fallback model continues from that point with the same conversation, so those tools are not run again. A fallback that uses a different API format (for example Chat Completions and the Responses API) starts from the prompt instead.
 
+With a Google credential for [Agent Platform (Vertex AI)](../reference/credentials.md#gemini-ai-studio-or-google-cloud), the model list depends on the location of the credential. To use a Gemini model that is not listed, type its ID in the model field and pick **Use "..."**.
+
 ### Prompts
 
 | Parameter | Type | Description |
@@ -44,6 +46,8 @@ Use `$input.text`, `$nodeName.field`, and other [Expression DSL](../reference/ex
 | `reasoningEffort` | `"low"` \| `"medium"` \| `"high"` \| `"xhigh"` \| `"max"` | Reasoning depth for reasoning models. `xhigh` and `max` work only on models that accept them, such as GPT 5.6 and GPT 6; other models answer with a 400 |
 
 When using a reasoning model (e.g. o1, o3), the UI shows **Reasoning Effort** instead of Temperature. For standard models, **Temperature** controls creativity.
+
+Gemini models on [Agent Platform](../reference/credentials.md#reasoning-and-temperature) take a reasoning effort and a temperature together, so the node shows both.
 
 **JSON output example:** When you need structured data from the agent (e.g. classification, extraction), enable JSON output and provide a schema. The agent returns JSON matching the schema; access fields by name on the node output:
 

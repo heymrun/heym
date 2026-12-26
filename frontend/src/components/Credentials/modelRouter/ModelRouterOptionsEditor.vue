@@ -10,6 +10,7 @@ import Label from "@/components/ui/Label.vue";
 import SearchableSelect from "@/components/ui/SearchableSelect.vue";
 import Select from "@/components/ui/Select.vue";
 import Textarea from "@/components/ui/Textarea.vue";
+import { acceptsTypedModelId } from "@/lib/modelChoice";
 import { credentialsPortKey, usePort } from "@/ports";
 import {
   buildOptionModelChoices,
@@ -43,7 +44,15 @@ const credentialOptions = computed((): { value: string; label: string }[] => [
 ]);
 
 function modelOptionsFor(option: ModelRouterOptionForm): ModelSelectOption[] {
-  return buildOptionModelChoices(option.model, modelsByCredential.value[option.credentialId]);
+  return buildOptionModelChoices(
+    option.model,
+    modelsByCredential.value[option.credentialId],
+    canTypeModelId(option),
+  );
+}
+
+function canTypeModelId(option: ModelRouterOptionForm): boolean {
+  return acceptsTypedModelId(props.credentials.find((c) => c.id === option.credentialId));
 }
 
 async function loadModels(credentialId: string): Promise<void> {
@@ -168,6 +177,7 @@ watch(
           <SearchableSelect
             :model-value="option.model"
             :options="modelOptionsFor(option)"
+            :allow-custom="canTypeModelId(option)"
             placeholder="Select model..."
             search-placeholder="Search models..."
             empty-text="No models found."

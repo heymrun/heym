@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.db.models import AgentMemoryEdge, AgentMemoryNode, Credential, Workflow
 from app.db.session import SessionLocal
 from app.services.encryption import decrypt_config
+from app.services.google_endpoint import llm_base_url
 from app.services.llm_service import execute_llm
 from app.services.llm_trace import LLMTraceContext
 from app.services.model_router import ModelRouter, build_router_for_credential
@@ -829,13 +830,9 @@ def apply_parsed_extraction_sync(
 def memory_llm_endpoint(credential_type: str, config: dict[str, Any]) -> tuple[str, str | None]:
     """API key and base URL a memory extraction call uses for a decrypted credential config."""
     api_key = config.get("api_key") or ""
-    base_url = config.get("base_url")
-    if not base_url and credential_type == "google":
-        from app.services.llm_service import GOOGLE_OPENAI_BASE_URL
-
-        base_url = GOOGLE_OPENAI_BASE_URL
-    elif base_url and credential_type == "custom":
-        base_url = str(base_url).rstrip("/")
+    base_url = llm_base_url(credential_type, config)
+    if base_url and credential_type == "custom":
+        base_url = base_url.rstrip("/")
         if not base_url.endswith("/v1"):
             base_url = base_url + "/v1"
     return api_key, base_url

@@ -52,6 +52,7 @@ from app.services.data_table_access import (
     get_data_table_with_permission,
 )
 from app.services.encryption import decrypt_config
+from app.services.google_endpoint import llm_base_url
 from app.services.llm_provider import is_reasoning_model
 from app.services.llm_service import execute_llm
 from app.services.llm_trace import LLMTraceContext
@@ -1607,8 +1608,7 @@ async def _suggest_data_table_schema(
         config=config,
     )
     api_key = str(config.get("api_key") or "")
-    raw_base_url = config.get("base_url")
-    base_url = str(raw_base_url) if raw_base_url else None
+    base_url = llm_base_url(credential.type, config)
     trace_context = LLMTraceContext(
         user_id=current_user.id,
         credential_id=credential.id,

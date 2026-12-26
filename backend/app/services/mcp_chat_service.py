@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.schemas import MCPTool, MCPToolInputProperty, MCPToolInputSchema
 from app.services.credential_setup import wait_for_conversation_forms
 from app.services.heym_agent.errors import AgentError
+from app.services.heym_agent.links import absolutize_file_links
 from app.services.heym_agent.profile import MCP_TOOL_DESCRIPTION
 from app.services.heym_agent.progress import ProgressCallback
 from app.services.heym_agent.settings import AgentSettings, resolve_agent_llm
@@ -170,9 +171,11 @@ async def run_chat_tool(
     )
 
 
-def format_chat_tool_text(result: AgentTurnResult) -> str:
+def format_chat_tool_text(result: AgentTurnResult, public_base_url: str = "") -> str:
     """Render a chat result as the text block an MCP client reads."""
     text = result.text.strip()
+    if public_base_url:
+        text = absolutize_file_links(text, public_base_url)
     lines = [text or "(The assistant returned no text.)"]
     for url in result.credential_form_urls:
         if url not in text:

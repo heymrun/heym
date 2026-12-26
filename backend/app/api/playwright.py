@@ -13,6 +13,7 @@ from app.api.deps import get_current_user
 from app.db.models import LLM_CREDENTIAL_TYPES, Credential, CredentialShare, User
 from app.db.session import get_db
 from app.services.encryption import decrypt_config
+from app.services.google_endpoint import llm_base_url
 from app.services.llm_provider import is_reasoning_model
 from app.services.llm_service import execute_llm
 from app.services.llm_trace import LLMTraceContext
@@ -229,7 +230,7 @@ async def ai_step(
         config=config,
     )
     api_key = config.get("api_key") or ""
-    base_url = config.get("base_url")
+    base_url = llm_base_url(credential.type, config)
     if not api_key and router is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -449,7 +450,7 @@ async def ai_step_heal(
         config=config,
     )
     api_key = config.get("api_key") or ""
-    base_url = config.get("base_url")
+    base_url = llm_base_url(credential.type, config)
     if not api_key and router is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

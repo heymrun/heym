@@ -52,6 +52,8 @@ interface Props {
   disabled?: boolean;
   clearable?: boolean;
   clearAriaLabel?: string;
+  /** Offers the typed text itself as a value when no option has it. */
+  allowCustom?: boolean;
   /** Hides the leading search icon while closed, for compact inline triggers. */
   hideTriggerIcon?: boolean;
   class?: string;
@@ -70,6 +72,7 @@ const props = withDefaults(defineProps<Props>(), {
   disabled: false,
   clearable: false,
   clearAriaLabel: "Clear selection",
+  allowCustom: false,
   hideTriggerIcon: false,
   class: undefined,
   selectClass: undefined,
@@ -84,12 +87,14 @@ const open = ref(false);
 const searchTerm = ref("");
 const selectedKey = ref<string>("");
 
+const CUSTOM_KEY = "custom-value";
+
 const optionGroups = computed<InternalOptionGroup[]>(() => {
   const groups = props.groups && props.groups.length > 0
     ? props.groups
     : [{ options: props.options }];
 
-  return groups.map((group, groupIndex) => ({
+  const listed = groups.map((group, groupIndex) => ({
     key: `group-${groupIndex}`,
     label: group.label,
     options: group.options.map((option, optionIndex) => ({
@@ -97,6 +102,14 @@ const optionGroups = computed<InternalOptionGroup[]>(() => {
       key: `group-${groupIndex}-option-${optionIndex}`,
     })),
   })).filter((group) => group.options.length > 0);
+
+  const typed = searchTerm.value.trim();
+  const isListed = listed.some((group) =>
+    group.options.some((option) => option.value === typed || option.label === typed)
+  );
+  if (!props.allowCustom || !open.value || !typed || isListed) return listed;
+  const custom = { key: CUSTOM_KEY, value: typed, label: `Use "${typed}"` };
+  return [...listed, { key: "group-custom", options: [custom] }];
 });
 
 const internalOptions = computed<InternalOption[]>(() =>
@@ -200,6 +213,9 @@ function filterOptions(keys: string[], term: string): string[] {
     const option = internalOptions.value.find((item) => item.key === key);
     if (!option) {
       return false;
+    }
+    if (key === CUSTOM_KEY) {
+      return true;
     }
 
     return [option.label, option.value ?? "", option.hint ?? ""].some((text) =>

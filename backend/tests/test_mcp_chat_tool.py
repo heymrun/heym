@@ -314,6 +314,26 @@ class ChatToolDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("12 runs today.", response["result"]["content"][0]["text"])
         self.assertIn(str(conversation_id), response["result"]["content"][0]["text"])
 
+    async def test_pictures_of_the_reply_come_as_images_with_links_that_open(self) -> None:
+        file_id = str(uuid.uuid4())
+        block = {"type": "image", "data": "aGk=", "mimeType": "image/jpeg"}
+        reply = AgentTurnResult(
+            conversation_id=uuid.uuid4(),
+            text=f"Done.\n\n![cat.png](/api/files/{file_id}/download)",
+            tool_names=["generate_image"],
+            picture_ids=(file_id,),
+        )
+
+        with patch("app.api.mcp.reply_picture_blocks", AsyncMock(return_value=[block])) as blocks:
+            response = await self._dispatch(AsyncMock(return_value=reply))
+
+        content = response["result"]["content"]
+        self.assertIn(
+            f"![cat.png](https://heym.test/api/files/{file_id}/download)", content[0]["text"]
+        )
+        self.assertEqual(content[1:], [block])
+        self.assertEqual(blocks.await_args.args[1:], (reply.conversation_id, (file_id,)))
+
     async def test_model_router_dispatch_reaches_the_chat_engine(self) -> None:
         credential = _make_credential(CredentialType.model_router)
         user = _make_user()

@@ -1,15 +1,18 @@
-"""Gemini generateContent transport for gateways that serve Gemini on Google's own API only.
+"""Gemini generateContent transport for hosts that serve Gemini on Google's own API only.
 
-OpenCode Go answers 400 `ModelProtocolUnsupported` for Gemini on Chat Completions, Responses and
-Messages; the model lives at `.../google/v1beta/models/<id>:generateContent`. The request goes
-through the OpenAI client's generic `post`, so the guarded HTTP client, the Heym User-Agent and the
-`x-opencode-session` header apply as they do on every other path.
+Google's Agent Platform takes an API key on this API alone. OpenCode Go answers 400
+`ModelProtocolUnsupported` for Gemini on Chat Completions, Responses and Messages; the model lives
+at `.../google/v1beta/models/<id>:generateContent`. The request goes through the OpenAI client's
+generic `post`, so the guarded HTTP client, the Heym User-Agent and the `x-opencode-session` header
+apply as they do on every other path.
 """
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
+import logging
 import mimetypes
 import re
 import uuid
@@ -17,7 +20,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+from openai import APIStatusError
 
+from app.services.google_endpoint import (
+    agent_platform_model_url,
+    agent_platform_thinking_level,
+    is_agent_platform_base_url,
+)
+from app.services.image_input import load_image_bytes
 from app.services.json_output import json_instruction, unwrap_json_fence
 from app.services.llm_transport import (
     ModelProtocolError,
@@ -27,6 +37,8 @@ from app.services.llm_transport import (
     TurnResult,
     is_protocol_unsupported,
 )
+
+logger = logging.getLogger(__name__)
 
 # The gateway path for Google's API; the credential's own base URL points at /v1.
 GOOGLE_PATH = "/inference/go/google/v1beta/models"
@@ -108,6 +120,30 @@ def _image_part(image: str) -> dict[str, Any]:
     return {"fileData": {"mimeType": mime, "fileUri": image}}
 
 
+def _inline_linked_images(contents: list[dict[str, Any]]) -> None:
+    """Put linked images into the request, because Google does not fetch every public address.
+
+    It refuses a page whose robots.txt keeps crawlers out. What cannot be loaded here stays a
+    link, so Google says what is wrong with it.
+    """
+    for content in contents:
+        for part in content.get("parts") or []:
+            uri = str((part.get("fileData") or {}).get("fileUri") or "")
+            if not uri.startswith(("http://", "https://")):
+                continue
+            try:
+                data, mime_type = load_image_bytes(uri, subject="Image input")
+            except Exception as exc:
+                logger.info("Leaving a linked image to Google: %s", type(exc).__name__)
+                continue
+            if mime_type.startswith("image/"):
+                del part["fileData"]
+                part["inlineData"] = {
+                    "mimeType": mime_type,
+                    "data": base64.b64encode(data).decode("ascii"),
+                }
+
+
 def _redact_images(contents: list[dict[str, Any]]) -> list[dict[str, Any]]:
     redacted = copy.deepcopy(contents)
     for content in redacted:
@@ -125,6 +161,21 @@ def _response_object(output: str) -> dict[str, Any]:
     except (json.JSONDecodeError, TypeError):
         parsed = None
     return parsed if isinstance(parsed, dict) else {"result": output}
+
+
+def _in_googles_words(exc: APIStatusError) -> APIStatusError:
+    """The same error with Google's message as its text, not the whole error body.
+
+    The message is what helps: which IP address a key refused, which API it may not call, or which
+    quota ran out. The body stays on the error for code that reads it.
+    """
+    body = exc.body if isinstance(exc.body, dict) else {}
+    message = body.get("message")
+    if not isinstance(message, str) or not message.strip():
+        return exc
+    return type(exc)(
+        f"Error code: {exc.status_code} - {message.strip()}", response=exc.response, body=exc.body
+    )
 
 
 def without_thought_signatures(contents: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -150,6 +201,9 @@ class GeminiTransport:
 
     name = "generateContent"
     carries_response_format = False
+
+    def __init__(self, *, agent_platform: bool = False) -> None:
+        self.agent_platform = agent_platform
 
     def new_history(self) -> GeminiHistory:
         return GeminiHistory()
@@ -219,10 +273,29 @@ class GeminiTransport:
             body["generationConfig"] = generation
         if opts.extra_body is not None:
             body.update(copy.deepcopy(opts.extra_body))
+        if self.agent_platform:
+            self._set_thinking(body, model, opts)
         return body
 
     @staticmethod
+    def _set_thinking(body: dict[str, Any], model: str, opts: RequestOpts) -> None:
+        """Turn the reasoning effort into Google's thinking level, unless extra params set one.
+
+        `disable_reasoning` is Heym's own hint, which Google refuses as an unknown field. These
+        models always think, so it asks for the lowest level.
+        """
+        quick = body.pop("disable_reasoning", None)
+        level = agent_platform_thinking_level(
+            model, opts.reasoning_effort or ("none" if quick else None)
+        )
+        generation = body.get("generationConfig") or {}
+        if level and isinstance(generation, dict) and "thinkingConfig" not in generation:
+            body["generationConfig"] = {**generation, "thinkingConfig": {"thinkingLevel": level}}
+
+    @staticmethod
     def _endpoint(client: Any, model: str) -> str:
+        if is_agent_platform_base_url(client.base_url):
+            return agent_platform_model_url(client.base_url, model)
         base = httpx.URL(str(client.base_url))
         return f"{base.scheme}://{base.netloc.decode()}{GOOGLE_PATH}/{model}:generateContent"
 
@@ -235,6 +308,9 @@ class GeminiTransport:
         tools: list[dict[str, Any]] | None,
         opts: RequestOpts,
     ) -> TurnResult:
+        self.agent_platform = is_agent_platform_base_url(client.base_url)
+        if self.agent_platform:
+            _inline_linked_images(history.contents)
         body = self.build_kwargs(model=model, history=history, tools=tools, opts=opts)
         try:
             response = client.post(self._endpoint(client, model), cast_to=httpx.Response, body=body)
@@ -244,6 +320,8 @@ class GeminiTransport:
                     f"The gateway does not serve {model} over Google's generateContent API. "
                     f"Pick a model it serves over Chat Completions or the Responses API."
                 ) from exc
+            if isinstance(exc, APIStatusError) and self.agent_platform:
+                raise _in_googles_words(exc) from exc
             raise
         turn = self.to_turn(response.json())
         if json_instruction(opts.response_format):
