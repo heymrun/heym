@@ -224,8 +224,9 @@ def tool_schemas(
         inspect["parameters"]["properties"]["question"] = {
             "type": "string",
             "description": (
-                "Images only: what to find out by looking at the picture itself, when its text "
-                "alone cannot answer (what it shows, colours, layout, a chart's shape)."
+                "Images only, and only when the user's message asks about something the image's "
+                "text cannot tell: colours, layout, a chart's shape. It costs another model "
+                "request. Leave it out otherwise: a picture without text is looked at anyway."
             ),
         }
     return schemas

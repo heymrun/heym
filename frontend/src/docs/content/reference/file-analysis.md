@@ -65,7 +65,7 @@ When Chat builds a workflow around a file, it inspects the real file first, so s
 
 ### Looking at pictures
 
-Chat reads an image with OCR first, which is enough for a screenshot or a scanned page. When OCR finds no text, as in a photo, or when your question is about colours, layout, a chart's shape or what is in the picture, Chat sends the picture to the model you picked for the chat and answers from what it sees. The step then shows **looked at by** and the model's name.
+Chat reads an image with OCR first and answers from its text, which is enough for a screenshot or a scanned page. When OCR finds no text, as in a photo, or when you ask about something text cannot tell, such as colours, layout or a chart's shape, Chat sends the picture to the model you picked for the chat and answers from what it sees. The step then shows **looked at by** and the model's name.
 
 Only the model you picked is asked. When it does not support images, Chat says so and answers from the OCR text if there is any. Heym sends a copy of at most 2048 pixels on the longer side, and Traces keep the question and the answer, not the picture.
 

@@ -48,6 +48,10 @@ from app.services.picture_maker import (
 
 GENERATE_IMAGE_TOOL = "generate_image"
 ANSWERED_IN_WORDS = "answered_in_words"
+TEXT_IS_ENOUGH = (
+    "Answer from this text. Call inspect_file again with a `question` only when the user's message "
+    "asks about colours, layout, a chart's shape or something else that text cannot tell."
+)
 MAX_SOURCE_PICTURES = 8
 # Each one is paid for; more needs another message from the user.
 MAX_PICTURES_PER_REPLY = 10
@@ -155,6 +159,7 @@ class ChatPictures:
             return
         question = str(args.get("question") or "")
         if not question.strip() and ocr_found_text(summary):
+            result["next"] = TEXT_IS_ENOUGH
             return
         summary.pop("suggestion", None)
         if picture is None:
@@ -184,7 +189,8 @@ class ChatPictures:
             "seen_by": seen.model,
             "answer": seen.text,
             "next": (
-                "Answer from this. For another detail call inspect_file again with a `question`."
+                "Answer from this. Ask again with a `question` only for a detail the user wants "
+                "and this leaves out."
             ),
         }
 

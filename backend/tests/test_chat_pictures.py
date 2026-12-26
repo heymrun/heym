@@ -150,6 +150,7 @@ class LookTests(ChatPicturesTestCase):
         )
         self.create.assert_not_called()
         self.assertNotIn("picture", result)
+        self.assertIn("Answer from this text", result["next"])
 
     async def test_a_question_about_the_picture_is_asked_although_there_is_text(self) -> None:
         chat = self._tools("The purple one.")
@@ -442,6 +443,7 @@ class OtherSurfacesTests(unittest.TestCase):
         chat = instructions.chat_file_instructions()
         self.assertIn("generate_image", chat)
         self.assertIn("does not support creating images", chat)
+        self.assertIn("When there is text, answer from it", chat)
         self.assertIn("never say that you cannot see images", chat)
         for text in (
             instructions.agent_file_instructions(),

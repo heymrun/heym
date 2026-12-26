@@ -37,9 +37,11 @@ colours, layout or a chart's shape."""
 
 _CHAT_IMAGE_RULE = """- Images (png, jpg, gif, webp): `inspect_file` gives the size and the text read with OCR. \
 When there is no text to read, you look at the picture itself and `picture.answer` says what it \
-shows. When the question is about something OCR cannot see, such as colours, layout, a chart's \
-shape or who and what is in a photo, pass it as `question`: the picture is then looked at as \
-well. Open an attached image before you answer about it, and never say that you cannot see images."""
+shows. When there is text, answer from it, also when the user only asks what the image is or what \
+it says. Pass a `question`, which looks at the picture as well, only when the user's own message \
+asks about colours, layout, a chart's shape or something else that text cannot tell, never to \
+check the text or to add details nobody asked for. Open an attached image before you answer about \
+it, and never say that you cannot see images."""
 
 _IMAGE_TOOLS = """ In `run_python`, `heym_ocr.image_to_text(data).text` \
 reads an image again and Pillow opens it. In a workflow, the Converter node's `imageToText` \
