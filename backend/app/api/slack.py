@@ -40,6 +40,7 @@ from app.services.pending_execution import (
     persist_pending_execution,
 )
 from app.services.slack_event_claims import claim_slack_event
+from app.services.slack_mention_channels import MentionedChannel
 from app.services.trigger_webhook_lookup import RequestVerifier, find_trigger_workflow
 
 logger = logging.getLogger("slack_webhook")
@@ -135,7 +136,8 @@ def _event_matches(node_data: dict[str, Any], body: dict[str, Any]) -> bool:
     `all` (the default, and what older nodes have) starts on every event. The other scopes
     start on a person's message: `messages` anywhere the bot hears, `directMessages` in a
     DM with the bot, `mentions` when the bot is mentioned, `channel` in `slackEventChannel`.
-    `slackEventFilesOnly` also requires the message to carry files.
+    `slackEventFilesOnly` also requires the message to carry files. `MentionedChannel` checks
+    the channel filter of `mentions`, which can need a call to Slack.
     """
     event = body.get("event")
     if node_data.get("slackEventFilesOnly") and not (
@@ -493,8 +495,12 @@ async def slack_webhook(node_id: str, request: Request) -> dict[str, Any]:
         async with async_session_maker() as db:
             if await _is_bot_credential(db, credential_id):
                 return {"ok": True}
-    if trigger_node and not _event_matches(trigger_node.get("data") or {}, body):
-        return {"ok": True}
+    if trigger_node:
+        node_data = trigger_node.get("data") or {}
+        if not _event_matches(node_data, body):
+            return {"ok": True}
+        if not await MentionedChannel(credential_id, body).allowed_by(node_data):
+            return {"ok": True}
 
     # Build safe headers (strip sensitive ones)
     safe_headers = {k: v for k, v in request.headers.items() if k.lower() not in _SENSITIVE_HEADERS}
@@ -543,8 +549,9 @@ async def slack_events(credential_id: str, request: Request) -> dict[str, Any]:
 
     safe_headers = {k: v for k, v in request.headers.items() if k.lower() not in _SENSITIVE_HEADERS}
     started = 0
+    channel = MentionedChannel(credential_id, body)
     for workflow, node_id, node_data in targets:
-        if _event_matches(node_data, body):
+        if _event_matches(node_data, body) and await channel.allowed_by(node_data):
             spawn_background_task(
                 _execute_workflow_background(workflow, node_id, body, safe_headers)
             )

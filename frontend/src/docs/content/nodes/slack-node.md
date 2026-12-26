@@ -39,6 +39,9 @@ The **Slack** node posts to Slack and can wait for a person's answer there. With
 | `slackUser` | expression | The person for **Send DM** and **Find person** |
 | `message` | expression | Message text in Slack formatting. Supports [expressions](../reference/expression-dsl.md). With a Webhook credential a blank message fails the node, as it does for the Bot operations that need a message. |
 | `slackThreadTs` | expression | The thread to post in, such as `$announce.threadTs` |
+| `slackSendAs` | boolean | **Send as**: posts with the name and logo below instead of the app's own. See [Send as](#send-as). |
+| `slackSenderName` | expression | **Send as:** the name shown on the message. Empty keeps the app's name. |
+| `slackSenderIcon` | expression | **Send as:** the logo, a public image address or an emoji such as `:robot_face:`. Empty keeps the app's logo. |
 | `slackMessageTs` | expression | The message to update, react to or delete, such as `$announce.ts` |
 | `slackButtons` | list | Up to five `{label, value, style}` buttons |
 | `slackFormTitle`, `slackSubmitLabel`, `slackFormFields` | text, list | The form's title, submit button and fields (`text`, `multiline`, `number`, `email`, `date`, `select`) |
@@ -71,6 +74,14 @@ Approvals, buttons and forms pause the run, and every answer continues it on the
 | `values.<field>` | Each form field by its output key (forms) |
 
 Branch on the answer with a [Condition](./condition-node.md) or [Switch](./switch-node.md) node, for example `$approval.approval == "approved"`.
+
+## Send as
+
+Check **Send as** to post with another name and logo than the Slack app's, for example one bot that writes as *Support Desk* in one workflow and as *Release Notes* in another. It works for **Send channel message**, **Send DM**, **Reply in thread** and **Post final outcome** with a Slack Bot credential. Name and logo are both optional, and both take [expressions](../reference/expression-dsl.md).
+
+The logo is an image address Slack can open from the internet, or an emoji. Anything else fails the step before it posts.
+
+The app needs the `chat:write.customize` scope. The manifest includes it; an app created from an older manifest must add it under **OAuth & Permissions** and be reinstalled to the workspace. If messages still show the app's own name, check this scope first.
 
 ## Setup
 

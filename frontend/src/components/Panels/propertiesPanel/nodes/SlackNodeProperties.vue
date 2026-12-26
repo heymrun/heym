@@ -12,6 +12,8 @@ import SlackButtonsEditor from "./SlackButtonsEditor.vue";
 import SlackFormFieldsEditor from "./SlackFormFieldsEditor.vue";
 import {
   SLACK_DEFAULT_OPERATION,
+  SLACK_SENDER_FIELDS,
+  SLACK_SEND_AS_OPERATIONS,
   SLACK_WAITING_OPERATIONS,
   slackFieldsFor,
   slackInteractionsPath,
@@ -48,11 +50,14 @@ const isBot = computed((): boolean => {
 const operation = computed(
   (): string => String(selectedNode.value?.data.slackOperation || SLACK_DEFAULT_OPERATION),
 );
-const fields = computed((): SlackFieldSpec[] =>
-  isBot.value
-    ? slackFieldsFor(operation.value)
-    : [{ key: "message", label: "Message", placeholder: exampleRef.value, rows: 3 }],
-);
+const canSendAs = computed((): boolean => isBot.value && SLACK_SEND_AS_OPERATIONS.has(operation.value));
+const fields = computed((): SlackFieldSpec[] => {
+  if (!isBot.value) {
+    return [{ key: "message", label: "Message", placeholder: exampleRef.value, rows: 3 }];
+  }
+  const sender = canSendAs.value && selectedNode.value?.data.slackSendAs ? SLACK_SENDER_FIELDS : [];
+  return [...slackFieldsFor(operation.value), ...sender];
+});
 const waits = computed((): boolean => isBot.value && SLACK_WAITING_OPERATIONS.has(operation.value));
 const interactivityUrl = computed((): string =>
   credentialId.value ? `${window.location.origin}${slackInteractionsPath(credentialId.value)}` : "",
@@ -148,6 +153,27 @@ function navigate(direction: "prev" | "next"): void {
       >
         {{ field.hint }}
       </p>
+      <!-- The message is the last field of every operation that has Send as. -->
+      <div
+        v-if="canSendAs && field.key === 'message'"
+        class="space-y-1 pt-2"
+      >
+        <label class="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            :checked="!!selectedNode.data.slackSendAs"
+            @change="updateNodeData('slackSendAs', ($event.target as HTMLInputElement).checked)"
+          >
+          <span>Send as</span>
+        </label>
+        <p class="text-xs text-muted-foreground">
+          Posts with another name and logo.
+          <template v-if="selectedNode.data.slackSendAs">
+            Needs the <code>chat:write.customize</code> scope: an app without it must add the scope and be
+            reinstalled to the workspace.
+          </template>
+        </p>
+      </div>
     </div>
 
     <template v-if="isBot">

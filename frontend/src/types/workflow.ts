@@ -555,6 +555,10 @@ export interface NodeData {
   slackThreadTs?: string;
   slackMessageTs?: string;
   slackBroadcast?: boolean;
+  /** slack: post with another name and logo (an image address or an emoji) than the app's. */
+  slackSendAs?: boolean;
+  slackSenderName?: string;
+  slackSenderIcon?: string;
   slackButtons?: SlackButton[];
   slackFormTitle?: string;
   slackSubmitLabel?: string;
@@ -582,6 +586,8 @@ export interface NodeData {
   /** slackTrigger: which events start a run (default all) and the channel for `channel`. */
   slackEventScope?: string;
   slackEventChannel?: string;
+  /** slackTrigger: the only channels `mentions` starts in, comma separated; empty means all. */
+  slackMentionChannels?: string;
   /** slackTrigger: only messages that carry files start a run. */
   slackEventFilesOnly?: boolean;
   duration?: number;

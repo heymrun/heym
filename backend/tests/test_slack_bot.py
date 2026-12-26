@@ -246,6 +246,97 @@ class TestPostingOperations(unittest.TestCase):
                 slack.call_slack("xoxb", "conversations.open", {"users": "U1"})
 
 
+class TestSendAs(unittest.TestCase):
+    SENDER = {
+        "slackSendAs": True,
+        "slackSenderName": "$team Desk",
+        "slackSenderIcon": "https://example.com/logo.png",
+    }
+    OPERATIONS = {
+        "sendMessage": {"slackChannel": "C0123456"},
+        "sendDirectMessage": {"slackUser": "U0ALICE12"},
+        "replyInThread": {"slackChannel": "C0123456", "slackThreadTs": "1.1"},
+        "postOutcome": {"slackChannel": "C0123456"},
+    }
+
+    def _payload(self, operation: str, **data: object) -> dict:
+        """What chat.postMessage receives for one operation."""
+
+        def fake(_token: str, method: str, payload: dict | None = None, *, read: bool = False):
+            if method == "conversations.open":
+                return {"ok": True, "channel": {"id": "D0ALICE12"}}
+            posted.append(payload or {})
+            return _posted()
+
+        posted: list[dict] = []
+        node = {"slackOperation": operation, "message": "Hi", **self.OPERATIONS[operation], **data}
+        with patch.object(slack, "call_slack", side_effect=fake):
+            run_bot_operation(_ctx(node, {"$team": "Sales"}), "cred", CONFIG)
+        self.assertEqual(len(posted), 1)
+        return posted[0]
+
+    def test_every_message_operation_posts_with_the_name_and_logo(self) -> None:
+        for operation in self.OPERATIONS:
+            with self.subTest(operation=operation):
+                payload = self._payload(operation, **self.SENDER)
+                self.assertEqual(payload["username"], "Sales Desk")
+                self.assertEqual(payload["icon_url"], "https://example.com/logo.png")
+                self.assertNotIn("icon_emoji", payload)
+
+    def test_without_the_checkbox_the_message_stays_the_apps_own(self) -> None:
+        for operation in self.OPERATIONS:
+            with self.subTest(operation=operation):
+                plain = self._payload(operation)
+                self.assertEqual(
+                    self._payload(operation, **{**self.SENDER, "slackSendAs": False}), plain
+                )
+                self.assertFalse({"username", "icon_url", "icon_emoji"} & plain.keys())
+
+    def test_name_and_logo_are_each_optional(self) -> None:
+        name_only = self._payload("sendMessage", slackSendAs=True, slackSenderName="Desk")
+        self.assertEqual(name_only["username"], "Desk")
+        self.assertFalse({"icon_url", "icon_emoji"} & name_only.keys())
+        logo_only = self._payload("sendMessage", slackSendAs=True, slackSenderIcon=":robot_face:")
+        self.assertEqual(logo_only["icon_emoji"], ":robot_face:")
+        self.assertNotIn("username", logo_only)
+        blank = self._payload(
+            "sendMessage", slackSendAs=True, slackSenderName=" ", slackSenderIcon=""
+        )
+        self.assertEqual(blank, self._payload("sendMessage"))
+
+    def test_the_logo_is_an_address_or_an_emoji(self) -> None:
+        self.assertEqual(slack.message_icon("robot_face"), {"icon_emoji": ":robot_face:"})
+        self.assertEqual(
+            slack.message_icon(" :wave::skin-tone-3: "), {"icon_emoji": ":wave::skin-tone-3:"}
+        )
+        for value in (
+            "logo.png",
+            "ftp://example.com/a.png",
+            "two words",
+            "data:image/png;base64,A",
+        ):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "Send as logo"):
+                slack.message_icon(value)
+
+    def test_a_wrong_logo_fails_before_anything_is_posted(self) -> None:
+        with patch.object(slack, "call_slack", return_value=_posted()) as call:
+            with self.assertRaisesRegex(ValueError, "Send as logo"):
+                run_bot_operation(
+                    _ctx(
+                        {
+                            "slackOperation": "sendMessage",
+                            "slackChannel": "C0123456",
+                            "message": "Hi",
+                            "slackSendAs": True,
+                            "slackSenderIcon": "logo.png",
+                        }
+                    ),
+                    "cred",
+                    CONFIG,
+                )
+        call.assert_not_called()
+
+
 class TestWaitingOperations(unittest.TestCase):
     def test_request_approval_pauses_with_a_key_on_every_button(self) -> None:
         with patch.object(slack, "call_slack", return_value=_posted()) as call:

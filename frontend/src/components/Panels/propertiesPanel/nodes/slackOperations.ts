@@ -13,7 +13,9 @@ export type SlackFieldKey =
   | "slackLimit"
   | "slackAllowedUsers"
   | "slackFile"
-  | "slackUploadFile";
+  | "slackUploadFile"
+  | "slackSenderName"
+  | "slackSenderIcon";
 
 /** One expression field of a Slack operation, in the order the panel shows it. */
 export interface SlackFieldSpec {
@@ -29,6 +31,14 @@ export const SLACK_WAITING_OPERATIONS: ReadonlySet<string> = new Set([
   "requestApproval",
   "sendButtons",
   "sendForm",
+]);
+
+/** Operations that post an ordinary message, which can carry another name and logo. */
+export const SLACK_SEND_AS_OPERATIONS: ReadonlySet<string> = new Set([
+  "sendMessage",
+  "sendDirectMessage",
+  "replyInThread",
+  "postOutcome",
 ]);
 
 export const slackOperationGroups: OperationOptionGroup[] = [
@@ -111,6 +121,21 @@ const ALLOWED: SlackFieldSpec = {
   placeholder: "Anyone in the channel",
   hint: "Optional. Comma separated user ids or emails.",
 };
+
+/** What "Send as" opens; a field left empty keeps the app's own. */
+export const SLACK_SENDER_FIELDS: readonly SlackFieldSpec[] = [
+  {
+    key: "slackSenderName",
+    label: "Name (optional)",
+    placeholder: "Support Desk",
+  },
+  {
+    key: "slackSenderIcon",
+    label: "Logo (optional)",
+    placeholder: "https://example.com/logo.png or :robot_face:",
+    hint: "A public image address or an emoji.",
+  },
+];
 
 /** The expression fields an operation needs, in panel order. */
 export function slackFieldsFor(operation: string): SlackFieldSpec[] {

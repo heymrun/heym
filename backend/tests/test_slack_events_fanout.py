@@ -14,6 +14,9 @@ from starlette.datastructures import Headers
 from starlette.requests import Request
 
 from app.api import slack as slack_api
+from app.services import slack_mention_channels
+from app.services.slack_mention_channels import MentionedChannel, mention_channels
+from app.services.slack_service import SlackApiError, SlackBotConfig
 
 SECRET = "signing-secret"
 CREDENTIAL = str(uuid.uuid4())
@@ -63,6 +66,7 @@ CHANNEL_MESSAGE = {
     "text": "x",
 }
 MENTION = {"type": "app_mention", "channel": "C01", "user": "U1", "text": "<@B1> help"}
+SUPPORT_MENTION = {**MENTION, "channel": "C0SUPPORT1"}
 
 
 class EventScopeTests(unittest.TestCase):
@@ -224,6 +228,108 @@ class EventsEndpointTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as caught:
                 await slack_api.slack_events(CREDENTIAL, _request(_event(DM)))
         self.assertEqual(caught.exception.status_code, 400)
+
+    async def test_a_mention_starts_only_the_workflows_that_listen_in_its_channel(self) -> None:
+        support = _workflow(
+            _trigger(
+                "support", slackEventScope="mentions", slackMentionChannels="C0OTHER123, C0SUPPORT1"
+            )
+        )
+        sales = _workflow(
+            _trigger("sales", slackEventScope="mentions", slackMentionChannels="C0OTHER123")
+        )
+        anywhere = _workflow(_trigger("anywhere", slackEventScope="mentions"))
+        targets = [
+            (workflow, workflow.nodes[0]["id"], workflow.nodes[0]["data"])
+            for workflow in (support, sales, anywhere)
+        ]
+        secret, listening, bot, background = self._patches(targets)
+        with secret, listening, bot, background as run:
+            await slack_api.slack_events(CREDENTIAL, _request(_event(SUPPORT_MENTION)))
+
+        self.assertEqual([call.args[1] for call in run.call_args_list], ["support", "anywhere"])
+
+    async def test_the_workflows_own_webhook_url_has_the_same_channel_filter(self) -> None:
+        for channels, runs in (("C0SUPPORT1", 1), ("C0OTHER123", 0), ("", 1)):
+            with self.subTest(channels=channels):
+                workflow = _workflow(
+                    _trigger("own", slackEventScope="mentions", slackMentionChannels=channels)
+                )
+                secret, _, bot, background = self._patches([])
+                found = patch.object(
+                    slack_api, "_find_workflow_by_node_id", AsyncMock(return_value=workflow)
+                )
+                with secret, bot, found, background as run:
+                    response = await slack_api.slack_webhook(
+                        "own", _request(_event(SUPPORT_MENTION))
+                    )
+                self.assertEqual(response, {"ok": True})
+                self.assertEqual(run.call_count, runs)
+
+
+class MentionChannelTests(unittest.IsolatedAsyncioTestCase):
+    def _slack(self, answer: object, *, bot: bool = True) -> tuple:
+        config = SlackBotConfig(bot_token="xoxb-test", signing_secret=SECRET) if bot else None
+        side_effect = answer if isinstance(answer, Exception) else None
+        return (
+            patch.object(slack_mention_channels, "bot_credential", AsyncMock(return_value=config)),
+            patch.object(
+                slack_mention_channels.slack,
+                "call_slack",
+                return_value=answer,
+                side_effect=side_effect,
+            ),
+        )
+
+    async def _allows(self, channels: object, **data: object) -> bool:
+        node_data = {"slackEventScope": "mentions", "slackMentionChannels": channels, **data}
+        return await MentionedChannel(CREDENTIAL, {"event": SUPPORT_MENTION}).allowed_by(node_data)
+
+    def test_the_list_takes_commas_spaces_lines_and_lists(self) -> None:
+        for raw in ("C1, #ops", "C1,#ops,", " C1\n#ops ", ["C1", " #ops", "", None]):
+            with self.subTest(raw=raw):
+                self.assertEqual(mention_channels({"slackMentionChannels": raw}), ["C1", "#ops"])
+        for raw in (None, "", " , ", []):
+            with self.subTest(raw=raw):
+                self.assertEqual(mention_channels({"slackMentionChannels": raw}), [])
+
+    async def test_ids_are_compared_without_asking_slack(self) -> None:
+        credential, call = self._slack({})
+        with credential, call as asked:
+            self.assertTrue(await self._allows("C0OTHER123, C0SUPPORT1"))
+            self.assertFalse(await self._allows("C0OTHER123"))
+            self.assertTrue(await self._allows(""))
+        asked.assert_not_called()
+
+    async def test_names_are_looked_up_once_for_all_triggers(self) -> None:
+        credential, call = self._slack({"ok": True, "channel": {"name": "support"}})
+        channel = MentionedChannel(CREDENTIAL, {"event": SUPPORT_MENTION})
+        with credential, call as asked:
+            allowed = [
+                await channel.allowed_by(
+                    {"slackEventScope": "mentions", "slackMentionChannels": channels}
+                )
+                for channels in ("#support, #sales", "Support", "#sales", "#support-de", "#")
+            ]
+        self.assertEqual(allowed, [True, True, False, False, False])
+        asked.assert_called_once_with(
+            "xoxb-test", "conversations.info", {"channel": "C0SUPPORT1"}, read=True
+        )
+
+    async def test_a_name_that_cannot_be_looked_up_starts_nothing(self) -> None:
+        for answer, bot in ((SlackApiError("missing_scope"), True), ({}, True), ({}, False)):
+            with self.subTest(answer=answer, bot=bot):
+                credential, call = self._slack(answer, bot=bot)
+                with credential, call:
+                    self.assertFalse(await self._allows("#support"))
+                    self.assertTrue(await self._allows("#support, C0SUPPORT1"))
+
+    async def test_a_filter_left_from_another_scope_changes_nothing(self) -> None:
+        for scope in ("all", "messages", "channel", None):
+            with self.subTest(scope=scope):
+                self.assertTrue(await self._allows("C0OTHER123", slackEventScope=scope))
+        # `slackEventChannel` belongs to the `channel` scope and never limited mentions.
+        self.assertTrue(await self._allows("", slackEventChannel="C0OTHER123"))
 
 
 if __name__ == "__main__":

@@ -60,6 +60,15 @@ def _required(ctx: NodeExecutionContext, key: str, label: str) -> str:
     return value
 
 
+def _sender(ctx: NodeExecutionContext) -> dict[str, str]:
+    """The name and logo a message shows instead of the app's own, when Send as is on."""
+    if not ctx.node_data.get("slackSendAs"):
+        return {}
+    name = _text(ctx, "slackSenderName").strip()
+    icon = _text(ctx, "slackSenderIcon").strip()
+    return {**({"username": name} if name else {}), **(slack.message_icon(icon) if icon else {})}
+
+
 def _allowed_users(ctx: NodeExecutionContext, token: str) -> list[str]:
     """Slack user ids allowed to answer; empty only when the field itself is empty."""
     raw = ctx.node_data.get("slackAllowedUsers")
@@ -217,12 +226,15 @@ def run_bot_operation(ctx: NodeExecutionContext, credential_id: str, config: dic
             channel,
             _required(ctx, "message", "message"),
             thread_ts=_text(ctx, "slackThreadTs").strip(),
+            **_sender(ctx),
         )
     if operation == "sendDirectMessage":
         user_id = slack.resolve_user_id(token, _required(ctx, "slackUser", "person"))
         channel = slack.open_direct_message(token, user_id)
         return {
-            **slack.post_message(token, channel, _required(ctx, "message", "message")),
+            **slack.post_message(
+                token, channel, _required(ctx, "message", "message"), **_sender(ctx)
+            ),
             "user": user_id,
         }
     if operation == "replyInThread":
@@ -230,7 +242,12 @@ def run_bot_operation(ctx: NodeExecutionContext, credential_id: str, config: dic
         thread_ts = _required(ctx, "slackThreadTs", "thread timestamp")
         extra = {"reply_broadcast": True} if ctx.node_data.get("slackBroadcast") else {}
         return slack.post_message(
-            token, channel, _required(ctx, "message", "message"), thread_ts=thread_ts, **extra
+            token,
+            channel,
+            _required(ctx, "message", "message"),
+            thread_ts=thread_ts,
+            **extra,
+            **_sender(ctx),
         )
     if operation == "postOutcome":
         channel = slack.resolve_target(token, _required(ctx, "slackChannel", "channel"))
@@ -245,6 +262,7 @@ def run_bot_operation(ctx: NodeExecutionContext, credential_id: str, config: dic
             fallback,
             thread_ts=_text(ctx, "slackThreadTs").strip(),
             attachments=[slack.outcome_attachment(status, title, message)],
+            **_sender(ctx),
         )
         return {**posted, "status": status}
     if operation == "getMessages":

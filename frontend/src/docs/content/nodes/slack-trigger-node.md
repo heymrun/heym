@@ -17,11 +17,20 @@ The **Slack Trigger** node is a zero-input entry point that receives Slack Event
 | `credentialId` | UUID | `slack_trigger` credential, or a `slack_bot` credential with a signing secret |
 | `slackEventScope` | string | What starts a run: `all` (default, every event), `messages` (a person's message in a channel or DM), `directMessages` (DMs to the bot), `mentions` (the bot is mentioned), `channel` (messages in one channel) |
 | `slackEventChannel` | string | Channel ID for the `channel` scope, e.g. `C0123ABCD` |
+| `slackMentionChannels` | string | **Channels** for the `mentions` scope: comma separated channel IDs or names, e.g. `C0123ABCD, #support`. A mention in any other channel starts nothing. Empty means every channel the bot is in. |
 | `slackEventFilesOnly` | boolean | **Only messages with files**: a run starts only when the message carries files. Follow the trigger with a [Slack](./slack-node.md) node's **Download files** to save them to Heym Drive. |
 
 ## One Slack app, many workflows
 
 A Slack app has a single Event Subscriptions Request URL. Use the credential's events URL, `<Heym URL>/api/slack/events/<credential id>`, shown in the node panel and in the Slack Bot credential dialog. Every Slack Trigger that uses the credential hears the app's events, and each starts only for its own scope: one workflow can answer DMs while another watches `#support`. The node's own webhook URL still works when only that workflow should hear the app.
+
+## Mentions in chosen channels
+
+With **Mentions of the bot**, fill in **Channels** to limit where a mention starts a run. With a Slack Bot credential, **Add a channel** lists the workspace's channels and adds the one you pick by its ID; you can also type IDs or names, separated by commas.
+
+An ID keeps working when somebody renames the channel. A name is compared with the channel's current name, which Heym asks Slack for with the bot token (`channels:read`, and `groups:read` for private channels). A Slack Trigger credential has no bot token, so use IDs with it. When a name cannot be looked up, the mention starts nothing.
+
+Slack sends mentions only from channels the bot is in, so invite it to each channel first.
 
 ## Direct messages
 

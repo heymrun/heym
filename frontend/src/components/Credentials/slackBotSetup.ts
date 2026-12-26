@@ -4,6 +4,7 @@ export const SLACK_BOT_SCOPES: readonly string[] = [
   "channels:history",
   "channels:read",
   "chat:write",
+  "chat:write.customize",
   "chat:write.public",
   "files:read",
   "files:write",
