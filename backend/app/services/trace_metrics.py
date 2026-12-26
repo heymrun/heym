@@ -13,8 +13,9 @@ from decimal import Decimal
 
 from sqlalchemy import ColumnElement, Float, Select, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from app.db.models import Credential, LLMTrace, Workflow
+from app.db.models import Credential, CredentialType, LLMTrace, Workflow
 from app.services.json_text_search import json_text_ilike
 from app.services.llm_pricing import resolve_costs_for_user
 
@@ -215,6 +216,19 @@ def apply_trace_search(stmt: Select, search: str | None) -> Select:
     )
 
 
+def no_model_picked_clause() -> ColumnElement[bool]:
+    """Match requests that stopped before their Model Router picked a model.
+
+    A routed request is traced under the credential that served it, and the decision call
+    under the decision credential. A trace that names the router itself therefore reached no
+    model: its ``model`` is only the placeholder from the node or chat, whatever that says.
+    """
+    # Aliased, because a search joins Credential into the same statement.
+    router = aliased(Credential)
+    routers = select(router.id).where(router.type == CredentialType.model_router)
+    return func.coalesce(LLMTrace.credential_id.in_(routers), False)
+
+
 async def compute_trace_stats(
     db: AsyncSession,
     *,
@@ -263,6 +277,7 @@ async def compute_trace_stats(
             func.coalesce(func.sum(case((speed_eligible, model_wait_ms()), else_=0)), 0).label(
                 "speed_wait_ms"
             ),
+            func.bool_and(no_model_picked_clause()).label("no_model_picked"),
         )
         .where(*filters, LLMTrace.model.is_not(None))
         .group_by(LLMTrace.model, LLMTrace.provider)
@@ -317,10 +332,14 @@ async def compute_trace_stats(
     other_calls = 0
     other_tokens = 0
     other_cost = Decimal("0")
+    other_is_priced = True
     # Models folded into "Other" still need a pricing row; the notice names them.
-    other_unpriced: list[str] = []
+    unpriced_models: list[str] = []
     for idx, (row, (cost, is_priced)) in enumerate(zip(by_model_rows, model_costs, strict=False)):
         cost_value = cost if cost is not None else Decimal("0")
+        needs_price = not is_priced and not row.no_model_picked
+        if needs_price:
+            unpriced_models.append(row.model or "(unknown)")
         if idx < TOP_MODELS:
             by_model.append(
                 TraceModelRow(
@@ -339,8 +358,7 @@ async def compute_trace_stats(
             other_calls += int(row.calls)
             other_tokens += int(row.total_tokens or 0)
             other_cost += cost_value
-            if not is_priced:
-                other_unpriced.append(row.model or "(unknown)")
+            other_is_priced = other_is_priced and not needs_price
     if other_calls > 0:
         by_model.append(
             TraceModelRow(
@@ -349,7 +367,7 @@ async def compute_trace_stats(
                 calls=other_calls,
                 total_tokens=other_tokens,
                 cost_usd=other_cost,
-                is_priced=not other_unpriced,
+                is_priced=other_is_priced,
                 is_other=True,
             )
         )
@@ -383,10 +401,7 @@ async def compute_trace_stats(
             total_tokens=int(kpi_row.total_tokens or 0),
             total_cost_usd=sum((m.cost_usd for m in by_model), Decimal("0")),
             avg_latency_ms=float(kpi_row.avg_elapsed_ms or 0.0),
-            unpriced_models=[
-                *(m.model for m in by_model if not m.is_priced and not m.is_other),
-                *other_unpriced,
-            ],
+            unpriced_models=unpriced_models,
         ),
         by_model=by_model,
         by_time=[
