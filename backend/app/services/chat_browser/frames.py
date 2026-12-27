@@ -71,9 +71,9 @@ class FrameFile:
 
 
 def sweep_stale_frames(now: float | None = None) -> None:
-    """Remove pictures and questions of runs whose process ended before it could."""
+    """Remove pictures, questions and switches of runs whose process ended before it could."""
     cutoff = (now or time.time()) - _STALE_SECONDS
-    kept = [browser_root() / name for name in ("frames", "questions")]
+    kept = [browser_root() / name for name in ("frames", "questions", "switches")]
     for folder in [item for root in kept if root.is_dir() for item in root.iterdir()]:
         try:
             if folder.stat().st_mtime < cutoff:

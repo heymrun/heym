@@ -147,30 +147,48 @@ class BrowserFormField(BaseModel):
     value: str
 
 
-class WaitingBrowserForm(BaseModel):
-    """A filled-in website form a browser of the reader waits with.
-
-    It is answered through the chat it runs in: `POST /api/chats/{conversation_id}/browser/
-    {run_id}/decision`.
-    """
+class WaitingBrowserBase(BaseModel):
+    """A browser of the reader that waits for them, and the chat it works for."""
 
     question_id: uuid.UUID
     conversation_id: uuid.UUID
     conversation_title: str
     run_id: uuid.UUID
     url: str
-    button: str
-    fields: list[BrowserFormField]
     created_at: datetime
     expires_at: datetime
 
 
+class WaitingBrowserItem(WaitingBrowserBase):
+    """`approval`: before it sends a form or presses a button. `input`: for what only the reader has."""
+
+    kind: Literal["approval", "input"]
+
+
+class WaitingBrowserForm(WaitingBrowserBase):
+    """A filled-in website form a browser of the reader waits with.
+
+    It is answered through the chat it runs in: `POST /api/chats/{conversation_id}/browser/
+    {run_id}/decision`.
+    """
+
+    button: str
+    fields: list[BrowserFormField]
+
+
+class WaitingBrowserInput(WaitingBrowserBase):
+    """Something only the reader can enter or do, such as a password. The chat has the fields for it."""
+
+    message: str
+
+
 class ApprovalListResponse(BaseModel):
-    """A page of requests. `total` counts them all, without the browser forms."""
+    """A page of requests. `total` counts them all, without the browsers."""
 
     total: int
     items: list[ApprovalItem]
     browser_forms: list[WaitingBrowserForm] = Field(default_factory=list)
+    browser_inputs: list[WaitingBrowserInput] = Field(default_factory=list)
 
 
 class ApprovalCountResponse(BaseModel):

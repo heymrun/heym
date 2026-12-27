@@ -208,6 +208,7 @@ import type {
   AssistantToolEndEvent,
   AssistantToolStartEvent,
   BrowserDecision,
+  WaitingBrowser,
   ChatLiveEvent,
   Conversation,
   ConversationCreate,
@@ -3465,6 +3466,12 @@ export const portalApi = {
 };
 
 export const hitlApi = {
+  /** The browsers of Chat that wait for the user. */
+  waitingBrowsers: async (): Promise<WaitingBrowser[]> => {
+    const response = await api.get<WaitingBrowser[]>("/hitl/approvals/browsers");
+    return response.data;
+  },
+
   get: async (token: string): Promise<HITLReview> => {
     const response = await api.get<HITLReview>(`/hitl/${token}`);
     return response.data;
@@ -4378,6 +4385,11 @@ export const chatApi = {
   /** Answer a browser that waits for its user. */
   decideBrowserSend: async (id: string, decision: BrowserDecision): Promise<void> => {
     await api.post(`/chats/${id}/browser/${decision.runId}/decision`, decisionBody(decision));
+  },
+
+  /** Let a running browser send forms and press buttons without asking, or ask again. */
+  setBrowserAutoApprove: async (id: string, runId: string, enabled: boolean): Promise<void> => {
+    await api.put(`/chats/${id}/browser/${runId}/auto-approve`, { enabled });
   },
 
   cancelStream: async (id: string): Promise<void> => {

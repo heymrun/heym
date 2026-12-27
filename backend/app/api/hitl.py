@@ -1,5 +1,5 @@
 import uuid
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -15,6 +15,8 @@ from app.models.review_schemas import (
     BrowserFormField,
     ReviewQuestionItem,
     WaitingBrowserForm,
+    WaitingBrowserInput,
+    WaitingBrowserItem,
 )
 from app.models.schemas import (
     HITLDashboardCountsResponse,
@@ -28,6 +30,7 @@ from app.models.schemas import (
     HITLReviewSourcesResponse,
     HITLReviewSourceStep,
 )
+from app.services.chat_browser.approval import InputRequest
 from app.services.dashboard_access import reachable_dashboard_ids
 from app.services.hitl_service import (
     build_default_public_base_url,
@@ -63,11 +66,11 @@ from app.services.review_decisions import (
     store_decision,
 )
 from app.services.review_list import (
-    WaitingForm,
+    WaitingBrowser,
     count_waiting,
     decided_reviews,
     one_review,
-    waiting_forms,
+    waiting_browsers,
     waiting_reviews,
 )
 from app.services.slack_interactions import close_slack_message
@@ -301,19 +304,35 @@ def _sources(raw: list[str]) -> list[HitlWidgetFilter]:
     return sources
 
 
-def _browser_form(form: WaitingForm) -> WaitingBrowserForm:
-    question = form.question
-    return WaitingBrowserForm(
-        question_id=question.question_id,
-        conversation_id=question.conversation_id,
-        conversation_title=form.conversation.name,
-        run_id=question.run_id,
-        url=question.request.url,
-        button=question.request.button,
-        fields=[BrowserFormField.model_validate(field) for field in question.request.fields],
-        created_at=question.asked_at,
-        expires_at=question.expires_at,
-    )
+def _about(browser: WaitingBrowser) -> dict[str, Any]:
+    question = browser.question
+    return {
+        "question_id": question.question_id,
+        "conversation_id": question.conversation_id,
+        "conversation_title": browser.conversation.name,
+        "run_id": question.run_id,
+        "url": question.request.url,
+        "created_at": question.asked_at,
+        "expires_at": question.expires_at,
+    }
+
+
+def _by_question(
+    browsers: list[WaitingBrowser],
+) -> tuple[list[WaitingBrowserForm], list[WaitingBrowserInput]]:
+    """The forms the reader approves, and what only they can enter."""
+    forms: list[WaitingBrowserForm] = []
+    inputs: list[WaitingBrowserInput] = []
+    for browser in browsers:
+        request = browser.question.request
+        if isinstance(request, InputRequest):
+            inputs.append(WaitingBrowserInput(**_about(browser), message=request.message))
+        else:
+            fields = [BrowserFormField.model_validate(field) for field in request.fields]
+            forms.append(
+                WaitingBrowserForm(**_about(browser), button=request.button, fields=fields)
+            )
+    return forms, inputs
 
 
 @router.get("/approvals", response_model=ApprovalListResponse)
@@ -344,15 +363,15 @@ async def list_approvals(
     """What waits for the caller, or what was decided, from every workflow they can answer for.
 
     Waiting requests come with the next deadline first, closed ones latest first. An
-    administrator gets their own list, not the whole instance. Forms the caller's browser runs
-    wait with are in `browser_forms`, unless `source` asks for workflows.
+    administrator gets their own list, not the whole instance. What the caller's browsers wait
+    for is in `browser_forms` and `browser_inputs`, unless `source` asks for workflows.
     """
     sources = _sources(source or [])
     if state == "decided":
         total, reviews = await decided_reviews(
             db, current_user.id, sources=sources, limit=limit, offset=offset
         )
-        forms: list[WaitingForm] = []
+        browsers: list[WaitingBrowser] = []
     else:
         total, reviews = await waiting_reviews(
             db,
@@ -362,11 +381,14 @@ async def list_approvals(
             limit=limit,
             offset=offset,
         )
-        forms = await waiting_forms(db, current_user.id) if not sources and offset == 0 else []
+        whole = not sources and offset == 0
+        browsers = await waiting_browsers(db, current_user.id) if whole else []
+    forms, inputs = _by_question(browsers)
     return ApprovalListResponse(
         total=total,
         items=[ApprovalItem.model_validate(review) for review in reviews],
-        browser_forms=[_browser_form(form) for form in forms],
+        browser_forms=forms,
+        browser_inputs=inputs,
     )
 
 
@@ -375,8 +397,23 @@ async def count_approvals(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ApprovalCountResponse:
-    """How much waits for the caller: the number of the list above, browser forms included."""
+    """How much waits for the caller: the number of the list above, browsers included."""
     return ApprovalCountResponse.model_validate(await count_waiting(db, current_user.id))
+
+
+@router.get("/approvals/browsers", response_model=list[WaitingBrowserItem])
+async def list_waiting_browsers(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[WaitingBrowserItem]:
+    """The caller's browsers that wait for them, for the live activity in the header."""
+    return [
+        WaitingBrowserItem(
+            **_about(browser),
+            kind="input" if isinstance(browser.question.request, InputRequest) else "approval",
+        )
+        for browser in await waiting_browsers(db, current_user.id)
+    ]
 
 
 @router.get("/approvals/{request_id}", response_model=ApprovalItem)

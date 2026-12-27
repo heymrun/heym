@@ -4,8 +4,9 @@ One list for every screen: the approvals page, a review widget, a Space and the 
 all read it, so they cannot disagree. An instance administrator gets the list of the person they
 are, not the whole instance. The review link and a Slack step's key stay out of it.
 
-A browser that waits before it sends a form is not a request of a run. It lives as long as its
-browser does, and only the person who started it may answer, so those stand beside the requests.
+A browser that waits, before it sends a form or for what only its user can enter, is not a request of
+a run. It lives as long as its browser does, and only the person who started it may answer, so those
+stand beside the requests.
 """
 
 from __future__ import annotations
@@ -110,8 +111,8 @@ class ListedReview:
 
 
 @dataclass(frozen=True)
-class WaitingForm:
-    """A filled-in website form a browser waits with."""
+class WaitingBrowser:
+    """A browser that waits for its user, and the chat it works for."""
 
     question: OpenQuestion
     conversation: Place
@@ -390,14 +391,14 @@ async def one_review(
     return found[0] if found else None
 
 
-async def waiting_forms(db: AsyncSession, reader_id: uuid.UUID) -> list[WaitingForm]:
-    """The website forms the reader's own browser runs wait with."""
+async def waiting_browsers(db: AsyncSession, reader_id: uuid.UUID) -> list[WaitingBrowser]:
+    """The reader's own browsers that wait for them."""
     questions = await asyncio.to_thread(open_questions, reader_id)
     chats = await named_places(
         db, reader_id, ((CHAT, str(question.conversation_id)) for question in questions)
     )
     return [
-        WaitingForm(question, chat)
+        WaitingBrowser(question, chat)
         for question in questions
         if (chat := chats.get((CHAT, str(question.conversation_id)))) is not None
     ]
@@ -422,7 +423,7 @@ async def count_waiting(db: AsyncSession, reader_id: uuid.UUID) -> WaitingCount:
             .limit(MAX_COUNTED)
         )
     ).all()
-    forms = await waiting_forms(db, reader_id)
+    browsers = await waiting_browsers(db, reader_id)
     asked = [
         AskedRequest(row.id, row.workflow_id, row.agent_node_id, row.execution_history_id)
         for row in rows
@@ -431,7 +432,7 @@ async def count_waiting(db: AsyncSession, reader_id: uuid.UUID) -> WaitingCount:
         place for found in (await places_of(db, reader_id, asked)).values() for place in found
     ]
     return WaitingCount(
-        total=len(rows) + len(forms),
+        total=len(rows) + len(browsers),
         pages=dict(Counter(place.id for place in places if place.kind == PAGE and place.id)),
         boards=dict(Counter(place.id for place in places if place.kind == BOARD and place.id)),
         workflows=dict(Counter(str(row.workflow_id) for row in rows if row.can_open)),

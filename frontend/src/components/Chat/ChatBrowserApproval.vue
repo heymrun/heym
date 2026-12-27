@@ -40,7 +40,7 @@ const settled = computed(() => {
   const nothing = pressing.value ? "The button was not pressed." : "Nothing was sent.";
   switch (props.question.status) {
     case "approved":
-      return { icon: Check, text: "Approved" };
+      return { icon: Check, text: props.question.auto ? "Approved automatically" : "Approved" };
     case "changed":
       return { icon: PenLine, text: `Changes requested. You will be asked again before ${pressing.value ? "the button is pressed" : "it is sent"}.` };
     case "declined":

@@ -51,6 +51,8 @@ export interface BrowserView {
   steps: BrowserStep[]
   /** The newest question the browser asked its user. */
   question?: BrowserQuestion
+  /** Whether it goes on without asking, and the user who may change that; none where nobody is asked. */
+  autoApprove?: { enabled: boolean; userId: string }
 }
 
 /**
@@ -72,6 +74,8 @@ export interface BrowserQuestion {
   /** `input`: the fields the user fills in; none when they do something outside the page. */
   inputs: { name: string; secret: string }[]
   status: 'waiting' | 'approved' | 'changed' | 'declined' | 'filled' | 'expired'
+  /** Approved by auto-approve, not by a click. */
+  auto: boolean
 }
 
 /** The user's answer; `note` says what to change, `values` is what they typed for each input. */
@@ -83,6 +87,15 @@ export interface BrowserDecision {
   values?: string[]
 }
 
+/** A browser of the user that waits for them: before it sends something, or for their input. */
+export interface WaitingBrowser {
+  question_id: string
+  conversation_id: string
+  conversation_title: string
+  kind: 'approval' | 'input'
+  url: string
+}
+
 /** One action in the browser. A step without an end when the browser closes was stopped. */
 export interface BrowserStep {
   index: number
@@ -92,9 +105,10 @@ export interface BrowserStep {
 }
 
 export type BrowserEvent =
-  | { type: 'browser_frame'; view: Omit<BrowserView, 'steps' | 'question'> }
+  | { type: 'browser_frame'; view: Omit<BrowserView, 'steps' | 'question' | 'autoApprove'> }
   | { type: 'browser_step'; runId: string; step: BrowserStep }
   | { type: 'browser_question'; runId: string; question: BrowserQuestion }
+  | { type: 'browser_auto_approve'; runId: string; autoApprove: { enabled: boolean; userId: string } }
   | { type: 'browser_closed'; runId: string }
 
 /** Live events of a running chat turn; none of them is stored with the message. */

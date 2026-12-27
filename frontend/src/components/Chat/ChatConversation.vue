@@ -71,6 +71,7 @@ import { aiApi, chatApi, getErrorDetail } from "@/services/api";
 import { canRegenerate } from "@/lib/replyVersions";
 import { useBubbleWidths } from "@/composables/useBubbleWidths";
 import { useChatFollow } from "@/composables/useChatFollow";
+import { refreshLiveActivity } from "@/composables/useLiveActivity";
 import { useTabReturn } from "@/composables/useTabReturn";
 import { useNextPromptSuggestion } from "@/composables/useNextPromptSuggestion";
 import { useChatModelSelection } from "@/composables/useChatModelSelection";
@@ -408,6 +409,12 @@ watch(
     void followMessages();
     nextTick(updateMessageScrollbar);
   },
+);
+
+// The count in the header follows a browser that begins or stops waiting for the user.
+watch(
+  () => streamState.value.toolCalls.filter(isBrowserPaused).map((call) => call.browser?.question?.id).join(),
+  refreshLiveActivity,
 );
 
 watch(
@@ -1463,6 +1470,9 @@ onUnmounted(() => {
                     :live="isBrowserLive(tc)"
                     :can-decide="tc.browser.question?.userId === authStore.user?.id"
                     :decide="(decision) => chatApi.decideBrowserSend(chatStore.activeConversation!.id, decision)"
+                    :change-auto-approve="tc.browser.autoApprove?.userId === authStore.user?.id
+                      ? (enabled) => chatApi.setBrowserAutoApprove(chatStore.activeConversation!.id, tc.browser!.runId, enabled)
+                      : undefined"
                   />
                 </template>
               </div>

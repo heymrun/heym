@@ -255,6 +255,12 @@ class BrowserDecisionRequest(BaseModel):
         return self
 
 
+class BrowserAutoApproveRequest(BaseModel):
+    """Whether a running browser may send forms and press buttons without asking its user."""
+
+    enabled: bool
+
+
 class MessageCreate(BaseModel):
     content: str
     credential_id: str

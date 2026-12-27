@@ -39,6 +39,7 @@ function parseQuestion(raw: Record<string, unknown>): BrowserQuestion | null {
     message: text(raw.message),
     inputs: rows(raw.inputs).map((input) => ({ name: text(input?.name), secret: text(input?.secret) })),
     status,
+    auto: raw.auto === true,
   };
 }
 
@@ -54,6 +55,9 @@ export function parseBrowserEvent(raw: Record<string, unknown>): BrowserEvent | 
   if (raw.type === "browser_question") {
     const question = parseQuestion(raw);
     return question && { type: "browser_question", runId, question };
+  }
+  if (raw.type === "browser_auto_approve") {
+    return { type: "browser_auto_approve", runId, autoApprove: { enabled: raw.enabled === true, userId: text(raw.user_id) } };
   }
   if (raw.type !== "browser_frame") return null;
   const pointer = (raw.pointer ?? {}) as Record<string, unknown>;
@@ -89,8 +93,10 @@ function withStep(steps: BrowserStep[], step: BrowserStep): BrowserStep[] {
 
 function nextView(view: BrowserView, event: Exclude<BrowserEvent, { type: "browser_closed" }>): BrowserView {
   if (event.type === "browser_frame") {
-    return { ...event.view, steps: view.steps, ...(view.question && { question: view.question }) };
+    const { steps, question, autoApprove } = view;
+    return { ...event.view, steps, ...(question && { question }), ...(autoApprove && { autoApprove }) };
   }
+  if (event.type === "browser_auto_approve") return { ...view, autoApprove: event.autoApprove };
   if (event.type === "browser_question") return { ...view, question: event.question };
   return { ...view, steps: withStep(view.steps, event.step) };
 }

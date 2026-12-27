@@ -17,12 +17,13 @@ from pydantic import ValidationError
 
 from app.api import ai_assistant, chat_browser, chats
 from app.api.chat_browser import ChatBrowserTools, browser_prompt_block
-from app.models.chat_schemas import BrowserDecisionRequest
+from app.models.chat_schemas import BrowserAutoApproveRequest, BrowserDecisionRequest
 from app.services.chat_browser import approval
 from app.services.chat_browser.agent import BrowseResult, Download, Screenshot, Step
 from app.services.chat_browser.agents import BrowserAgentError
 from app.services.chat_browser.approval import AskedField, FormField, InputRequest, SendRequest
 from app.services.chat_browser.frames import FrameFile
+from app.services.chat_browser.permission import Permission
 from app.services.chat_browser.session import BrowserFrame, BrowserUnavailableError
 from app.services.chat_progress import ToolProgress
 from app.services.chat_reply_versions import is_action_tool
@@ -592,6 +593,213 @@ class ApprovalTests(_Rooted, IsolatedAsyncioTestCase):
         self.assertTrue(outcome.summary.startswith("Not approved, not sent"))
         self.assertIn("Do not try again", json.loads(outcome.result)["next"])
 
+    async def _switch(self, event: dict, on: bool, user: Any = None) -> None:
+        await chats.switch_browser_auto_approve(
+            self.conversation_id,
+            uuid.UUID(event["run_id"]),
+            BrowserAutoApproveRequest(enabled=on),
+            user or self.user,
+            FrameRouteTests._db(object()),
+        )
+
+    def _switched(self, events: list[dict]) -> list[bool]:
+        return [e["enabled"] for e in events if e["type"] == "browser_auto_approve"]
+
+    async def test_auto_approve_is_off_and_answers_the_open_question_once_it_is_on(self) -> None:
+        async def turn_on(event: dict) -> None:
+            someone = SimpleNamespace(id=uuid.uuid4(), email="b@example.com")
+            with self.assertRaises(HTTPException) as refused:
+                await self._switch(event, True, someone)
+            self.assertEqual(refused.exception.status_code, 403)
+            await self._switch(event, True)
+
+        decision, events = await self._ask(turn_on)
+        self.assertEqual((decision.kind, decision.auto), ("approved", True))
+        self.assertEqual([event["status"] for event in events], ["waiting", "approved"])
+        self.assertEqual([event.get("auto") for event in events], [None, True])
+        logged = [call.kwargs for call in self.audit.call_args_list]
+        self.assertEqual(
+            [(line["action"], line.get("outcome")) for line in logged[:2]],
+            [
+                ("chat.browse_web_auto_approve", "denied"),
+                ("chat.browse_web_auto_approve", "success"),
+            ],
+        )
+        self.assertEqual(
+            (logged[2]["decision"], logged[2]["auto_approve"], logged[2]["host"]),
+            ("approved", True, "shop.example"),
+        )
+        # The browser is gone, and its switch with it.
+        with self.assertRaises(HTTPException) as refused:
+            await self._switch(events[0], True)
+        self.assertEqual(refused.exception.status_code, 409)
+        self.assertEqual(list((self.root / "browser" / "switches").iterdir()), [])
+
+    async def test_a_click_before_the_switch_counts(self) -> None:
+        async def decline_then_turn_on(event: dict) -> None:
+            await self._decide(event, decision="declined")
+            await self._switch(event, True)
+
+        decision, events = await self._ask(decline_then_turn_on)
+        self.assertEqual((decision.kind, events[-1]["status"]), ("declined", "declined"))
+
+    async def test_auto_approve_never_answers_what_only_the_user_can_enter(self) -> None:
+        self.REQUEST = InputRequest(
+            "https://shop.example/login", "Sign in.", (AskedField("Password", "password"),)
+        )
+
+        async def turn_on(event: dict) -> None:
+            await self._switch(event, True)
+
+        decision, _events = await self._ask(turn_on, seconds=0.1)
+        self.assertEqual(decision.kind, "expired")
+
+    async def test_the_run_reads_the_switch_before_every_press(self) -> None:
+        progress, answers = ToolProgress(), []
+
+        async def during_run() -> None:
+            event = progress.drain()[0]
+            for on in (None, True, False):
+                if on is not None:
+                    await self._switch(event, on)
+                answers.append(self.run_options["auto_approves"](self.REQUEST))
+
+        self.during_run = during_run
+        await self._tools(approval=True).call(
+            "browse_web", {"url": "shop.example", "task": "x"}, progress=progress
+        )
+        events = progress.drain()
+        self.assertEqual(answers, [False, True, False])
+        self.assertEqual(self._switched(events), [True, False])
+        # Nothing of it is left once the browser closed.
+        self.assertIsNone(progress.describe)
+        self.assertEqual(events[-1]["type"], "browser_closed")
+        (approved,) = [event for event in events if event["type"] == "browser_question"]
+        self.assertEqual((approved["status"], approved["auto"]), ("approved", True))
+        self.assertEqual(approved["fields"], [{"name": "Day", "value": "Wed 23"}])
+
+    async def test_the_screen_follows_the_switch_between_two_steps(self) -> None:
+        progress = ToolProgress()
+
+        async def during_run() -> None:
+            (event,) = [e for e in progress.drain() if e["type"] == "browser_auto_approve"]
+            self.assertEqual((event["enabled"], event["user_id"]), (False, str(self.user.id)))
+            self.assertEqual((progress.current(), progress.drain()), ("Opening shop.example", []))
+            await self._switch(event, True)
+            progress.current()
+            self.assertEqual(self._switched(progress.drain()), [True])
+
+        self.during_run = during_run
+        await self._tools(approval=True).call(
+            "browse_web", {"url": "shop.example", "task": "x"}, progress=progress
+        )
+
+    async def _with_words(
+        self, allowed: bool, during_run: Any, args: dict | None = None
+    ) -> tuple[ToolProgress, AsyncMock]:
+        """A run whose user's words are read, by a model that answers once ``self.answered`` is set."""
+        progress, self.answered = ToolProgress(), asyncio.Event()
+
+        async def model(*_args: Any) -> Permission:
+            await self.answered.wait()
+            return Permission(allowed, ({"role": "user"},), "yes" if allowed else "no")
+
+        read = AsyncMock(side_effect=model)
+        self.during_run = lambda: during_run(progress)
+        with patch.object(chat_browser, "allowed_in_words", read):
+            await self._tools(approval=True).call(
+                "browse_web",
+                {"url": "shop.example", "task": "x", **(args or {})},
+                progress=progress,
+            )
+        return progress, read
+
+    async def _words_are_read(self) -> None:
+        self.answered.set()
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    async def test_the_words_of_the_user_turn_it_on_whatever_the_model_says(self) -> None:
+        for allowed in (True, False):
+            for claim in ({}, {"auto_approve": True}, {"auto_approve": False}):
+                with self.subTest(allowed=allowed, claim=claim):
+                    self.audit.reset_mock()
+                    answers: list[bool] = []
+
+                    async def press(_progress: ToolProgress, answers: list[bool] = answers) -> None:
+                        for step in (None, self._words_are_read):
+                            if step is not None:
+                                await step()
+                            answers.append(self.run_options["auto_approves"](self.REQUEST))
+
+                    progress, read = await self._with_words(allowed, press, claim)
+                    self.assertEqual(answers, [False, allowed])
+                    self.assertEqual(
+                        self._switched(progress.drain()), [False, True] if allowed else [False]
+                    )
+                    self.assertEqual(read.await_args.args[3], "shop.example")
+                    sources = [
+                        call.kwargs["source"]
+                        for call in self.audit.call_args_list
+                        if call.kwargs["action"] == "chat.browse_web_auto_approve"
+                    ]
+                    self.assertEqual(sources, ["message"] if allowed else [])
+
+    async def test_where_the_user_put_the_switch_counts_more_than_their_words(self) -> None:
+        async def turn_off(progress: ToolProgress) -> None:
+            progress.current()
+            (event,) = progress.drain()
+            for on in (True, False):
+                await self._switch(event, on)
+            await self._words_are_read()
+            self.assertFalse(self.run_options["auto_approves"](self.REQUEST))
+
+        progress, _read = await self._with_words(True, turn_off)
+        self.assertEqual(self._switched(progress.drain()), [])
+
+    async def test_the_words_answer_a_form_that_already_waits(self) -> None:
+        decisions: list[Any] = []
+
+        async def ask(_progress: ToolProgress) -> None:
+            waiting = asyncio.create_task(self.run_options["ask"](self.REQUEST, 5))
+            await asyncio.sleep(0)
+            self.answered.set()
+            decisions.append(await waiting)
+
+        await self._with_words(True, ask)
+        self.assertEqual([(d.kind, d.auto) for d in decisions], [("approved", True)])
+
+    async def test_a_browser_that_closes_first_leaves_no_open_request(self) -> None:
+        async def nothing(_progress: ToolProgress) -> None:
+            await asyncio.sleep(0)
+
+        before = asyncio.all_tasks()
+        progress, read = await self._with_words(True, nothing)
+        await asyncio.sleep(0)
+        self.assertEqual((read.await_count, asyncio.all_tasks() - before), (1, set()))
+        self.assertEqual(self._switched(progress.drain()), [False])
+
+    async def test_a_client_without_the_question_has_no_switch(self) -> None:
+        progress, read = ToolProgress(), AsyncMock()
+        args = {"url": "shop.example", "task": "x", "auto_approve": True}
+        with patch.object(chat_browser, "allowed_in_words", read):
+            await self._tools().call("browse_web", args, progress=progress)
+        read.assert_not_awaited()
+        self.assertIsNone(self.run_options["auto_approves"])
+        self.assertEqual(self._switched(progress.drain()), [])
+        self.assertEqual(self.sessions[0]["send_form"], False)
+
+    async def test_nobody_moves_the_switch_in_a_conversation_they_cannot_open(self) -> None:
+        with self.assertRaises(HTTPException) as refused:
+            await chats.switch_browser_auto_approve(
+                uuid.uuid4(),
+                uuid.uuid4(),
+                BrowserAutoApproveRequest(enabled=True),
+                SimpleNamespace(id=uuid.uuid4()),
+                FrameRouteTests._db(None),
+            )
+        self.assertEqual(refused.exception.status_code, 404)
+
     def test_a_change_needs_a_note(self) -> None:
         for body in ({"decision": "changed", "note": " "}, {"decision": "expired"}):
             with self.assertRaises(ValidationError):
@@ -669,6 +877,9 @@ class SwitchTests(TestCase):
                 offered = "send_form" in schema["function"]["parameters"]["properties"]
                 self.assertEqual(offered, not asks)
                 self.assertEqual("send_form" in browser_prompt_block(approval=asks), not asks)
+                # Nor in whether the user is asked: Heym reads that from the user's message.
+                self.assertNotIn("auto_approve", json.dumps(schema))
+                self.assertNotIn("auto_approve", browser_prompt_block(approval=asks))
 
     def test_an_operator_can_turn_it_off(self) -> None:
         self.assertIn("browse_web", browser_prompt_block())

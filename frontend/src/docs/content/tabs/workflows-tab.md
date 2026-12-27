@@ -101,6 +101,10 @@ workflow list, which shows up to four rows before scrolling. Select a workflow n
 editor to that run's live view. The zero badge is informational and cannot be opened, and the
 badge is hidden on mobile screens.
 
+What waits for you counts as well and turns the badge amber: a run with a pending review, and a
+[browser of Chat](../reference/file-analysis.md#using-a-website) that waits for your approval or your
+input. Select such a browser to open its chat and answer there.
+
 ## Search
 
 Use the workflow search field beside **Status**, or press **Ctrl+F** (or **Cmd+F**), to filter workflows by title or description, or folders by name. Matching workflows inside folders are shown with their folder branches expanded, and a folder whose name matches is shown with everything inside it. Press **Escape** to clear the search.
