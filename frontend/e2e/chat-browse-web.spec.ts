@@ -57,6 +57,9 @@ interface RunningChat {
   userId: string;
   frames: string[];
   decisions: Record<string, unknown>[];
+  /** Where the user put auto-approve; `refuseSwitch` answers the next ones with an error. */
+  switched: boolean[];
+  refuseSwitch: (refuse: boolean) => void;
   finish: () => void;
   browserGone: () => void;
 }
@@ -71,6 +74,8 @@ async function openRunningChat(page: Page): Promise<RunningChat> {
 
   const frames: string[] = [];
   const decisions: Record<string, unknown>[] = [];
+  const switched: boolean[] = [];
+  let refused = false;
   let running = true;
   let gone = false;
   const messages: Record<string, unknown>[] = [
@@ -115,6 +120,9 @@ async function openRunningChat(page: Page): Promise<RunningChat> {
       decisions.push(route.request().postDataJSON());
       const late = decisions.at(-1)?.question_id === LATE;
       await (late ? route.fulfill({ status: 409, json: { detail: "The browser is no longer waiting for this answer." } }) : route.fulfill({ status: 204 }));
+    } else if (path.endsWith(`/browser/${RUN_ID}/auto-approve`) && route.request().method() === "PUT") {
+      switched.push(route.request().postDataJSON().enabled);
+      await (refused ? route.fulfill({ status: 409, json: { detail: "The browser is no longer running." } }) : route.fulfill({ status: 204 }));
     } else if (path === "/api/chats") {
       await route.fulfill({ json: { conversations: [conversation()] } });
     } else if (path === `/api/chats/${CONVERSATION_ID}`) {
@@ -134,6 +142,8 @@ async function openRunningChat(page: Page): Promise<RunningChat> {
     userId: me.id,
     frames,
     decisions,
+    switched,
+    refuseSwitch: (refuse) => { refused = refuse; },
     browserGone: () => { gone = true; },
     finish: () => {
       running = false;
@@ -271,6 +281,63 @@ test("the browser asks before it sends a form, takes a change, and asks again", 
   await page.keyboard.press("Escape");
   await expect(view.getByTestId("chat-browser-approval-settled")).toHaveText("Approved");
   expect(chat.decisions).toHaveLength(2);
+});
+
+test("auto-approve is a switch beside the browser, in the chat and full screen", async ({ page }, testInfo) => {
+  const chat = await openRunningChat(page);
+  const view = page.getByTestId("chat-browser-view");
+  const auto = (enabled: boolean, user_id = chat.userId): StreamEvent => ({
+    type: "browser_auto_approve", run_id: RUN_ID, user_id, enabled, message_id: REPLY_ID,
+  });
+  await expect.poll(async () => {
+    await push(page, [started, auto(false), step(0, "Opening example.com"), frame(1), question(FIRST, chat.userId, "waiting")]);
+    return view.count();
+  }).toBe(1);
+  const toggle = view.getByRole("switch", { name: "Auto-approve" });
+  await expect(toggle).not.toBeChecked();
+  await page.screenshot({ path: testInfo.outputPath("auto-approve-off.png") });
+  await toggle.click();
+  await expect.poll(() => chat.switched).toEqual([true]);
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toBeInViewport({ ratio: 1 });
+  // The browser says that it is on, and that the form which waited went ahead.
+  await push(page, [auto(true), { ...question(FIRST, chat.userId, "approved"), auto: true }]);
+  await expect(view.getByTestId("chat-browser-approval-settled")).toHaveText("Approved automatically");
+  await expect(toggle).toBeChecked();
+  expect(chat.decisions).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath("auto-approve-on.png") });
+
+  await view.getByRole("button", { name: "Show the browser full screen" }).click();
+  const full = page.getByRole("dialog", { name: "The browser, full screen" });
+  await expect(full.getByRole("switch", { name: "Auto-approve" })).toBeChecked();
+  await page.mouse.move(640, 700);
+  await page.screenshot({ path: testInfo.outputPath("auto-approve-full-screen.png") });
+  await full.getByRole("switch", { name: "Auto-approve" }).click();
+  await expect.poll(() => chat.switched).toEqual([true, false]);
+  await push(page, [auto(false), frame(2)]);
+  await page.keyboard.press("Escape");
+  await expect(toggle).not.toBeChecked();
+
+  // A switch that did not move says so and stays where it was.
+  chat.refuseSwitch(true);
+  await toggle.click();
+  await expect(view.getByRole("alert")).toHaveText("Not changed");
+  await expect(toggle).not.toBeChecked();
+
+  // Somebody else's browser only says that it is on.
+  await push(page, [auto(false, "66666666-6666-4666-8666-666666666651")]);
+  await expect(toggle).toHaveCount(0);
+  await push(page, [auto(true, "66666666-6666-4666-8666-666666666651")]);
+  await expect(view.getByText("Auto-approve is on")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await push(page, [auto(true)]);
+  // Also where the view is narrow, the whole switch is inside it.
+  await expect(toggle).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => view.locator("figcaption").evaluate((bar) => {
+    const [outer, inner] = [bar, bar.querySelector("[role=switch]")!].map((item) => item.getBoundingClientRect());
+    return inner.left >= outer.left && inner.right <= outer.right;
+  })).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("auto-approve-phone.png") });
 });
 
 test("a button in a browser agent's account is asked about by its name", async ({ page }) => {

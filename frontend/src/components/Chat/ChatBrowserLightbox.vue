@@ -4,6 +4,7 @@ import { Globe, X } from "lucide-vue-next";
 
 import type { BrowserDecision, BrowserView } from "@/types/chat";
 import ChatBrowserApproval from "@/components/Chat/ChatBrowserApproval.vue";
+import ChatBrowserAutoApprove from "@/components/Chat/ChatBrowserAutoApprove.vue";
 import ChatBrowserPicture from "@/components/Chat/ChatBrowserPicture.vue";
 import { browserState, shownAddress } from "@/lib/chatBrowser";
 
@@ -14,6 +15,7 @@ interface Props {
   live: boolean;
   canDecide?: boolean;
   decide?: (decision: BrowserDecision) => Promise<void>;
+  changeAutoApprove?: (enabled: boolean) => Promise<void>;
 }
 
 const props = defineProps<Props>();
@@ -81,7 +83,16 @@ onBeforeUnmount(() => {
           v-if="doing"
           class="hidden min-w-0 flex-1 truncate text-xs text-white/70 sm:block"
         >{{ doing }}</span>
-        <span class="ml-auto flex shrink-0 items-center gap-1.5 text-xs">
+        <ChatBrowserAutoApprove
+          v-if="live && view.autoApprove"
+          class="ml-auto"
+          :enabled="view.autoApprove.enabled"
+          :change="changeAutoApprove"
+        />
+        <span
+          class="flex shrink-0 items-center gap-1.5 text-xs"
+          :class="{ 'ml-auto': !(live && view.autoApprove) }"
+        >
           <span
             class="h-1.5 w-1.5 rounded-full"
             :class="{

@@ -4380,6 +4380,11 @@ export const chatApi = {
     await api.post(`/chats/${id}/browser/${decision.runId}/decision`, decisionBody(decision));
   },
 
+  /** Let a running browser send forms and press buttons without asking, or ask again. */
+  setBrowserAutoApprove: async (id: string, runId: string, enabled: boolean): Promise<void> => {
+    await api.put(`/chats/${id}/browser/${runId}/auto-approve`, { enabled });
+  },
+
   cancelStream: async (id: string): Promise<void> => {
     await api.post(`/chats/${id}/cancel`);
   },

@@ -6,6 +6,10 @@ The run waits in one worker process and the answer may reach another one. Both s
 the newest pictures (``frames``), so a question is a file and its answer is a second one that only one
 writer can create: the user's first click, Stop, or the run when the time is up. What the user typed
 is encrypted in that file, which is gone as soon as the run has read it.
+
+With auto-approve on, a form or a button goes ahead without the question. ``AutoApprove`` is that
+switch: one file per run, which the run reads before every press, so turning it off counts at once.
+What only the user can enter is always asked.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import contextlib
 import json
 import os
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -37,6 +42,10 @@ STOPPED = "stopped"
 
 class NoOpenQuestionError(LookupError):
     """The question was answered, ran out of time, or its browser is gone."""
+
+
+class NoBrowserError(LookupError):
+    """The browser whose switch was moved is gone."""
 
 
 class NotTheirsError(PermissionError):
@@ -86,11 +95,15 @@ class InputRequest:
 
 @dataclass(frozen=True)
 class Decision:
-    """What the user decided; ``note`` is the change they asked for, ``values`` what they typed."""
+    """What the user decided; ``note`` is the change they asked for, ``values`` what they typed.
+
+    ``auto`` marks an approval nobody clicked, because auto-approve was on.
+    """
 
     kind: str
     note: str = ""
     values: tuple[str, ...] = field(default=(), repr=False)
+    auto: bool = False
 
 
 @dataclass(frozen=True)
@@ -107,6 +120,10 @@ class OpenQuestion:
 
 def _question_path(conversation_id: uuid.UUID, run_id: uuid.UUID) -> Path:
     return browser_root() / "questions" / conversation_id.hex / f"{run_id.hex}.json"
+
+
+def _switch_path(conversation_id: uuid.UUID, run_id: uuid.UUID) -> Path:
+    return browser_root() / "switches" / conversation_id.hex / f"{run_id.hex}.json"
 
 
 def _answer_path(question: Path, question_id: uuid.UUID) -> Path:
@@ -133,7 +150,7 @@ def _read(path: Path) -> dict[str, Any] | None:
 
 
 def _sealed(decision: Decision) -> dict[str, Any]:
-    content = {"kind": decision.kind, "note": decision.note}
+    content = {"kind": decision.kind, "note": decision.note, "auto": decision.auto}
     if decision.values:
         content["values"] = encrypt_text(json.dumps(decision.values))
     return content
@@ -142,8 +159,59 @@ def _sealed(decision: Decision) -> dict[str, Any]:
 def _unsealed(answer: dict[str, Any]) -> Decision:
     values = json.loads(decrypt_text(answer["values"])) if answer.get("values") else ()
     return Decision(
-        str(answer.get("kind") or EXPIRED), str(answer.get("note") or ""), tuple(map(str, values))
+        str(answer.get("kind") or EXPIRED),
+        str(answer.get("note") or ""),
+        tuple(map(str, values)),
+        auto=answer.get("auto") is True,
     )
+
+
+class AutoApprove:
+    """The switch of one run. Off until the user moves it or their message allows it, and off again
+    once the run closed it."""
+
+    def __init__(self, conversation_id: uuid.UUID, run_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        self._user_id = user_id
+        self._path = _switch_path(conversation_id, run_id)
+        self._allowed = False
+
+    def open(self) -> None:
+        """Let the user move the switch from now on."""
+        self._path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _create(self._path, {"user_id": str(self._user_id)})
+
+    def allow(self) -> None:
+        """The user's message allows it. Where they put the switch themselves still counts more."""
+        self._allowed = True
+
+    def on(self) -> bool:
+        switch = _read(self._path)
+        return switch is not None and switch.get("on", self._allowed) is True
+
+    def close(self) -> None:
+        """Remove the switch, and the folder when nothing else is in it."""
+        self._path.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            self._path.parent.rmdir()
+
+
+def set_auto_approve(
+    conversation_id: uuid.UUID, run_id: uuid.UUID, user_id: uuid.UUID, on: bool
+) -> None:
+    """Move the switch of a running browser; only the user who started the run may."""
+    path = _switch_path(conversation_id, run_id)
+    switch = _read(path)
+    if switch is None:
+        raise NoBrowserError
+    if switch.get("user_id") != str(user_id):
+        raise NotTheirsError
+    # Replaced whole: the run may read it at the same moment.
+    part = path.with_name(f"{path.stem}-{uuid.uuid4().hex}.part")
+    try:
+        _create(part, {**switch, "on": on})
+        os.replace(part, path)
+    except FileNotFoundError as exc:
+        raise NoBrowserError from exc
 
 
 class Question:
@@ -185,12 +253,21 @@ class Question:
             },
         )
 
-    async def wait(self, seconds: float) -> Decision:
-        """The user's answer, or ``EXPIRED`` when there is none after ``seconds``."""
+    async def wait(
+        self, seconds: float, *, approves: Callable[[], bool] = lambda: False
+    ) -> Decision:
+        """The user's answer, or ``EXPIRED`` when there is none after ``seconds``.
+
+        ``approves`` is asked meanwhile: turning auto-approve on answers the open question too.
+        """
         loop = asyncio.get_running_loop()
         ends = loop.time() + seconds
         while True:
             answer = _read(self._answer)
+            if answer is None and approves():
+                _create(self._answer, _sealed(Decision(APPROVED, auto=True)))
+                # Theirs, when a click came first.
+                answer = _read(self._answer)
             if answer is None and loop.time() >= ends:
                 # Taking the answer's place ourselves tells a late click that it came too late.
                 if _create(self._answer, {"kind": EXPIRED}):

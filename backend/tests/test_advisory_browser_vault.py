@@ -423,7 +423,7 @@ class RealRunTests(_Vault):
 
         answers = ["declined", "approved"]
 
-        async def decide(_question: Any, _seconds: float) -> Decision:
+        async def decide(_question: Any, _seconds: float, **_options: Any) -> Decision:
             return Decision(answers.pop(0))
 
         with patch("app.services.chat_browser.approval.Question.wait", decide):

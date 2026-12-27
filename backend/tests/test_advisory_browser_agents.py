@@ -17,7 +17,7 @@ from http.cookies import SimpleCookie
 from pathlib import Path
 from threading import Event
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from playwright.async_api import async_playwright
 from sqlalchemy import delete, select, text
@@ -41,6 +41,7 @@ from app.services.chat_browser import agents
 from app.services.chat_browser.agents import BrowserAgentError, browser_agent, save_session
 from app.services.chat_browser.approval import Decision
 from app.services.chat_browser.cookies import session_config
+from app.services.chat_browser.permission import Permission
 from app.services.chat_browser.session import BrowserSession, BrowserUnavailableError
 from app.services.chat_progress import ToolProgress
 from app.services.credential_catalog import CredentialPromptMode, build_credentials_prompt
@@ -528,14 +529,10 @@ class RealRunTests(_Database):
         finish = ("finish", {"status": "done", "answer": "ok"})
         answers = ["declined", "approved", "approved", "declined"]
 
-        async def decide(_question: Any, _seconds: float) -> Decision:
+        async def decide(_question: Any, _seconds: float, **_options: Any) -> Decision:
             return Decision(answers.pop(0), "")
 
-        def note(page: str) -> tuple[str, dict]:
-            line = next(line for line in page.splitlines() if '"Note"' in line)
-            return "type", {"ref": int(line[1 : line.index("]")]), "text": "Hello there"}
-
-        press = self._press("Delete account")
+        note, press = self._note, self._press("Delete account")
         with patch("app.services.chat_browser.approval.Question.wait", decide):
             payload, events = await self._run(self._tools([press], approval=True))
             self.assertEqual((payload["status"], _Account.posts), ("not_sent", []))
@@ -552,6 +549,39 @@ class RealRunTests(_Database):
             )
             self.assertEqual((payload["status"], _Account.posts), ("not_sent", ["/delete"]))
         self.assertEqual(answers, [])
+
+    @staticmethod
+    def _note(page: str) -> tuple[str, dict]:
+        line = next(line for line in page.splitlines() if '"Note"' in line)
+        return "type", {"ref": int(line[1 : line.index("]")]), "text": "Hello there"}
+
+    async def test_auto_approve_acts_and_sends_only_when_the_users_words_allow_it(self) -> None:
+        finish = ("finish", {"status": "done", "answer": "ok"})
+        waited: list[str] = []
+
+        async def nobody(_question: Any, _seconds: float, **_options: Any) -> Decision:
+            waited.append("asked")
+            return Decision("declined")
+
+        rounds = [self._press("Delete account"), self._note, self._press("Send"), finish]
+        for allowed, status, asked in ((False, "not_sent", ["asked"]), (True, "done", [])):
+            with (
+                self.subTest(allowed=allowed),
+                patch("app.services.chat_browser.approval.Question.wait", nobody),
+                patch(
+                    "app.api.chat_browser.allowed_in_words",
+                    AsyncMock(return_value=Permission(allowed)),
+                ) as read,
+            ):
+                waited.clear()
+                _Account.posts.clear()
+                payload, events = await self._run(self._tools(list(rounds), approval=True))
+                self.assertEqual((payload["status"], waited), (status, asked), payload)
+                # The site's address is not in the request.
+                self.assertEqual(read.await_args.args[3], 'browser agent "Shop"')
+                sent = [e["button"] for e in events if e.get("auto")]
+                self.assertEqual(sent, ["Delete account", "Send"] if allowed else [])
+                self.assertEqual(len(_Account.posts), len(sent))
 
 
 class BusyTests(unittest.TestCase):

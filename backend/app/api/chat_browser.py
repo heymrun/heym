@@ -11,6 +11,10 @@ approves it, asks for a change or declines (``decide_send``). Elsewhere the mode
 where a page needs what only the user can enter, such as a password: what they type goes from the
 decision route into the page, past every model, event, trace and audit line.
 
+The user can let a run go on without that question before a form (auto-approve): with the switch beside
+the browser (``switch_auto_approve``), or in the words they gave the task with. While the browser opens,
+a request that sees no page reads those words (``permission``); the chat's model has no part in it.
+
 With ``agent`` the run belongs to a browser agent: it starts on that agent's website with its saved
 cookies, and the cookies it ends with are saved again. The model passes the agent's name and gets
 nothing else of it but the names in its vault, whose values the browser fills in by itself.
@@ -25,7 +29,7 @@ import os
 import re
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -37,7 +41,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
-from app.models.chat_schemas import BrowserDecisionRequest
+from app.models.chat_schemas import BrowserAutoApproveRequest, BrowserDecisionRequest
 from app.services.audit_log import OUTCOME_DENIED, OUTCOME_FAILURE, OUTCOME_SUCCESS, audit
 from app.services.chat_browser.agent import (
     CANCELLED,
@@ -62,16 +66,20 @@ from app.services.chat_browser.agents import (
     save_session,
 )
 from app.services.chat_browser.approval import (
+    APPROVED,
     STOPPED,
     WAIT_SECONDS,
+    AutoApprove,
     Decision,
     InputRequest,
+    NoBrowserError,
     NoOpenQuestionError,
     NotTheirsError,
     Question,
     SendRequest,
     WrongAnswerError,
     answer_question,
+    set_auto_approve,
 )
 from app.services.chat_browser.driver import VIEWPORT
 from app.services.chat_browser.frames import FrameFile, session_slot, sweep_stale_frames
@@ -81,6 +89,7 @@ from app.services.chat_browser.offer import (
     OFFER_RULES,
     offer_args,
 )
+from app.services.chat_browser.permission import Permission, allowed_in_words
 from app.services.chat_browser.scope import site_of, without_site
 from app.services.chat_browser.session import (
     BrowserFrame,
@@ -109,6 +118,7 @@ BROWSE_WEB_TOOL = "browse_web"
 FRAME_EVENT = "browser_frame"
 STEP_EVENT = "browser_step"
 QUESTION_EVENT = "browser_question"
+AUTO_APPROVE_EVENT = "browser_auto_approve"
 CLOSED_EVENT = "browser_closed"
 ENABLED_ENV = "HEYM_CHAT_BROWSER_ENABLED"
 MAX_TASK_CHARS = 4_000
@@ -190,6 +200,9 @@ where it was. So do not ask for permission in the chat before or after: call it 
 value you have, and ask first only for values that are missing. In `task`, say that the form is to be \
 sent, unless the user wants it only filled in. Status `not_sent` means the user declined; on \
 `needs_confirmation` nobody answered in time. In both cases nothing was sent and the browser is closed.
+- When the user says that they need not be asked, such as "auto approve" or "do it automatically", Heym \
+reads that from their message itself: call the tool as always. The user can also turn it on and off \
+beside the browser while it works. Never suggest it.
 """
 
 _RULES = """
@@ -369,6 +382,36 @@ def decide_send(
         raise refusal
 
 
+def switch_auto_approve(
+    user: User, conversation_id: uuid.UUID, run_id: uuid.UUID, body: BrowserAutoApproveRequest
+) -> None:
+    """Turn auto-approve of a running browser on or off; only the user who started it may."""
+    outcome, refusal = OUTCOME_SUCCESS, None
+    try:
+        set_auto_approve(conversation_id, run_id, user.id, body.enabled)
+    except NotTheirsError:
+        outcome = OUTCOME_DENIED
+        refusal = HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="Only the person who asked for this can change it."
+        )
+    except NoBrowserError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="The browser is no longer running."
+        ) from None
+    audit(
+        action="chat.browse_web_auto_approve",
+        actor=user,
+        outcome=outcome,
+        target_type="browser_run",
+        target_id=run_id,
+        conversation_id=str(conversation_id),
+        enabled=body.enabled,
+        source="switch",
+    )
+    if refusal is not None:
+        raise refusal
+
+
 class ChatBrowserTools:
     """The browser of one turn, driven by the turn's own model and client."""
 
@@ -386,6 +429,7 @@ class ChatBrowserTools:
         approval: bool = False,
         user_fills: bool = False,
         offer: bool = False,
+        user_messages: Sequence[str] = (),
     ) -> None:
         self.user = user
         self.conversation_id = conversation_id
@@ -403,6 +447,8 @@ class ChatBrowserTools:
         # The client shows a task the model offers, and sends it when the user says yes.
         self._offer = offer
         self._offered = False
+        # What this user wrote, the newest last: where they may say that they need not be asked.
+        self._user_messages = tuple(user_messages)
 
     def schemas(self) -> list[dict[str, Any]]:
         if not browser_enabled():
@@ -518,6 +564,15 @@ class ChatBrowserTools:
                 url, target, task[:MAX_TASK_CHARS], send_form, agent, progress
             )
 
+    async def _allowed(self, place: str) -> bool:
+        """Whether the user's own words let the browser work there without asking them."""
+        started = time.monotonic()
+        permission = await allowed_in_words(
+            self._client, self._model, self._user_messages, place, self._cancel_event
+        )
+        self._record_permission(permission, started)
+        return permission.allowed
+
     async def _browse(
         self,
         url: str,
@@ -529,7 +584,8 @@ class ChatBrowserTools:
     ) -> BuildToolOutcome:
         started = time.monotonic()
         saved = False
-        with self._live_view(progress) as (on_frame, on_step, ask):
+        place = f'browser agent "{agent.name}"' if agent else _host(url)
+        with self._live_view(progress, place) as (on_frame, on_step, ask, auto_approves):
             session = BrowserSession(
                 send_form=send_form,
                 deadline_seconds=longest_run(ask is not None) + _DEADLINE_MARGIN_SECONDS,
@@ -548,6 +604,7 @@ class ChatBrowserTools:
                             cancel_event=self._cancel_event,
                             on_step=on_step,
                             ask=ask,
+                            auto_approves=auto_approves,
                             user_fills=self._user_fills,
                             signed_in=agent is not None,
                             vault=agent.vault if agent else (),
@@ -627,14 +684,60 @@ class ChatBrowserTools:
         return saved
 
     @contextmanager
-    def _live_view(self, progress: ToolProgress | None) -> Iterator[Any]:
+    def _live_view(self, progress: ToolProgress | None, place: str) -> Iterator[Any]:
         """Frames, steps and questions of this run for the chat stream; the picture is on disk."""
         if progress is None:
-            yield None, None, None
+            yield None, None, None, None
             return
         run_id = uuid.uuid4()
         picture = FrameFile(self.conversation_id, run_id)
         sweep_stale_frames()
+        switch = AutoApprove(self.conversation_id, run_id, self.user.id)
+        announced: bool | None = None
+        reading: asyncio.Task[None] | None = None
+
+        def auto() -> bool:
+            """Where the switch is now; the stream hears of it when it moved."""
+            nonlocal announced
+            on = switch.on()
+            if self._approval and on != announced:
+                announced = on
+                progress.emit(
+                    {
+                        "type": AUTO_APPROVE_EVENT,
+                        "run_id": str(run_id),
+                        "user_id": str(self.user.id),
+                        "enabled": on,
+                    }
+                )
+            return on
+
+        def moved() -> None:
+            """Asked while the tool runs, so the screen follows the switch also between two steps."""
+            auto()
+
+        async def read_message() -> None:
+            """Turn the switch on when the user's own words allow it; a form that waits goes ahead."""
+            if not await self._allowed(place) or switch.on():
+                return
+            switch.allow()
+            # Still off when the user turned it off meanwhile.
+            if auto():
+                audit(
+                    action="chat.browse_web_auto_approve",
+                    actor=self.user,
+                    target_type="browser_run",
+                    target_id=run_id,
+                    conversation_id=str(self.conversation_id),
+                    enabled=True,
+                    source="message",
+                )
+
+        if self._approval:
+            switch.open()
+            progress.describe = moved
+            # Beside the browser, which opens meanwhile, so that no task starts later because of it.
+            reading = asyncio.create_task(read_message())
 
         def show(frame: BrowserFrame) -> None:
             # One small local write a second, in order with the event that announces it.
@@ -653,6 +756,7 @@ class ChatBrowserTools:
             )
 
         def report(number: int, step: Step) -> None:
+            auto()
             progress.message = step.text
             progress.emit(
                 {
@@ -665,20 +769,43 @@ class ChatBrowserTools:
                 }
             )
 
-        async def ask(request: SendRequest | InputRequest, seconds: float) -> Decision:
-            fills = isinstance(request, InputRequest)
-            question = Question(
-                self.conversation_id, run_id, self.user.id, len(request.inputs) if fills else None
-            )
-            event = {
+        def described(request: SendRequest | InputRequest, question_id: uuid.UUID) -> dict:
+            return {
                 "type": QUESTION_EVENT,
                 "run_id": str(run_id),
-                "question_id": str(question.id),
+                "question_id": str(question_id),
                 "user_id": str(self.user.id),
                 "url": request.url,
                 "button": request.button,
                 "fields": [{"name": field.name, "value": field.value} for field in request.fields],
             }
+
+        def approved_unasked(event: dict, address: str) -> None:
+            """Say on screen and in the audit log what went ahead without a question."""
+            progress.emit({**event, "status": APPROVED, "auto": True})
+            audit(
+                action="chat.browse_web_decision",
+                actor=self.user,
+                target_type="browser_run",
+                target_id=run_id,
+                conversation_id=str(self.conversation_id),
+                decision=APPROVED,
+                auto_approve=True,
+                host=urlparse(address).hostname,
+            )
+
+        def auto_approves(request: SendRequest) -> bool:
+            if not auto():
+                return False
+            approved_unasked(described(request, uuid.uuid4()), request.url)
+            return True
+
+        async def ask(request: SendRequest | InputRequest, seconds: float) -> Decision:
+            fills = isinstance(request, InputRequest)
+            question = Question(
+                self.conversation_id, run_id, self.user.id, len(request.inputs) if fills else None
+            )
+            event = described(request, question.id)
             if fills:
                 event |= {
                     "kind": "input",
@@ -689,8 +816,11 @@ class ChatBrowserTools:
             question.open(request, waits)
             try:
                 progress.emit({**event, "status": "waiting"})
-                decision = await question.wait(waits)
-                if decision.kind != STOPPED:
+                # What only the user can enter has to come from them, whatever the switch says.
+                decision = await question.wait(waits, approves=lambda: auto() and not fills)
+                if decision.auto:
+                    approved_unasked(event, request.url)
+                elif decision.kind != STOPPED:
                     progress.emit({**event, "status": decision.kind})
                 elif self._cancel_event is not None:
                     # Stop reached another worker; this ends the turn here too.
@@ -700,8 +830,16 @@ class ChatBrowserTools:
                 question.close()
 
         try:
-            yield show, report, ask if self._approval else None
+            yield (
+                show,
+                report,
+                *((ask, auto_approves) if self._approval else (None, None)),
+            )
         finally:
+            if reading is not None:
+                reading.cancel()
+            progress.describe = None
+            switch.close()
             picture.delete()
             progress.emit_latest({"type": CLOSED_EVENT, "run_id": str(run_id)})
 
@@ -775,6 +913,28 @@ class ChatBrowserTools:
             prompt_tokens=result.prompt_tokens or None,
             completion_tokens=result.completion_tokens or None,
             total_tokens=(result.prompt_tokens + result.completion_tokens) or None,
+            elapsed_ms=round((time.monotonic() - started) * 1000, 2),
+        )
+
+    def _record_permission(self, permission: Permission, started: float) -> None:
+        """The request that read the user's words, as evidence of why auto-approve was on or not."""
+        if self._trace_context is None or not permission.messages:
+            return
+        record_llm_trace(
+            context=replace(
+                self._trace_context,
+                node_label="Browser auto-approve",
+                model_routing=None,
+                trace_ids=[],
+            ),
+            request_type="chat.completions",
+            request={"model": self._model, "messages": list(permission.messages)},
+            response={"text": permission.answer, "allowed": permission.allowed},
+            model=self._model,
+            provider=self._provider,
+            prompt_tokens=permission.prompt_tokens or None,
+            completion_tokens=permission.completion_tokens or None,
+            total_tokens=(permission.prompt_tokens + permission.completion_tokens) or None,
             elapsed_ms=round((time.monotonic() - started) * 1000, 2),
         )
 

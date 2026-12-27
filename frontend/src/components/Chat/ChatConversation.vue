@@ -1463,6 +1463,9 @@ onUnmounted(() => {
                     :live="isBrowserLive(tc)"
                     :can-decide="tc.browser.question?.userId === authStore.user?.id"
                     :decide="(decision) => chatApi.decideBrowserSend(chatStore.activeConversation!.id, decision)"
+                    :change-auto-approve="tc.browser.autoApprove?.userId === authStore.user?.id
+                      ? (enabled) => chatApi.setBrowserAutoApprove(chatStore.activeConversation!.id, tc.browser!.runId, enabled)
+                      : undefined"
                   />
                 </template>
               </div>

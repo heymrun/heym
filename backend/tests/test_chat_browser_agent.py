@@ -164,6 +164,7 @@ class _Loop(IsolatedAsyncioTestCase):
         *rounds: Any,
         task: str = "Find the lamp price",
         ask: Any = None,
+        auto_approves: Any = None,
         user_fills: bool = False,
         signed_in: bool = False,
         vault: tuple[VaultEntry, ...] = (),
@@ -196,6 +197,7 @@ class _Loop(IsolatedAsyncioTestCase):
                 url="https://shop.example/",
                 on_step=lambda number, step: self.steps.append((number, step.text, step.status)),
                 ask=ask,
+                auto_approves=auto_approves,
                 user_fills=user_fills,
                 signed_in=signed_in,
                 vault=vault,
@@ -641,7 +643,9 @@ class ApprovalTests(_Loop):
     PRESS = _calls(("click", {"ref": 1}))
     END = _calls(("finish", {"status": "done", "answer": "Booked"}))
 
-    async def _decide(self, browser: _Browser, *rounds: Any, answers: list[str]) -> Any:
+    async def _decide(
+        self, browser: _Browser, *rounds: Any, answers: list[str], auto_approves: Any = None
+    ) -> Any:
         self.asked: list[SendRequest] = []
         decisions = iter(answers)
 
@@ -650,7 +654,7 @@ class ApprovalTests(_Loop):
             kind, _, note = next(decisions).partition(":")
             return Decision(kind, note)
 
-        return await self._run(browser, *rounds, ask=ask)
+        return await self._run(browser, *rounds, ask=ask, auto_approves=auto_approves)
 
     async def test_an_approved_form_is_sent_by_the_held_press(self) -> None:
         browser = _Form()
@@ -744,6 +748,64 @@ class ApprovalTests(_Loop):
             )
         self.assertEqual((result.status, len(self.asked)), ("needs_confirmation", 2))
         self.assertNotIn("send", browser.names())
+
+    async def test_auto_approve_sends_the_held_press_without_a_question(self) -> None:
+        browser, shown = _Form(), []
+
+        def on(request: SendRequest) -> bool:
+            shown.append(request)
+            return True
+
+        result, requests = await self._decide(
+            browser, self.PRESS, self.END, answers=[], auto_approves=on
+        )
+        self.assertEqual((result.status, self.asked), ("done", []))
+        self.assertEqual(browser.names(), ["open", "click", "form", "send"])
+        # It is still known what went out.
+        self.assertEqual(shown[0].fields, (FormField("Email", "a@b.co"),))
+        self.assertEqual(
+            [step.text for step in result.steps[1:]],
+            ["The form is ready to send", "Auto-approved", "Sending the form"],
+        )
+        told = requests[1]["messages"][-1]["content"]
+        self.assertIn("allowed this without being asked", told)
+        self.assertNotIn("approved the form", told)
+
+    async def test_the_switch_counts_for_every_press_anew(self) -> None:
+        browser, switch = _Form(), iter([True, False])
+        result, _ = await self._decide(
+            browser,
+            self.PRESS,
+            self.PRESS,
+            answers=["declined"],
+            auto_approves=lambda _request: next(switch),
+        )
+        self.assertEqual((result.status, len(self.asked)), ("not_sent", 1))
+        self.assertEqual(browser.names().count("send"), 1)
+
+    async def test_auto_approve_ends_with_a_page_that_changes_its_form_for_ever(self) -> None:
+        browser = _Form(*[_REFUSED] * 50)
+        result, _ = await self._decide(
+            browser, self.PRESS, answers=[], auto_approves=lambda _request: True
+        )
+        self.assertEqual(result.status, "needs_confirmation")
+        self.assertEqual(browser.names().count("send"), agent.MAX_QUESTIONS)
+
+    async def test_auto_approve_leaves_as_much_room_as_a_question_and_no_more(self) -> None:
+        with (
+            patch.object(agent, "MAX_ACTIONS", 2),
+            patch.object(agent, "ACTIONS_AFTER_ANSWER", 2),
+            patch.object(agent, "MAX_QUESTIONS", 3),
+        ):
+            result, _ = await self._decide(
+                _Form(), self.PRESS, self.END, answers=[], auto_approves=lambda _request: True
+            )
+            self.assertEqual(result.status, "done")
+            result, requests = await self._decide(
+                _Form(), *[self.PRESS] * 20, answers=[], auto_approves=lambda _request: True
+            )
+        self.assertEqual(result.status, "out_of_time")
+        self.assertLess(len(requests), 10)
 
     async def test_a_site_named_in_a_change_may_be_opened(self) -> None:
         browser = _Form()
@@ -848,6 +910,17 @@ class UserInputTests(_Loop):
         told = [m["content"] for m in requests[1]["messages"] if m["role"] == "tool"]
         self.assertIn("The user says it is done", told[0])
         self.assertIn("the user answered first", told[1])
+
+    async def test_auto_approve_does_not_answer_for_the_user(self) -> None:
+        approved: list[SendRequest] = []
+        result, _ = await self._fill(
+            _SignIn(),
+            self.ASK,
+            self.END,
+            answer=Decision("filled", values=self.TYPED),
+            auto_approves=lambda request: bool(approved.append(request)) or True,
+        )
+        self.assertEqual((result.status, len(self.asked), approved), ("done", 1, []))
 
     async def test_a_no_is_final_and_silence_or_stop_ends_the_run(self) -> None:
         browser = _SignIn()

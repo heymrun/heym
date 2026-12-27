@@ -8,8 +8,9 @@ sites it may open by address and which files it may save.
 
 With ``ask`` the run pauses before a filled-in form is sent and goes on with the user's answer in the
 same browser: an approved form is sent by the press that was held back, a change is made on the page
-as it is. With ``user_fills`` the model can also call ``ask_user`` for what only the user can enter.
-What they type goes from here to the browser and nowhere else: not to the model, a step or the trace.
+as it is. While ``auto_approves`` says yes, the held-back press goes ahead without the question. With
+``user_fills`` the model can also call ``ask_user`` for what only the user can enter. What they type
+goes from here to the browser and nowhere else: not to the model, a step or the trace.
 
 A browser agent can have a ``vault`` with values for such fields. The model says which entry a field
 takes, before it asks the user; whether that page may have the value is decided here.
@@ -33,6 +34,7 @@ from app.services.chat_browser.approval import (
     APPROVED,
     CHANGED,
     DECLINED,
+    EXPIRED,
     FILLED,
     STOPPED,
     AskedField,
@@ -96,6 +98,7 @@ _ASK_FOR_SECRET = (
     "the user types it themselves."
 )
 _VAULT_FOR_SECRET = "Use `use_vault` when the vault has it."
+_AUTO_APPROVED = "Auto-approved"
 _ONLY_FINISH = "Not done: only `finish` is left. Call it now with everything you found."
 _LINKED = re.compile(r"\((https?://[^\s()]+)\)")
 MAX_ANSWER_CHARS = 20_000
@@ -611,6 +614,7 @@ class BrowseRun:
         cancel_event: Event | None = None,
         on_step: Callable[[int, Step], None] | None = None,
         ask: Callable[[SendRequest | InputRequest, float], Awaitable[Decision]] | None = None,
+        auto_approves: Callable[[SendRequest], bool] | None = None,
         user_fills: bool = False,
         signed_in: bool = False,
         vault: tuple[VaultEntry, ...] = (),
@@ -631,6 +635,9 @@ class BrowseRun:
         self._cancel_event = cancel_event
         self._on_step = on_step
         self._ask_user = ask
+        # Asked before every question: whether the user lets this happen without one.
+        self._auto_approves = auto_approves
+        self._auto_approved = 0
         self._user_fills = user_fills and ask is not None
         self._user_refused = False
         self._questions = 0
@@ -993,7 +1000,8 @@ class BrowseRun:
 
         They decide about a filled-in form, or with ``acts`` about one button in their account.
         """
-        while self._questions < MAX_QUESTIONS and self._waited < MAX_WAITING_SECONDS:
+        # A page that changes its form after every answer does not keep this going for ever.
+        for _ in range(MAX_QUESTIONS):
             decision, button = await self._ask_to_send(acts=acts)
             if decision.kind == CHANGED:
                 self._sites.mention(decision.note)
@@ -1029,21 +1037,24 @@ class BrowseRun:
                 # The page changed the form meanwhile, so the approval was for something else.
                 continue
             self._send_refused = False
+            approved = "The user approved it" if acts else "The user approved the form"
+            if decision.auto:
+                approved = "The user allowed this without being asked"
             if acts:
                 return (
-                    f'The user approved it and "{button}" was pressed. See on the page what '
+                    f'{approved} and "{button}" was pressed. See on the page what '
                     "happened, and do not press it twice."
                     if sent.get("ok") and sent.get("pressed")
-                    else f'The user approved it, but "{button}" could not be pressed: '
+                    else f'{approved}, but "{button}" could not be pressed: '
                     f"{sent.get('error') or 'the page changed.'} Look at the page as it is now."
                 )
             if not sent.get("ok") or not sent.get("pressed"):
                 return (
-                    "The user approved the form, but its button could not be pressed: "
+                    f"{approved}, but the button of the form could not be pressed: "
                     f"{sent.get('error') or 'the page changed.'} Do it now, without changing the form."
                 )
             return (
-                "The user approved the form and the button was pressed. Check on the page that it "
+                f"{approved} and the button was pressed. Check on the page that it "
                 "arrived and do not send it twice. If the site refuses a value, correct only what the "
                 "task answers, and finish with what is missing otherwise."
             )
@@ -1058,7 +1069,8 @@ class BrowseRun:
     async def _ask_to_send(self, *, acts: bool = False) -> tuple[Decision, str]:
         """Show the user what waits and let them decide, without spending the run's own time.
 
-        Returns the decision and the name of the button it is about.
+        Returns the decision and the name of the button it is about. With auto-approve on nobody is
+        asked, and once the user was asked often enough nobody is either: then it is not approved.
         """
         form = await self._session.run("form")
         request = SendRequest(
@@ -1075,12 +1087,31 @@ class BrowseRun:
                 ),
             ),
         )
+        button = request.button or "the button"
+        if self._auto_approves is not None and self._auto_approves(request):
+            return self._auto_approve(), button
+        if self._questions >= MAX_QUESTIONS or self._waited >= MAX_WAITING_SECONDS:
+            return Decision(EXPIRED), button
         decision = await self._pause(
             request,
             "Waiting for approval",
             {APPROVED: "Approved", CHANGED: "Changes requested", DECLINED: "Not approved"},
         )
-        return decision, request.button or "the button"
+        return decision, button
+
+    def _auto_approve(self) -> Decision:
+        """Approve without a question, and leave the run as much time and actions as after one."""
+        assert self._limit is not None
+        self._auto_approved += 1
+        step = Step(_AUTO_APPROVED, "done")
+        self.result.steps.append(step)
+        self._report(len(self.result.steps) - 1, step)
+        # As often as after questions, or a run that only presses buttons would never end.
+        if self._questions + self._auto_approved <= MAX_QUESTIONS:
+            least = asyncio.get_running_loop().time() + SECONDS_AFTER_ANSWER
+            self._limit.reschedule(max(self._limit.when() or least, least))
+            self._max_actions = max(self._max_actions, self._actions + ACTIONS_AFTER_ANSWER)
+        return Decision(APPROVED, auto=True)
 
     async def _let_user_fill(self, arguments: dict[str, Any]) -> str | None:
         """Pause until the user did what only they can do; the text for the model, None at the end."""
@@ -1291,6 +1322,8 @@ class BrowseRun:
             self._limit.reschedule(max(ends + waited, loop.time() + SECONDS_AFTER_ANSWER))
         self._max_actions = max(self._max_actions, self._actions + ACTIONS_AFTER_ANSWER)
         step.text = {**endings, STOPPED: "Stopped"}.get(decision.kind, "Nobody answered in time")
+        if decision.auto:
+            step.text = _AUTO_APPROVED
         step.status = "done"
         self._report(number, step)
         return decision

@@ -98,8 +98,10 @@ describe("parseBrowserEvent", () => {
         message: "",
         inputs: [],
         status: "waiting",
+        auto: false,
       },
     });
+    expect(parseBrowserEvent({ ...QUESTION, status: "approved", auto: true })).toMatchObject({ question: { auto: true } });
     expect(parseBrowserEvent({ ...QUESTION, status: "sent" })).toBeNull();
     expect(parseBrowserEvent({ ...QUESTION, status: "waiting", question_id: "../1" })).toBeNull();
   });
@@ -132,6 +134,16 @@ describe("parseBrowserEvent", () => {
 });
 
 describe("applyBrowserEvent", () => {
+  it("keeps where auto-approve is until the browser says something else", () => {
+    const moved = (enabled: unknown): BrowserEvent =>
+      parseBrowserEvent({ type: "browser_auto_approve", run_id: RUN, user_id: "user-1", enabled })!;
+    let calls = applyBrowserEvent([call("1", "browse_web", "running")], moved(true));
+    calls = [step(0), frame(1), question("waiting")].reduce(applyBrowserEvent, calls);
+    expect(calls[0].browser?.autoApprove).toEqual({ enabled: true, userId: "user-1" });
+    // Anything but a plain yes is off.
+    expect(applyBrowserEvent(calls, moved("true"))[0].browser?.autoApprove?.enabled).toBe(false);
+  });
+
   it("shows a frame on the browser step that runs, not on finished or other steps", () => {
     const calls = [
       call("1", "browse_web", "success"),

@@ -4,6 +4,7 @@ import { Globe, Maximize2 } from "lucide-vue-next";
 
 import type { BrowserDecision, BrowserView } from "@/types/chat";
 import ChatBrowserApproval from "@/components/Chat/ChatBrowserApproval.vue";
+import ChatBrowserAutoApprove from "@/components/Chat/ChatBrowserAutoApprove.vue";
 import ChatBrowserLightbox from "@/components/Chat/ChatBrowserLightbox.vue";
 import ChatBrowserPicture from "@/components/Chat/ChatBrowserPicture.vue";
 import { browserState, shownAddress } from "@/lib/chatBrowser";
@@ -17,6 +18,8 @@ interface Props {
   /** Whether this person may answer when the browser waits for its user, and how. */
   canDecide?: boolean;
   decide?: (decision: BrowserDecision) => Promise<void>;
+  /** Turns auto-approve of this run on or off, for the person who may. */
+  changeAutoApprove?: (enabled: boolean) => Promise<void>;
 }
 
 const props = defineProps<Props>();
@@ -61,9 +64,14 @@ onBeforeUnmount(() => {
     class="chat-browser-view w-full overflow-hidden rounded-lg border border-border bg-card text-xs"
     data-testid="chat-browser-view"
   >
-    <figcaption class="flex items-center gap-2 border-b border-border px-3 py-1.5 text-muted-foreground">
+    <figcaption class="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5 text-muted-foreground">
       <Globe class="h-3.5 w-3.5 shrink-0" />
-      <span class="min-w-0 flex-1 truncate font-mono text-[11px]">{{ address || "New page" }}</span>
+      <span class="min-w-0 grow basis-20 truncate font-mono text-[11px]">{{ address || "New page" }}</span>
+      <ChatBrowserAutoApprove
+        v-if="live && view.autoApprove"
+        :enabled="view.autoApprove.enabled"
+        :change="changeAutoApprove"
+      />
       <span class="flex shrink-0 items-center gap-1.5 text-[11px]">
         <span
           class="h-1.5 w-1.5 rounded-full"
@@ -106,6 +114,7 @@ onBeforeUnmount(() => {
       :live="live"
       :can-decide="canDecide"
       :decide="decide"
+      :change-auto-approve="changeAutoApprove"
       @close="fullScreen = false"
     />
   </figure>

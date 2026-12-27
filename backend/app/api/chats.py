@@ -35,6 +35,7 @@ from app.api.chat_browser import (
     browser_agents_block,
     browser_prompt_block,
     decide_send,
+    switch_auto_approve,
 )
 from app.api.chat_build import ChatBuildSession
 from app.api.chat_files import ChatFileTools
@@ -59,6 +60,7 @@ from app.db.models import (
 )
 from app.db.session import async_session_maker
 from app.models.chat_schemas import (
+    BrowserAutoApproveRequest,
     BrowserDecisionRequest,
     ChatProjectRename,
     ContextSummaryResponse,
@@ -285,6 +287,18 @@ def _queued_message_response(item: DashboardChatQueueItem) -> QueuedMessageRespo
 
 def _message_response(message: DashboardMessage) -> MessageResponse:
     return MessageResponse.model_validate(message)
+
+
+def _written_by(
+    messages: Sequence[DashboardMessage], user_id: uuid.UUID, *, shared: bool
+) -> list[str]:
+    """This user's own messages, oldest first; in a team's conversation the others' stay out."""
+    return [
+        message.content
+        for message in messages
+        if message.role == "user"
+        and (message.author_user_id == user_id or (message.author_user_id is None and not shared))
+    ]
 
 
 def _asked_before(messages: Sequence[DashboardMessage]) -> AskedReply:
@@ -988,6 +1002,9 @@ async def _run_chat_turn(
                         approval=turn.browser_approval,
                         user_fills=turn.browser_input,
                         offer=turn.browser_offer,
+                        user_messages=_written_by(
+                            all_messages, user.id, shared=team_id is not None
+                        ),
                     ),
                     repeat_guard=earlier,
                     team_id=team_id,
@@ -3186,6 +3203,26 @@ async def decide_browser_send(
     """
     await _get_conversation_or_404(conversation_id, current_user.id, db)
     await asyncio.to_thread(decide_send, current_user, conversation_id, run_id, body)
+
+
+@router.put(
+    "/{conversation_id}/browser/{run_id}/auto-approve", status_code=status.HTTP_204_NO_CONTENT
+)
+async def switch_browser_auto_approve(
+    conversation_id: uuid.UUID,
+    run_id: uuid.UUID,
+    body: BrowserAutoApproveRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Let a running `browse_web` send forms and press buttons without asking, or ask again.
+
+    Turning it on also approves a form that waits now. It holds for this browser only, never for what
+    only the user can enter, and only the user whose message started the browser can change it. The
+    stream's `browser_auto_approve` events say where it is.
+    """
+    await _get_conversation_or_404(conversation_id, current_user.id, db)
+    await asyncio.to_thread(switch_auto_approve, current_user, conversation_id, run_id, body)
 
 
 @router.patch("/{conversation_id}/read", status_code=status.HTTP_204_NO_CONTENT)

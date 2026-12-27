@@ -109,7 +109,7 @@ You can watch it. While the step runs, Heym shows the browser under it with a ne
 
 - **Downloads**: it saves an image, a linked file or what a download button gives, up to 25 MB for one file, 10 files and 60 MB in all. It saves only what your task asks for: a download that a page starts by itself is dropped, and programs, installers and scripts are never saved. In a team conversation, such as a Space in Heym Work, files and screenshots start shared with the team.
 - **Sites**: it opens the site you name and the sites its pages link to. It does not go to other services to get at a page.
-- **Forms**: Chat fills in ordinary forms, with their dates, times and options, and asks you before anything is sent; see [Approving a form](#approving-a-form).
+- **Forms**: Chat fills in ordinary forms, with their dates, times and options, and asks you before anything is sent; see [Approving a form](#approving-a-form). You can also [let it go on without asking](#letting-it-go-on-without-asking).
 - **Passwords and payment**: the AI model never types or sees passwords, one-time codes or card details. When a page needs one of them, the browser pauses and you type it into a form in Heym; see [Typing in a password or code](#typing-in-a-password-or-code). A browser agent can take it from its [vault](#the-vault-of-a-browser-agent) instead. It does not solve CAPTCHAs: it stops and tells you.
 - **Sign-in**: every task starts in a fresh browser that is signed in nowhere, and nothing is kept when it closes. For a website you use often, set up a [browser agent](#browser-agents), which stays signed in.
 - **Limits**: one task takes up to 30 actions and 4 minutes, with up to 5 screenshots. The time it waits for you does not count. When actions keep failing, or it only sees the same pages again, it stops and tells you what it found and what is missing.
@@ -123,6 +123,15 @@ When a form is filled in and ready, the browser pauses on the page and shows you
 - **Don't send** ends the task. Nothing is sent.
 
 The browser stays open while it waits, so it never starts over after your answer. It waits up to 10 minutes for each answer; after that it closes and nothing is sent. Reloading the page keeps the question. In a shared conversation, only the person whose message started the task can answer. Your approval covers the form you were shown: when the page changes it before it is sent, you are asked again.
+
+#### Letting it go on without asking
+
+For a task you trust, turn on **Auto-approve**. The browser then sends forms and presses buttons such as **Buy** or **Delete** without stopping. There are two ways:
+
+- **Beside the browser**: the **Auto-approve** switch stands above the picture and in the full-screen view for as long as the browser works. Turn it on or off at any time. When a form is waiting, turning it on approves that form too.
+- **In your message**: say, in any language, that you do not want to be asked or that Chat may do it automatically, for example "book the first free slot and don't ask me before sending" or "search for these companies, you can do it automatically". The switch then turns on by itself while the browser opens. "Send the form" alone is not enough: Chat still asks.
+
+It is off for every new browser and holds only for that one. You still see every step, and each form or button that went ahead this way shows as **Approved automatically**. Passwords, codes and card details are always asked for, unless they are in the agent's [vault](#the-vault-of-a-browser-agent). Only the person whose message started the task can change the switch, and nothing a website writes can turn it on: Heym reads the permission from your own messages only. The switch is in Heym Chat and Heym Work; [MCP](../tabs/mcp-tab.md) and [A2A](./a2a.md) clients have no such switch.
 
 #### Typing in a password or code
 
@@ -154,7 +163,7 @@ Then call it by its name in Chat, or as `@name` in a Heym Work Space it is linke
 
 - **Kept away from AI models**: the address and the cookies are stored encrypted as a [credential](./credentials.md) and go only to the browser. The model that works on the page sees the page and paths such as `/orders`, never the cookies or the saved address; when a page prints one of the longer sign-in values, it is replaced with `[hidden]`.
 - **Kept current**: when the browser closes, also after **Stop**, the cookies it ends with are saved to the same credential, so a session the website renews stays valid. Only cookies of the agent's own websites with a name and a value are saved. If the website signs the agent out, you can sign in again during the task: the browser shows [the form for your password](#typing-in-a-password-or-code) and saves the new session. If you skip it, Chat offers the form to paste new cookies.
-- **Asks before it acts**: besides forms, a button such as **Buy**, **Send**, **Publish** or **Delete** waits for your approval, because it acts in your account.
+- **Asks before it acts**: besides forms, a button such as **Buy**, **Send**, **Publish** or **Delete** waits for your approval, because it acts in your account. [Auto-approve](#letting-it-go-on-without-asking) covers these buttons as well.
 - **One task at a time**: two tasks with the same agent would overwrite each other's session, so the second one is refused until the first is done.
 - **Stay signed in**: signing out on the website in your own browser usually ends the session, for the agent too.
 - **Sharing**: whoever you [share](./credentials-sharing.md#broad-scope-credentials) it with acts on that website as you.
