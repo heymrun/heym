@@ -87,6 +87,15 @@ export interface BrowserDecision {
   values?: string[]
 }
 
+/** A browser of the user that waits for them: before it sends something, or for their input. */
+export interface WaitingBrowser {
+  question_id: string
+  conversation_id: string
+  conversation_title: string
+  kind: 'approval' | 'input'
+  url: string
+}
+
 /** One action in the browser. A step without an end when the browser closes was stopped. */
 export interface BrowserStep {
   index: number

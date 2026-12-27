@@ -1,117 +1,66 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useMediaQuery } from "@vueuse/core";
 import { CircleAlert, LoaderCircle } from "lucide-vue-next";
 import { DropdownMenuRoot, DropdownMenuTrigger } from "radix-vue";
 import { useRouter } from "vue-router";
 
+import type { WaitingBrowser } from "@/types/chat";
 import type { ActiveExecutionItem } from "@/types/workflow";
 import ActiveWorkflowsDropdown from "@/components/Layout/ActiveWorkflowsDropdown.vue";
-import { workflowApi } from "@/services/api";
-
-const POLL_INTERVAL_MS = 10_000;
+import { useLiveActivity } from "@/composables/useLiveActivity";
 
 const router = useRouter();
 const isDesktop = useMediaQuery("(min-width: 768px)");
-const executions = ref<ActiveExecutionItem[]>([]);
 const isOpen = ref(false);
-const hasLoaded = ref(false);
-const isInitialLoading = ref(false);
-const refreshFailed = ref(false);
+const {
+  executions,
+  browsers,
+  count: activeCount,
+  hasLoaded,
+  isInitialLoading,
+  refreshFailed,
+} = useLiveActivity(isDesktop);
 
-let pollingInterval: number | null = null;
-let requestInFlight = false;
-let requestGeneration = 0;
-let isUnmounted = false;
-
-const activeWorkflowCount = computed((): number => executions.value.length);
 const pendingReviewCount = computed(
   (): number => executions.value.filter((item) => item.status === "pending").length,
 );
-const runningCount = computed(
-  (): number => activeWorkflowCount.value - pendingReviewCount.value,
-);
+const pendingCount = computed((): number => pendingReviewCount.value + browsers.value.length);
+const runningCount = computed((): number => activeCount.value - pendingCount.value);
 const badgeTitle = computed((): string => {
   if (refreshFailed.value) {
-    return activeWorkflowCount.value > 0
-      ? `${activeWorkflowCount.value} active · Latest refresh failed`
+    return activeCount.value > 0
+      ? `${activeCount.value} active · Latest refresh failed`
       : "Active workflows unavailable";
   }
-  if (activeWorkflowCount.value === 0) {
+  if (activeCount.value === 0) {
     return "No active workflows";
   }
-  const parts: string[] = [];
-  if (runningCount.value > 0) {
-    parts.push(
-      `${runningCount.value} running`,
-    );
-  }
-  if (pendingReviewCount.value > 0) {
-    parts.push(
-      `${pendingReviewCount.value} pending review${pendingReviewCount.value === 1 ? "" : "s"}`,
-    );
-  }
-  return parts.join(" · ");
+  const waiting = browsers.value.length;
+  return [
+    runningCount.value > 0 && `${runningCount.value} running`,
+    pendingReviewCount.value > 0
+      && `${pendingReviewCount.value} pending review${pendingReviewCount.value === 1 ? "" : "s"}`,
+    waiting > 0 && `${waiting} browser${waiting === 1 ? " waits" : "s wait"} for you`,
+  ].filter(Boolean).join(" · ");
 });
 const badgeAriaLabel = computed((): string => {
   const summary = badgeTitle.value;
   return `${summary}. Open live workflow list`;
 });
 const hasPendingOnly = computed(
-  (): boolean => pendingReviewCount.value > 0 && runningCount.value === 0,
+  (): boolean => pendingCount.value > 0 && runningCount.value === 0,
 );
 const hasMixed = computed(
-  (): boolean => pendingReviewCount.value > 0 && runningCount.value > 0,
+  (): boolean => pendingCount.value > 0 && runningCount.value > 0,
 );
 const pendingShare = computed(
-  (): number => (pendingReviewCount.value / activeWorkflowCount.value) * 100,
+  (): number => (pendingCount.value / activeCount.value) * 100,
 );
 const runningShare = computed((): number => 100 - pendingShare.value);
 const mixedFillStyle = computed(() => ({
   background: `conic-gradient(from 180deg, rgb(16 185 129 / 0.14) 0 ${runningShare.value}%, rgb(245 158 11 / 0.16) ${runningShare.value}% 100%)`,
 }));
-
-async function refreshActiveWorkflows(): Promise<void> {
-  if (!isDesktop.value || requestInFlight) return;
-
-  requestInFlight = true;
-  const generation = ++requestGeneration;
-  if (!hasLoaded.value) {
-    isInitialLoading.value = true;
-  }
-
-  try {
-    const response = await workflowApi.getActiveExecutions();
-    if (isUnmounted || generation !== requestGeneration || !isDesktop.value) return;
-    executions.value = response;
-    hasLoaded.value = true;
-    refreshFailed.value = false;
-  } catch {
-    if (isUnmounted || generation !== requestGeneration || !isDesktop.value) return;
-    refreshFailed.value = true;
-  } finally {
-    requestInFlight = false;
-    if (generation === requestGeneration) {
-      isInitialLoading.value = false;
-    }
-  }
-}
-
-function stopPolling(): void {
-  if (pollingInterval !== null) {
-    window.clearInterval(pollingInterval);
-    pollingInterval = null;
-  }
-  requestGeneration += 1;
-}
-
-function startPolling(): void {
-  stopPolling();
-  void refreshActiveWorkflows();
-  pollingInterval = window.setInterval(() => {
-    void refreshActiveWorkflows();
-  }, POLL_INTERVAL_MS);
-}
 
 function openLiveWorkflow(workflow: ActiveExecutionItem): void {
   isOpen.value = false;
@@ -129,28 +78,13 @@ function openLiveWorkflow(workflow: ActiveExecutionItem): void {
   });
 }
 
-watch(
-  isDesktop,
-  (desktop) => {
-    if (desktop) {
-      startPolling();
-      return;
-    }
-    isOpen.value = false;
-    stopPolling();
-  },
-  { immediate: true },
-);
+function openChat(browser: WaitingBrowser): void {
+  isOpen.value = false;
+  void router.push({ name: "chat-detail", params: { id: browser.conversation_id } });
+}
 
-watch(activeWorkflowCount, (count) => {
-  if (count === 0) {
-    isOpen.value = false;
-  }
-});
-
-onUnmounted(() => {
-  isUnmounted = true;
-  stopPolling();
+watch([isDesktop, activeCount], ([desktop, count]) => {
+  if (!desktop || count === 0) isOpen.value = false;
 });
 </script>
 
@@ -190,7 +124,7 @@ onUnmounted(() => {
     </span>
 
     <DropdownMenuRoot
-      v-else-if="activeWorkflowCount > 0"
+      v-else-if="activeCount > 0"
       v-model:open="isOpen"
     >
       <DropdownMenuTrigger as-child>
@@ -239,7 +173,7 @@ onUnmounted(() => {
               />
             </svg>
           </template>
-          <span class="relative">{{ activeWorkflowCount }}</span>
+          <span class="relative">{{ activeCount }}</span>
           <span class="absolute -right-0.5 -top-0.5 flex h-2.5 w-2.5">
             <span
               class="absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 motion-reduce:animate-none"
@@ -255,8 +189,10 @@ onUnmounted(() => {
 
       <ActiveWorkflowsDropdown
         :workflows="executions"
+        :browsers="browsers"
         :refresh-failed="refreshFailed"
         @select="openLiveWorkflow"
+        @open-chat="openChat"
       />
     </DropdownMenuRoot>
   </div>

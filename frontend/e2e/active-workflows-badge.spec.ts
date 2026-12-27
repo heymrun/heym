@@ -151,6 +151,44 @@ test("counts pending HITL reviews in the badge number", async ({ page }) => {
   await expect(dropdown.getByText("Pending Codex review")).toHaveCount(1);
 });
 
+test("counts a browser of Chat that waits and opens its chat", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const chat = "30000000-0000-4000-8000-000000000001";
+  const waiting = (index: number, kind: "approval" | "input"): Record<string, unknown> => ({
+    question_id: `40000000-0000-4000-8000-00000000000${index}`,
+    conversation_id: chat,
+    conversation_title: `Waiting chat ${index}`,
+    run_id: `50000000-0000-4000-8000-00000000000${index}`,
+    url: "https://register.example/search",
+    kind,
+    created_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 600_000).toISOString(),
+  });
+  let browsers = [waiting(1, "approval")];
+  let runs: ActiveExecutionFixture[] = [];
+  await page.clock.install();
+  await page.route("**/api/workflows/executions/active", (route) => route.fulfill({ json: runs }));
+  await page.route("**/api/hitl/approvals/browsers", (route) => route.fulfill({ json: browsers }));
+  await page.goto("/");
+
+  const badge = page.getByTestId("active-workflows-badge");
+  await expect(badge).toHaveText("1");
+  await expect(badge).toHaveAttribute("title", "1 browser waits for you");
+
+  browsers = [waiting(1, "approval"), waiting(2, "input")];
+  runs = [makeActiveExecution(1)];
+  await page.clock.fastForward(10_000);
+  await expect(badge).toHaveText("3");
+  await expect(badge).toHaveAttribute("title", "1 running · 2 browsers wait for you");
+
+  await badge.click();
+  const dropdown = page.getByTestId("active-workflows-dropdown");
+  await expect(dropdown.getByText("The browser waits for your approval")).toHaveCount(1);
+  await expect(dropdown.getByText("The browser needs your input")).toHaveCount(1);
+  await page.getByRole("menuitem", { name: "Open Waiting chat 1, its browser waits for you" }).click();
+  await expect(page).toHaveURL(`/chats/${chat}`);
+});
+
 test("keeps the zero state non-interactive and hides the badge on mobile", async ({ page }) => {
   await page.route("**/api/workflows/executions/active", async (route) => {
     await route.fulfill({ json: [] });

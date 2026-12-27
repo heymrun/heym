@@ -2,16 +2,19 @@
 import {
   DropdownMenuArrow,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuPortal,
 } from "radix-vue";
-import { Activity, ArrowUpRight, CircleAlert, PauseCircle } from "lucide-vue-next";
+import { Activity, CircleAlert } from "lucide-vue-next";
 
+import type { WaitingBrowser } from "@/types/chat";
 import type { ActiveExecutionItem } from "@/types/workflow";
+import ActiveWorkflowsRow from "@/components/Layout/ActiveWorkflowsRow.vue";
 import { activeExecutionStatus } from "@/components/Panels/activeExecutionStatus";
 
 interface Props {
   workflows: ActiveExecutionItem[];
+  /** Browsers of Chat that wait for the user. */
+  browsers: WaitingBrowser[];
   refreshFailed?: boolean;
 }
 
@@ -21,6 +24,7 @@ withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{
   (event: "select", workflow: ActiveExecutionItem): void;
+  (event: "openChat", browser: WaitingBrowser): void;
 }>();
 
 const startedAtFormatter = new Intl.DateTimeFormat(undefined, {
@@ -76,12 +80,12 @@ function itemAriaLabel(workflow: ActiveExecutionItem): string {
               Live Activity
             </p>
             <p class="mt-0.5 text-[11px] leading-tight text-muted-foreground">
-              Click to open a run or pending review
+              Click to open what runs or waits for you
             </p>
           </div>
         </div>
         <span class="rounded-full bg-emerald-500/12 px-2 py-0.5 text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
-          {{ workflows.length }}
+          {{ workflows.length + browsers.length }}
         </span>
       </div>
 
@@ -98,54 +102,26 @@ function itemAriaLabel(workflow: ActiveExecutionItem): string {
         class="active-workflows-scroll overflow-y-auto overscroll-contain p-1"
         data-testid="active-workflows-scroll-area"
       >
-        <DropdownMenuItem
+        <ActiveWorkflowsRow
+          v-for="browser in browsers"
+          :key="browser.question_id"
+          :name="browser.conversation_title"
+          :detail="browser.kind === 'input' ? 'The browser needs your input' : 'The browser waits for your approval'"
+          :label="`Open ${browser.conversation_title}, its browser waits for you`"
+          pending
+          :data-testid="`waiting-browser-${browser.question_id}`"
+          @select="emit('openChat', browser)"
+        />
+        <ActiveWorkflowsRow
           v-for="workflow in workflows"
           :key="workflow.execution_id"
-          class="group flex h-14 cursor-pointer select-none items-center gap-3 rounded-xl px-3 outline-none transition-colors data-[highlighted]:text-foreground"
-          :class="isPendingReview(workflow)
-            ? 'data-[highlighted]:bg-amber-500/10'
-            : 'data-[highlighted]:bg-emerald-500/10'"
-          :aria-label="itemAriaLabel(workflow)"
+          :name="workflow.workflow_name"
+          :detail="formatStartedAt(workflow)"
+          :label="itemAriaLabel(workflow)"
+          :pending="isPendingReview(workflow)"
           :data-testid="`active-workflow-${workflow.execution_id}`"
           @select="emit('select', workflow)"
-        >
-          <span
-            class="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
-            :class="isPendingReview(workflow)
-              ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
-              : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'"
-          >
-            <PauseCircle
-              v-if="isPendingReview(workflow)"
-              class="h-4 w-4"
-            />
-            <Activity
-              v-else
-              class="h-4 w-4"
-            />
-            <span
-              class="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-popover"
-              :class="isPendingReview(workflow) ? 'bg-amber-500' : 'bg-emerald-500'"
-            />
-          </span>
-          <span class="min-w-0 flex-1">
-            <span
-              class="block truncate text-sm font-medium"
-              :title="workflow.workflow_name"
-            >
-              {{ workflow.workflow_name }}
-            </span>
-            <span class="mt-0.5 block text-[11px] text-muted-foreground">
-              {{ formatStartedAt(workflow) }}
-            </span>
-          </span>
-          <ArrowUpRight
-            class="h-4 w-4 shrink-0 text-muted-foreground/60 transition-colors"
-            :class="isPendingReview(workflow)
-              ? 'group-data-[highlighted]:text-amber-600 dark:group-data-[highlighted]:text-amber-400'
-              : 'group-data-[highlighted]:text-emerald-600 dark:group-data-[highlighted]:text-emerald-400'"
-          />
-        </DropdownMenuItem>
+        />
       </div>
 
       <DropdownMenuArrow class="fill-popover stroke-border/70" />

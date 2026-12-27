@@ -208,6 +208,7 @@ import type {
   AssistantToolEndEvent,
   AssistantToolStartEvent,
   BrowserDecision,
+  WaitingBrowser,
   ChatLiveEvent,
   Conversation,
   ConversationCreate,
@@ -3465,6 +3466,12 @@ export const portalApi = {
 };
 
 export const hitlApi = {
+  /** The browsers of Chat that wait for the user. */
+  waitingBrowsers: async (): Promise<WaitingBrowser[]> => {
+    const response = await api.get<WaitingBrowser[]>("/hitl/approvals/browsers");
+    return response.data;
+  },
+
   get: async (token: string): Promise<HITLReview> => {
     const response = await api.get<HITLReview>(`/hitl/${token}`);
     return response.data;

@@ -108,12 +108,13 @@ class Decision:
 
 @dataclass(frozen=True)
 class OpenQuestion:
-    """A form that waits for the user who started its run."""
+    """What a run waits with for the user who started it. Of an ``InputRequest`` it knows only the
+    page and the message: what the page holds and asks for is shown in the chat."""
 
     question_id: uuid.UUID
     conversation_id: uuid.UUID
     run_id: uuid.UUID
-    request: SendRequest
+    request: SendRequest | InputRequest
     asked_at: datetime
     expires_at: datetime
 
@@ -233,7 +234,7 @@ class Question:
     def open(self, request: SendRequest | InputRequest, seconds: float) -> None:
         """Let the user answer for the next ``seconds``.
 
-        The file holds the form as well, so the user's list of open requests can show it while
+        The file holds what is asked as well, so the user's list of open requests can show it while
         the chat is not on their screen.
         """
         self._path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -245,9 +246,11 @@ class Question:
                 "question_id": str(self.id),
                 "user_id": str(self._user_id),
                 "inputs": self._inputs,
-                # Only a form to send stands in the list. What the user has to enter, such as a
-                # password, is asked in the chat, which has the fields for it.
-                "request": asdict(request) if self._inputs is None else None,
+                # A form to send can be approved from the list. What the user has to enter, such as
+                # a password, is asked in the chat, which has the fields for it: the list leads there.
+                "request": {"url": request.url, "message": request.message}
+                if isinstance(request, InputRequest)
+                else asdict(request),
                 "asked_at": now.isoformat(),
                 "expires_at": (now + timedelta(seconds=seconds)).isoformat(),
             },
@@ -319,16 +322,21 @@ def _open_question(path: Path, user_id: uuid.UUID, now: datetime) -> OpenQuestio
     if asked is None or asked.get("user_id") != str(user_id):
         return None
     try:
-        request = dict(asked["request"])
+        stored = dict(asked["request"])
+        request: SendRequest | InputRequest
+        if asked.get("inputs") is None:
+            request = SendRequest(
+                url=str(stored["url"]),
+                button=str(stored["button"]),
+                fields=tuple(FormField(**field) for field in stored["fields"]),
+            )
+        else:
+            request = InputRequest(url=str(stored["url"]), message=str(stored["message"]))
         question = OpenQuestion(
             question_id=uuid.UUID(str(asked["question_id"])),
             conversation_id=uuid.UUID(path.parent.name),
             run_id=uuid.UUID(path.stem),
-            request=SendRequest(
-                url=str(request["url"]),
-                button=str(request["button"]),
-                fields=tuple(FormField(**field) for field in request["fields"]),
-            ),
+            request=request,
             asked_at=datetime.fromisoformat(str(asked["asked_at"])),
             expires_at=datetime.fromisoformat(str(asked["expires_at"])),
         )
@@ -341,7 +349,7 @@ def _open_question(path: Path, user_id: uuid.UUID, now: datetime) -> OpenQuestio
 
 
 def open_questions(user_id: uuid.UUID) -> list[OpenQuestion]:
-    """The forms that wait for this user, the one that ends first first."""
+    """What this user's browsers wait with, the one that ends first first."""
     now = datetime.now(timezone.utc)
     # An answer's name carries a dash, a question's is the run's id alone.
     files = [

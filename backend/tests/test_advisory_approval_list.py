@@ -10,7 +10,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 from sqlalchemy import delete
 
-from app.api.hitl import count_approvals, get_approval, list_approvals
+from app.api.hitl import count_approvals, get_approval, list_approvals, list_waiting_browsers
 from app.config import settings
 from app.db.models import (
     Board,
@@ -26,7 +26,12 @@ from app.db.models import (
     Workflow,
 )
 from app.db.session import async_session_maker
-from app.models.review_schemas import ApprovalCountResponse, ApprovalItem, ApprovalListResponse
+from app.models.review_schemas import (
+    ApprovalCountResponse,
+    ApprovalItem,
+    ApprovalListResponse,
+    WaitingBrowserItem,
+)
 from app.services.chat_browser.approval import (
     AskedField,
     Decision,
@@ -64,6 +69,10 @@ class ApprovalListCase(DecisionCase):
     async def counted(self, user_id: uuid.UUID) -> ApprovalCountResponse:
         async with async_session_maker() as db:
             return await count_approvals(await self.user(user_id), db)
+
+    async def browsers(self, user_id: uuid.UUID) -> list[WaitingBrowserItem]:
+        async with async_session_maker() as db:
+            return await list_waiting_browsers(await self.user(user_id), db)
 
     async def add(self, *rows: object) -> None:
         async with async_session_maker() as db:
@@ -450,7 +459,7 @@ class BrowserFormTests(ApprovalListCase):
             with self.subTest(params):
                 self.assertEqual((await self.listed(self.user_id, **params)).browser_forms, [])
 
-    async def test_a_password_the_browser_asks_for_stays_in_the_chat(self) -> None:
+    async def test_a_password_the_browser_asks_for_is_entered_only_in_the_chat(self) -> None:
         question = Question(self.chat_id, uuid.uuid4(), self.user_id, inputs=1)
         asked = InputRequest(
             "https://portal.example/login",
@@ -459,10 +468,36 @@ class BrowserFormTests(ApprovalListCase):
             fields=(FormField("Email", "ann@test.example"),),
         )
         question.open(asked, 60)
-        self.assertEqual((await self.listed(self.user_id)).browser_forms, [])
-        self.assertEqual((await self.counted(self.user_id)).total, 0)
+        found = await self.listed(self.user_id)
+        self.assertEqual(found.browser_forms, [])
+        (waiting,) = found.browser_inputs
+        self.assertEqual(
+            (waiting.question_id, waiting.conversation_title, waiting.url, waiting.message),
+            (question.id, "Upload the contract", asked.url, "Sign in"),
+        )
+        self.assertEqual((await self.counted(self.user_id)).total, 1)
+        # What the page holds and asks for is in the chat, not in the list or on the disk.
         (stored,) = (self.root / "questions" / self.chat_id.hex).glob("*.json")
-        self.assertNotIn("ann@test.example", stored.read_text())
+        for shown in (stored.read_text(), waiting.model_dump_json()):
+            self.assertNotIn("ann@test.example", shown)
+            self.assertNotIn("Password", shown)
+        for user_id in (self.colleague_id, self.stranger_id):
+            self.assertEqual((await self.listed(user_id)).browser_inputs, [])
+            self.assertEqual((await self.counted(user_id)).total, 0)
+
+    async def test_the_header_hears_only_of_the_users_own_waiting_browsers(self) -> None:
+        self.question(self.chat_id)
+        question = Question(self.chat_id, uuid.uuid4(), self.user_id, inputs=0)
+        question.open(InputRequest("https://portal.example", "Confirm on your phone"), 30)
+        waiting = await self.browsers(self.user_id)
+        # The one that ends first comes first.
+        self.assertEqual([browser.kind for browser in waiting], ["input", "approval"])
+        self.assertEqual({browser.conversation_id for browser in waiting}, {self.chat_id})
+        self.assertEqual(
+            {browser.conversation_title for browser in waiting}, {"Upload the contract"}
+        )
+        for user_id in (self.colleague_id, self.stranger_id):
+            self.assertEqual(await self.browsers(user_id), [])
 
     async def test_an_answer_the_end_and_a_lost_chat_take_it_away(self) -> None:
         answered, run_id = self.question(self.chat_id)
