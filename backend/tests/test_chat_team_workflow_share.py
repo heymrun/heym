@@ -1,4 +1,4 @@
-"""A workflow made in a team's conversation starts shared with that team, to open and run."""
+"""A workflow made in a team's conversation starts shared with that team, to run and edit."""
 
 import copy
 import json
@@ -7,7 +7,7 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -132,17 +132,17 @@ class TeamWorkflowShareTests(unittest.IsolatedAsyncioTestCase):
         outcome = await session.call("save_workflow", {"workflow": copy.deepcopy(dsl)})
         return json.loads(outcome.result)
 
-    async def test_the_conversations_team_can_open_and_run_it(self) -> None:
+    async def test_the_conversations_team_can_run_and_edit_it(self) -> None:
         result = await self._save(self._session(self.maker, self.team.id))
 
         self.assertEqual(result["status"], "created")
-        self.assertEqual(await self._shares(result["workflow_id"]), [(self.team.id, "read")])
+        self.assertEqual(await self._shares(result["workflow_id"]), [(self.team.id, "write")])
         self.assertEqual(result["shared_with_team"]["name"], "Sales")
-        self.assertEqual(result["shared_with_team"]["permission"], "read")
+        self.assertEqual(result["shared_with_team"]["permission"], "write")
         workflow = await self.db.get(Workflow, uuid.UUID(result["workflow_id"]))
         self.assertEqual(
             await get_workflow_permission(self.db, workflow, self.teammate.id, is_admin=False),
-            "read",
+            "write",
         )
         self.assertIsNone(
             await get_workflow_permission(self.db, workflow, self.outsider.id, is_admin=False)
@@ -156,6 +156,38 @@ class TeamWorkflowShareTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entry["action"], "workflow.team_share_add")
         self.assertEqual(str(entry["target_id"]), result["workflow_id"])
         self.assertEqual(entry["team_id"], self.team.id)
+        self.assertEqual(entry["permission"], "write")
+
+    async def test_only_the_team_can_change_it_in_a_later_message(self) -> None:
+        created = await self._save(self._session(self.maker, self.team.id))
+        change = {
+            "workflow": {**copy.deepcopy(DSL), "description": "Saves every lead"},
+            "workflow_id": created["workflow_id"],
+        }
+
+        refused = await self._session(self.outsider, self.team.id).call("save_workflow", change)
+        self.assertNotEqual(json.loads(refused.result).get("status"), "saved")
+        saved = await self._session(self.teammate, self.team.id).call("save_workflow", change)
+        self.assertEqual(json.loads(saved.result)["status"], "saved")
+
+        workflow = await self.db.get(Workflow, uuid.UUID(created["workflow_id"]))
+        self.assertEqual(workflow.description, "Saves every lead")
+        self.assertEqual(workflow.owner_id, self.maker.id)
+
+    async def test_a_later_save_keeps_the_read_access_its_owner_chose(self) -> None:
+        session = self._session(self.maker, self.team.id)
+        created = await self._save(session)
+        await self.db.execute(
+            update(WorkflowTeamShare)
+            .where(WorkflowTeamShare.workflow_id == uuid.UUID(created["workflow_id"]))
+            .values(permission="read")
+        )
+        await self.db.commit()
+
+        saved = await self._save(session, {**DSL, "description": "Saves every lead"})
+
+        self.assertEqual(saved["status"], "saved")
+        self.assertEqual(await self._shares(created["workflow_id"]), [(self.team.id, "read")])
 
     async def test_a_later_save_leaves_the_sharing_to_the_owner(self) -> None:
         session = self._session(self.maker, self.team.id)
@@ -204,7 +236,7 @@ class TeamWorkflowShareTests(unittest.IsolatedAsyncioTestCase):
             None, "Lead scoring", copy.deepcopy(DSL["nodes"]), copy.deepcopy(DSL["edges"])
         )
         result = json.loads(outcome.result)
-        self.assertEqual(await self._shares(result["workflow_id"]), [(self.team.id, "read")])
+        self.assertEqual(await self._shares(result["workflow_id"]), [(self.team.id, "write")])
         self.assertEqual(result["shared_with_team"]["name"], "Sales")
 
     async def test_a_turn_without_build_mode_shares_what_the_builder_makes(self) -> None:
@@ -229,7 +261,7 @@ class TeamWorkflowShareTests(unittest.IsolatedAsyncioTestCase):
         )
         result = json.loads(raw)
         self.assertEqual(result["status"], "created")
-        self.assertEqual(await self._shares(result["workflow_id"]), [(self.team.id, "read")])
+        self.assertEqual(await self._shares(result["workflow_id"]), [(self.team.id, "write")])
         self.assertEqual(result["shared_with_team"]["name"], "Sales")
 
     async def _message(self, build: BuildRequest | None, replies: list[MagicMock]) -> Workflow:
@@ -295,7 +327,7 @@ class TeamWorkflowShareTests(unittest.IsolatedAsyncioTestCase):
             BuildRequest(),
             [_reply(None, ("save_workflow", {"workflow": DSL})), _reply("Built it.")],
         )
-        self.assertEqual(await self._shares(str(workflow.id)), [(self.team.id, "read")])
+        self.assertEqual(await self._shares(str(workflow.id)), [(self.team.id, "write")])
 
     async def test_a_viewers_message_leaves_a_shared_workflow(self) -> None:
         workflow = await self._message(
@@ -306,4 +338,4 @@ class TeamWorkflowShareTests(unittest.IsolatedAsyncioTestCase):
                 _reply("Built it."),
             ],
         )
-        self.assertEqual(await self._shares(str(workflow.id)), [(self.team.id, "read")])
+        self.assertEqual(await self._shares(str(workflow.id)), [(self.team.id, "write")])
