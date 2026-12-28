@@ -263,7 +263,7 @@ tar -czf heym-files.tgz data/files data/plugins
 
 # B. Release image
 heymc exec -T postgres pg_dump -U heym -Fc heym > heym.dump
-heymc exec -T heym tar -C /app/data -czf - files plugins > heym-files.tgz
+heymc exec -T heym sh -c 'mkdir -p /app/data/files /app/data/plugins && tar -C /app/data -czf - files plugins' > heym-files.tgz
 ```
 
 For recovery, see the [Operations Runbook](frontend/src/docs/content/reference/operations-runbook.md#recovery-and-disaster-response).
