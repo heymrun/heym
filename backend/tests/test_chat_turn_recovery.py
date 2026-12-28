@@ -144,6 +144,13 @@ class ChatTurnRecoveryTests(unittest.IsolatedAsyncioTestCase):
         async with async_session_maker() as db:
             await chats.send_message(request, self.conv_id, body, self.user, db)
 
+    async def _regenerate(self, message_id: uuid.UUID) -> None:
+        body = ReplyRegenerate(credential_id=str(self.credential_id), model="gpt-4o")
+        request = MagicMock()
+        request.base_url = "http://localhost:10105"
+        async with async_session_maker() as db:
+            await chats.regenerate_reply(request, self.conv_id, message_id, body, self.user, db)
+
     async def _crash(self, **values: Any) -> None:
         """What a killed process leaves behind: its task is gone and its row is silent."""
         await chats.hand_over([str(self.conv_id)], 5)
@@ -181,6 +188,68 @@ class ChatTurnRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def _events(self) -> list[dict[str, Any]]:
         stored = await registry.stored_events(str(self.conv_id))
         return [json.loads(event[6:]) for event in stored if event.startswith("data: ")]
+
+    async def _stream_rows(self) -> list[tuple[dict[str, Any] | None, bool]]:
+        async with async_session_maker() as db:
+            rows = await db.execute(
+                text(
+                    "SELECT payload, is_done FROM chat_stream_events "
+                    "WHERE conversation_id = :id ORDER BY sequence"
+                ),
+                {"id": self.conv_id},
+            )
+            return [
+                (json.loads(payload[6:]) if payload.startswith("data: ") else None, bool(is_done))
+                for payload, is_done in rows
+            ]
+
+    async def _assert_unfinished_events(
+        self,
+        reply: DashboardMessage | None,
+        *,
+        note: bool,
+        regenerated: bool = False,
+        taken_actions: list[str] | None = None,
+    ) -> dict[str, Any]:
+        rows = await self._stream_rows()
+        self.assertTrue(rows)
+        self.assertEqual(rows[-1], (None, True))
+        self.assertEqual(sum(1 for _, is_done in rows if is_done), 1)
+        events = [payload for payload, is_done in rows if not is_done and payload is not None]
+        if note:
+            assert reply is not None
+            self.assertGreaterEqual(len(events), 2)
+            self.assertEqual(
+                events[-2],
+                {
+                    "type": "content",
+                    "text": chat_turns.GIVEN_UP_NOTE,
+                    "message_id": str(reply.id),
+                },
+            )
+        else:
+            self.assertFalse(any(event.get("type") == "content" for event in events))
+        done = events[-1]
+        self.assertEqual(done["type"], "assistant_done")
+        self.assertIs(done["cancelled"], True)
+        if reply is None:
+            self.assertNotIn("created_at", done)
+            self.assertNotIn("taken_actions", done)
+            self.assertNotIn("version", done)
+            return done
+        self.assertEqual(done["message_id"], str(reply.id))
+        self.assertEqual(done["created_at"], reply.created_at.isoformat())
+        self.assertEqual(done["taken_actions"], [] if taken_actions is None else taken_actions)
+        if regenerated:
+            assert reply.reply_started_at is not None
+            self.assertEqual(done["version"], reply.version)
+            self.assertEqual(done["version_count"], reply.version_count)
+            self.assertEqual(done["reply_started_at"], reply.reply_started_at.isoformat())
+        else:
+            self.assertNotIn("version", done)
+            self.assertNotIn("version_count", done)
+            self.assertNotIn("reply_started_at", done)
+        return done
 
     async def _done_events(self) -> int:
         async with async_session_maker() as db:
@@ -379,7 +448,7 @@ class ChatTurnRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(await self._replies()), 1)
 
     async def test_stop_before_anybody_took_over_ends_the_reply(self) -> None:
-        model = self._speak([call("c1", "get_teams")], None)
+        model = self._speak([call("c1", "get_teams")], None, "Regenerated.")
         await self._send()
         await asyncio.wait_for(model.hanging.wait(), 10)
         await self._crash()
@@ -390,9 +459,17 @@ class ChatTurnRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([step["name"] for step in reply.tool_calls], ["get_teams"])
         self.assertEqual(await self._done_events(), 1)
         await self._assert_nothing_kept()
+        done = await self._assert_unfinished_events(reply, note=False)
+        self.assertEqual(
+            self._stream_events_tail(await self._events(), 2)[0], {"type": "queue_cleared"}
+        )
+        await self._regenerate(uuid.UUID(done["message_id"]))
+        await self._settle()
+        (again,) = await self._replies()
+        self.assertEqual((again.id, again.content, again.version), (reply.id, "Regenerated.", 2))
 
     async def test_a_stop_right_after_the_process_went_keeps_the_reply(self) -> None:
-        model = self._speak([call("c1", "get_teams")], None)
+        model = self._speak([call("c1", "get_teams")], None, "Regenerated.")
         await self._send()
         await asyncio.wait_for(model.hanging.wait(), 10)
         await self._crash(heartbeat_at=datetime.now(timezone.utc))
@@ -406,6 +483,18 @@ class ChatTurnRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(model.asked), 2)
         self.assertEqual(await self._done_events(), 1)
         await self._assert_nothing_kept()
+        done = await self._assert_unfinished_events(reply, note=False)
+        self.assertEqual(
+            self._stream_events_tail(await self._events(), 2)[0], {"type": "queue_cleared"}
+        )
+        await self._regenerate(uuid.UUID(done["message_id"]))
+        await self._settle()
+        (again,) = await self._replies()
+        self.assertEqual((again.id, again.content, again.version), (reply.id, "Regenerated.", 2))
+
+    @staticmethod
+    def _stream_events_tail(events: list[dict[str, Any]], count: int) -> list[dict[str, Any]]:
+        return events[-count:]
 
     async def test_a_live_turn_is_not_taken(self) -> None:
         model = self._speak(None, "Late.")
@@ -493,7 +582,7 @@ class ChatTurnRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.content, "You are in Platform.")
 
     async def test_a_turn_that_keeps_failing_ends_with_a_note(self) -> None:
-        model = self._speak([call("c1", "get_teams")], None)
+        model = self._speak([call("c1", "get_teams")], None, "Regenerated.")
         await self._send()
         await asyncio.wait_for(model.hanging.wait(), 10)
         await self._crash(recoveries=chat_turns.MAX_RECOVERIES)
@@ -505,6 +594,154 @@ class ChatTurnRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self._done_events(), 1)
         self.assertEqual(len(model.asked), 2)
         await self._assert_nothing_kept()
+        done = await self._assert_unfinished_events(reply, note=True)
+        self.assertEqual(
+            self._stream_events_tail(await self._events(), 3)[0], {"type": "queue_cleared"}
+        )
+        await self._regenerate(uuid.UUID(done["message_id"]))
+        await self._settle()
+        (again,) = await self._replies()
+        self.assertEqual((again.id, again.content, again.version), (reply.id, "Regenerated.", 2))
+
+    async def test_giving_up_with_a_running_tool_cancels_it_and_emits_note(self) -> None:
+        reached = asyncio.Event()
+
+        async def hang(*_args: Any, **_kwargs: Any) -> str:
+            reached.set()
+            await asyncio.Event().wait()
+            return ""
+
+        self.teams.side_effect = hang
+        self._speak([call("c1", "get_teams")])
+        await self._send()
+        await asyncio.wait_for(reached.wait(), 10)
+        await self._crash(recoveries=chat_turns.MAX_RECOVERIES)
+        await self._recover()
+
+        (reply,) = await self._replies()
+        self.assertIn("could not continue it", reply.content)
+        self.assertEqual(
+            [(step["name"], step["status"], step["response_summary"]) for step in reply.tool_calls],
+            [("get_teams", "cancelled", "Cancelled")],
+        )
+        await self._assert_nothing_kept()
+        await self._assert_unfinished_events(reply, note=True)
+
+    async def test_abandoned_stop_without_reply_emits_empty_assistant_done(self) -> None:
+        model = self._speak(None)
+        await self._send()
+        await asyncio.wait_for(model.hanging.wait(), 10)
+        await self._crash()
+        async with async_session_maker() as db:
+            await chats.cancel_conversation_stream(self.conv_id, self.user, db)
+
+        self.assertEqual(await self._replies(), [])
+        await self._assert_nothing_kept()
+        done = await self._assert_unfinished_events(None, note=False)
+        self.assertTrue(uuid.UUID(done["message_id"]))
+        self.assertEqual(
+            self._stream_events_tail(await self._events(), 2)[0], {"type": "queue_cleared"}
+        )
+
+    async def _start_regenerated_action_reply(self, *rounds: Any) -> tuple[Model, DashboardMessage]:
+        model = self._speak([call("a1", "create_data_table", name="Leads", columns=[])], *rounds)
+        with patch.object(
+            ai_assistant,
+            "create_data_table_for_chat",
+            AsyncMock(return_value={"id": "dt-1", "name": "Leads"}),
+        ):
+            await self._send("Make a table")
+            await self._settle()
+        (reply,) = await self._replies()
+        await self._regenerate(reply.id)
+        return model, reply
+
+    async def test_giving_up_on_a_regenerated_reply_emits_note_and_version_fields(self) -> None:
+        model, reply = await self._start_regenerated_action_reply(
+            "First answer.", None, "Regenerated again."
+        )
+        await asyncio.wait_for(model.hanging.wait(), 10)
+        await self._crash(recoveries=chat_turns.MAX_RECOVERIES)
+        await self._recover()
+
+        (again,) = await self._replies()
+        self.assertEqual((again.id, again.version, again.version_count), (reply.id, 2, 2))
+        self.assertIn("could not continue it", again.content)
+        await self._assert_nothing_kept()
+        done = await self._assert_unfinished_events(
+            again, note=True, regenerated=True, taken_actions=["Creating data table"]
+        )
+        await self._regenerate(uuid.UUID(done["message_id"]))
+        await self._settle()
+        (third,) = await self._replies()
+        self.assertEqual(
+            (third.id, third.content, third.version), (reply.id, "Regenerated again.", 3)
+        )
+
+    async def test_stopped_turn_on_a_regenerated_reply_emits_version_fields(self) -> None:
+        model, reply = await self._start_regenerated_action_reply(
+            "First answer.", [call("c1", "get_teams")], None, "Regenerated again."
+        )
+        await asyncio.wait_for(model.hanging.wait(), 10)
+        await self._crash(heartbeat_at=datetime.now(timezone.utc))
+        async with async_session_maker() as db:
+            await chats.cancel_conversation_stream(self.conv_id, self.user, db)
+        await self._crash()
+        await self._recover()
+
+        (again,) = await self._replies()
+        self.assertEqual((again.id, again.version, again.version_count), (reply.id, 2, 2))
+        self.assertEqual([step["name"] for step in again.tool_calls], ["get_teams"])
+        await self._assert_nothing_kept()
+        done = await self._assert_unfinished_events(
+            again, note=False, regenerated=True, taken_actions=["Creating data table"]
+        )
+        await self._regenerate(uuid.UUID(done["message_id"]))
+        await self._settle()
+        (third,) = await self._replies()
+        self.assertEqual(
+            (third.id, third.content, third.version), (reply.id, "Regenerated again.", 3)
+        )
+
+    async def test_abandoned_stop_on_a_regenerated_reply_cancels_tool_and_emits_version_fields(
+        self,
+    ) -> None:
+        reached = asyncio.Event()
+
+        async def hang(*_args: Any, **_kwargs: Any) -> str:
+            reached.set()
+            await asyncio.Event().wait()
+            return ""
+
+        self.teams.side_effect = hang
+        _, reply = await self._start_regenerated_action_reply(
+            "First answer.", [call("c1", "get_teams")], "Regenerated again."
+        )
+        await asyncio.wait_for(reached.wait(), 10)
+        await self._crash()
+        async with async_session_maker() as db:
+            await chats.cancel_conversation_stream(self.conv_id, self.user, db)
+
+        (again,) = await self._replies()
+        self.assertEqual((again.id, again.version, again.version_count), (reply.id, 2, 2))
+        self.assertEqual(
+            [(step["name"], step["status"], step["response_summary"]) for step in again.tool_calls],
+            [("get_teams", "cancelled", "Cancelled")],
+        )
+        await self._assert_nothing_kept()
+        done = await self._assert_unfinished_events(
+            again, note=False, regenerated=True, taken_actions=["Creating data table"]
+        )
+        self.assertEqual(
+            self._stream_events_tail(await self._events(), 2)[0], {"type": "queue_cleared"}
+        )
+        self.teams.side_effect = None
+        await self._regenerate(uuid.UUID(done["message_id"]))
+        await self._settle()
+        (third,) = await self._replies()
+        self.assertEqual(
+            (third.id, third.content, third.version), (reply.id, "Regenerated again.", 3)
+        )
 
     async def test_unreadable_steps_end_the_turn_with_a_note(self) -> None:
         model = self._speak([call("c1", "get_teams")], None)
