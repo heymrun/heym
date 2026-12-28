@@ -15,7 +15,7 @@ The **Slack Trigger** node is a zero-input entry point that receives Slack Event
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `credentialId` | UUID | `slack_trigger` credential, or a `slack_bot` credential with a signing secret |
-| `slackEventScope` | string | What starts a run: `all` (default, every event), `messages` (a person's message in a channel or DM), `directMessages` (DMs to the bot), `mentions` (the bot is mentioned), `channel` (messages in one channel) |
+| `slackEventScope` | string | What starts a run: `all` (default, every event), `messages` (a person's message in a channel or DM), `directMessages` (DMs to the bot), `mentions` (the bot is mentioned), `channel` (messages in one channel), `reactions` (someone adds a reaction to a message) |
 | `slackEventChannel` | string | Channel ID for the `channel` scope, e.g. `C0123ABCD` |
 | `slackMentionChannels` | string | **Channels** for the `mentions` scope: comma separated channel IDs or names, e.g. `C0123ABCD, #support`. A mention in any other channel starts nothing. Empty means every channel the bot is in. |
 | `slackEventFilesOnly` | boolean | **Only messages with files**: a run starts only when the message carries files. Follow the trigger with a [Slack](./slack-node.md) node's **Download files** to save them to Heym Drive. |
@@ -31,6 +31,27 @@ With **Mentions of the bot**, fill in **Channels** to limit where a mention star
 An ID keeps working when somebody renames the channel. A name is compared with the channel's current name, which Heym asks Slack for with the bot token (`channels:read`, and `groups:read` for private channels). A Slack Trigger credential has no bot token, so use IDs with it. When a name cannot be looked up, the mention starts nothing.
 
 Slack sends mentions only from channels the bot is in, so invite it to each channel first.
+
+## Every message in a channel
+
+To hear everything people write, set **Start on** to **Messages in channels and DMs**, or to **Messages in one channel**. The app needs one bot event and one scope for each kind of conversation:
+
+| Conversation | Bot event | Scope |
+|--------------|-----------|-------|
+| Public channel | `message.channels` | `channels:history` |
+| Private channel | `message.groups` | `groups:history` |
+| DM with the bot | `message.im` | `im:history` |
+| Group DM | `message.mpim` | `mpim:history` |
+
+The manifest from a Slack Bot credential sets all of them. Slack sends messages only from conversations the bot is in, so invite it to each channel (`/invite @Heym`).
+
+**Every event the app receives** starts on more than messages: on reactions and emoji changes too, and twice for a mention, once as a message and once as a mention.
+
+## Reactions
+
+With **Reactions added to messages**, a run starts when someone adds a reaction. The event has no text. It carries the emoji name in `$nodeLabel.event.reaction`, and the message in `$nodeLabel.event.item.channel` and `$nodeLabel.event.item.ts`, which a [Slack](./slack-node.md) node's **Reply in thread** takes as channel and thread. Add a [Condition](./condition-node.md) node on the emoji name to act on one emoji only.
+
+The app needs the `reaction_added` bot event and the `reactions:read` scope. The manifest sets both. It also subscribes to `reaction_removed` and `emoji_changed`, which start a run only with **Every event the app receives**.
 
 ## Direct messages
 
@@ -61,7 +82,7 @@ To start on DMs, the app needs the `im:history` scope, the `message.im` bot even
 3. Paste the Webhook URL into the **Request URL** field
 4. Slack sends a URL verification challenge — Heym responds automatically within milliseconds
 5. The field turns green: ✓ Verified
-6. Subscribe to the **Bot Events** you need (e.g. `message.channels`, `reaction_added`)
+6. Subscribe to the **Bot Events** you need: `app_mention`, `message.channels`, `message.groups`, `message.im`, `message.mpim`, `reaction_added`, `reaction_removed`, `emoji_changed`
 7. Save your changes and reinstall the app to your workspace if prompted
 
 ## Output Fields
@@ -77,6 +98,8 @@ After the node triggers, downstream nodes can access:
 | `$nodeLabel.event.channel` | Channel ID |
 | `$nodeLabel.event.ts` | Event timestamp |
 | `$nodeLabel.event.files` | Files shared with the message, when it has any |
+| `$nodeLabel.event.reaction` | Emoji name of a reaction, e.g. `eyes` |
+| `$nodeLabel.event.item` | The message a reaction is on, with its `channel` and `ts` |
 | `$nodeLabel.headers` | Sanitized HTTP headers from Slack |
 
 ## Example Workflow

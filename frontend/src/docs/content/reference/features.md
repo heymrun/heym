@@ -108,7 +108,7 @@ Pairs with [Telegram](../nodes/telegram-node.md), [Agent Node](../nodes/agent-no
 
 #### [Slack Trigger](../nodes/slack-trigger-node.md)
 
-The Slack Trigger node receives Slack Events API webhooks and starts a workflow automatically after verifying the request signature with a Slack Trigger or Slack Bot credential. With a Slack Bot credential it ignores the bot's own posts and edits. It can start on every event, on messages, on direct messages, or on mentions of the bot, in all channels or only in the ones you choose. It exposes the event payload and sanitized headers for downstream routing, [LLM](../nodes/llm-node.md)-based classification, and reply flows.
+The Slack Trigger node receives Slack Events API webhooks and starts a workflow automatically after verifying the request signature with a Slack Trigger or Slack Bot credential. With a Slack Bot credential it ignores the bot's own posts and edits. It can start on every event, on messages, on direct messages, on reactions, or on mentions of the bot, in all channels or only in the ones you choose. It exposes the event payload and sanitized headers for downstream routing, [LLM](../nodes/llm-node.md)-based classification, and reply flows.
 
 Pairs with [Slack](../nodes/slack-node.md), [Agent Node](../nodes/agent-node.md), and [Third-Party Integrations](./integrations.md).
 

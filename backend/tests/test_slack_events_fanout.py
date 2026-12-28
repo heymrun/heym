@@ -67,6 +67,12 @@ CHANNEL_MESSAGE = {
 }
 MENTION = {"type": "app_mention", "channel": "C01", "user": "U1", "text": "<@B1> help"}
 SUPPORT_MENTION = {**MENTION, "channel": "C0SUPPORT1"}
+REACTION = {
+    "type": "reaction_added",
+    "user": "U1",
+    "reaction": "eyes",
+    "item": {"type": "message", "channel": "C01", "ts": "1.2"},
+}
 
 
 class EventScopeTests(unittest.TestCase):
@@ -94,6 +100,25 @@ class EventScopeTests(unittest.TestCase):
         self.assertFalse(self._matches("channel", CHANNEL_MESSAGE, slackEventChannel="C02"))
         self.assertFalse(self._matches("channel", CHANNEL_MESSAGE))
 
+    def test_reactions_only_start_when_one_is_added(self) -> None:
+        self.assertTrue(self._matches("reactions", REACTION))
+        self.assertFalse(self._matches("reactions", {**REACTION, "type": "reaction_removed"}))
+        self.assertFalse(self._matches("reactions", {"type": "emoji_changed", "subtype": "add"}))
+        self.assertFalse(self._matches("reactions", CHANNEL_MESSAGE))
+        self.assertFalse(slack_api._event_matches({"slackEventScope": "reactions"}, {}))
+
+    def test_message_scopes_never_start_on_reactions_or_emoji(self) -> None:
+        for scope in ("messages", "directMessages", "mentions"):
+            for event in (REACTION, {"type": "emoji_changed", "subtype": "add"}):
+                self.assertFalse(self._matches(scope, event), (scope, event["type"]))
+        self.assertFalse(self._matches("channel", REACTION, slackEventChannel="C01"))
+
+    def test_messages_hear_private_channels_and_group_dms(self) -> None:
+        for channel_type in ("group", "mpim"):
+            event = {**CHANNEL_MESSAGE, "channel_type": channel_type}
+            self.assertTrue(self._matches("messages", event), channel_type)
+            self.assertFalse(self._matches("directMessages", event), channel_type)
+
 
 class FilesOnlyTests(unittest.TestCase):
     FILE = {"id": "F0CASE001", "name": "claim.pdf"}
@@ -111,6 +136,18 @@ class FilesOnlyTests(unittest.TestCase):
         on = {"slackEventFilesOnly": True}
         self.assertFalse(slack_api._event_matches(on, {"event": {"type": "reaction_added"}}))
         self.assertTrue(slack_api._event_matches(on, {"event": {**DM, "files": [self.FILE]}}))
+
+    def test_files_only_left_on_does_not_block_reactions(self) -> None:
+        on = {"slackEventScope": "reactions", "slackEventFilesOnly": True}
+        self.assertTrue(slack_api._event_matches(on, {"event": REACTION}))
+
+    def test_the_bots_own_reaction_is_an_echo(self) -> None:
+        authorizations = [{"user_id": "U0BOT1", "is_bot": True}]
+        own = {"event": {**REACTION, "user": "U0BOT1"}, "authorizations": authorizations}
+        self.assertTrue(slack_api._is_bot_echo(own))
+        self.assertFalse(
+            slack_api._is_bot_echo({"event": REACTION, "authorizations": authorizations})
+        )
 
     def test_the_apps_own_upload_is_an_echo(self) -> None:
         upload = {**CHANNEL_MESSAGE, "user": "U0BOT1", "subtype": "file_share"}
