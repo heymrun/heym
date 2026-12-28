@@ -119,7 +119,7 @@ async function copy(kind: "url" | "events" | "manifest"): Promise<void> {
         </button>
       </div>
       <p class="text-muted-foreground">
-        Messages, DMs and mentions reach every Slack Trigger that uses this credential.
+        Messages, DMs, mentions and reactions reach every Slack Trigger that uses this credential.
       </p>
     </template>
     <p class="text-muted-foreground">
@@ -131,6 +131,12 @@ async function copy(kind: "url" | "events" | "manifest"): Promise<void> {
       >
         {{ copied === 'manifest' ? 'Manifest copied' : 'Copy app manifest' }}
       </button>
+    </p>
+    <p
+      v-if="!eventsUrl"
+      class="text-muted-foreground"
+    >
+      Copy it again after saving and paste it into the app's App Manifest page. Only then does it carry the events a Slack Trigger needs.
     </p>
   </div>
 </template>

@@ -127,7 +127,7 @@ def _app_bot_users(body: dict[str, Any]) -> set[str]:
 
 # Message subtypes that are still a person writing; joins, topic changes and the like are not.
 _PERSON_SUBTYPES = frozenset({None, "", "file_share", "thread_broadcast"})
-EVENT_SCOPES = frozenset({"all", "messages", "directMessages", "mentions", "channel"})
+EVENT_SCOPES = frozenset({"all", "messages", "directMessages", "mentions", "channel", "reactions"})
 
 
 def _event_matches(node_data: dict[str, Any], body: dict[str, Any]) -> bool:
@@ -136,15 +136,18 @@ def _event_matches(node_data: dict[str, Any], body: dict[str, Any]) -> bool:
     `all` (the default, and what older nodes have) starts on every event. The other scopes
     start on a person's message: `messages` anywhere the bot hears, `directMessages` in a
     DM with the bot, `mentions` when the bot is mentioned, `channel` in `slackEventChannel`.
-    `slackEventFilesOnly` also requires the message to carry files. `MentionedChannel` checks
-    the channel filter of `mentions`, which can need a call to Slack.
+    `reactions` starts when someone adds a reaction. `slackEventFilesOnly` also requires the
+    message to carry files; a reaction never does, so it does not apply there.
+    `MentionedChannel` checks the channel filter of `mentions`, which can need a call to Slack.
     """
     event = body.get("event")
+    scope = str(node_data.get("slackEventScope") or "all")
+    if scope == "reactions":
+        return isinstance(event, dict) and event.get("type") == "reaction_added"
     if node_data.get("slackEventFilesOnly") and not (
         isinstance(event, dict) and isinstance(event.get("files"), list) and event["files"]
     ):
         return False
-    scope = str(node_data.get("slackEventScope") or "all")
     if scope == "all":
         return True
     if not isinstance(event, dict):

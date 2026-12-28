@@ -91,10 +91,14 @@ The app needs the `chat:write.customize` scope. The manifest includes it; an app
 
 1. In the credential dialog, choose **Slack Bot (Token)** and select **Copy app manifest**.
 2. At [api.slack.com/apps](https://api.slack.com/apps), create an app **from a manifest** and paste it. The manifest asks for every scope the operations need.
-3. Install the app to your workspace, then paste the **Bot User OAuth Token** and the **Signing Secret** into the credential and save it. Copy the manifest again after saving: it then also carries the credential's interactivity and events URLs.
+3. Install the app to your workspace, then paste the **Bot User OAuth Token** and the **Signing Secret** into the credential and save it. Copy the manifest again after saving and paste it into the app's **App Manifest** page: it then also carries the credential's interactivity and events URLs, and the events a Slack Trigger listens to. Reinstall the app if Slack asks for it.
 4. Open the credential again and copy its **Interactivity Request URL** into the Slack app under **Interactivity & Shortcuts**. Approvals, buttons and forms send their answers there.
-5. For a [Slack Trigger](./slack-trigger-node.md), copy the credential's **Event Subscriptions Request URL** too. Every Slack Trigger on the credential hears messages, DMs and mentions through it.
+5. For a [Slack Trigger](./slack-trigger-node.md), copy the credential's **Event Subscriptions Request URL** too. Every Slack Trigger on the credential hears messages, DMs, mentions and reactions through it.
 6. Invite the bot to private channels it should post in (`/invite @Heym`).
+
+The manifest includes `incoming-webhook`, so Slack asks for a channel while you install the app. It creates an Incoming Webhook URL for that channel, which you can use in a Slack Webhook credential. The bot itself is not limited to the channel.
+
+An app you already have keeps its own settings. Pasting the manifest over them replaces them, so when other tools use the same app, add the missing scopes and events by hand instead.
 
 Download files needs the `files:read` scope and Send files needs `files:write`. The manifest includes both; an app created from an older manifest must add them and be reinstalled to the workspace.
 

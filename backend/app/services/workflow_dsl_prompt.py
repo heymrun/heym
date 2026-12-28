@@ -225,7 +225,7 @@ In workflow expressions:
 - **Data fields**:
   - `label`: Node identifier (e.g., "slackEvent")
   - `credentialId`: UUID of a `slack_trigger` credential, or a `slack_bot` credential that has a signing secret
-  - `slackEventScope` (optional, default `"all"`): `"all"` (every event) | `"messages"` (a person's message in a channel or DM; no duplicate for mentions) | `"directMessages"` (DMs to the bot, `channel_type` `im`) | `"mentions"` (`app_mention`) | `"channel"` (messages in `slackEventChannel`)
+  - `slackEventScope` (optional, default `"all"`): `"all"` (every event) | `"messages"` (a person's message in a channel or DM; no duplicate for mentions) | `"directMessages"` (DMs to the bot, `channel_type` `im`) | `"mentions"` (`app_mention`) | `"channel"` (messages in `slackEventChannel`) | `"reactions"` (someone adds a reaction). Always set it: `"all"` also starts on reactions and emoji changes, which have no `text`, and twice for a mention. Use `"messages"` for a workflow that reads what people write.
   - `slackEventChannel`: channel id (`C…`) for `slackEventScope: "channel"`
   - `slackMentionChannels` (optional, `slackEventScope: "mentions"`): the only channels a mention starts a run in, comma-separated ids or names, e.g. `"C0123ABCD, #support"`; empty means every channel. Prefer ids: names need a `slack_bot` credential.
   - `slackEventFilesOnly` (bool, optional): only messages that carry files start a run; follow it with a `slack` node `downloadFile` (`slackFile: "$slackEvent.event"`) to save them to Drive
@@ -239,11 +239,12 @@ In workflow expressions:
   - `$<label>.event.user` — Slack user ID who triggered the event
   - `$<label>.event.ts` — event timestamp
   - `$<label>.event.files` — files shared with the message (download them with the `slack` node's `downloadFile`)
+  - `$<label>.event.reaction`, `$<label>.event.item.channel`, `$<label>.event.item.ts` — for a reaction: the emoji name, and the channel and `ts` of the message it is on (a reaction has no `event.channel` and no `event.text`)
   - `$<label>.headers` — sanitized HTTP headers from Slack
 
 **Example node JSON:**
 ```json
-{"id": "n1", "type": "slackTrigger", "position": {"x": 100, "y": 100}, "data": {"label": "slackEvent", "credentialId": "<slack_trigger_credential_id>"}}
+{"id": "n1", "type": "slackTrigger", "position": {"x": 100, "y": 100}, "data": {"label": "slackEvent", "credentialId": "<slack_trigger_credential_id>", "slackEventScope": "messages"}}
 ```
 
 **Example downstream expressions:**

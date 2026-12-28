@@ -22,6 +22,7 @@ const SCOPES = [
   { value: "directMessages", label: "Direct messages to the bot" },
   { value: "mentions", label: "Mentions of the bot" },
   { value: "channel", label: "Messages in one channel" },
+  { value: "reactions", label: "Reactions added to messages" },
 ];
 
 const scope = computed((): string => String(selectedNode.value?.data.slackEventScope || "all"));
@@ -91,10 +92,28 @@ function copyEventsUrl(): void {
           :bot-credential-id="botCredentialId"
           @update:model-value="updateNodeData('slackMentionChannels', $event)"
         />
-        <p class="text-xs text-muted-foreground">
+        <p
+          v-if="scope === 'reactions'"
+          class="text-xs text-muted-foreground"
+        >
+          Needs the reaction_added event and the reactions:read scope; the Slack Bot manifest sets both.
+        </p>
+        <p
+          v-else
+          class="text-xs text-muted-foreground"
+        >
           DMs need the app's Messages tab and the message.im event; the Slack Bot manifest sets both.
         </p>
-        <label class="flex items-center gap-2 text-sm">
+        <p
+          v-if="scope === 'all'"
+          class="text-xs text-muted-foreground"
+        >
+          Reactions and emoji changes start a run too, and a mention starts two: one as a message, one as a mention.
+        </p>
+        <label
+          v-if="scope !== 'reactions'"
+          class="flex items-center gap-2 text-sm"
+        >
           <input
             type="checkbox"
             :checked="!!selectedNode.data.slackEventFilesOnly"
@@ -103,7 +122,7 @@ function copyEventsUrl(): void {
           <span>Only messages with files</span>
         </label>
         <p
-          v-if="selectedNode.data.slackEventFilesOnly"
+          v-if="scope !== 'reactions' && selectedNode.data.slackEventFilesOnly"
           class="text-xs text-muted-foreground"
         >
           A Slack node with Download files after this trigger saves them to Heym Drive.
