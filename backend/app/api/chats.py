@@ -1548,32 +1548,85 @@ async def _process_chat_queue(
             _handed_over.discard(conv_id)
 
 
+@dataclass(frozen=True)
+class _UnfinishedReply:
+    """What `_save_unfinished_reply` wrote to the database, for the final stream events."""
+
+    message_id: uuid.UUID
+    saved_at: datetime | None
+    reply_fields: dict[str, Any]
+    note: str = ""
+
+
 async def _save_unfinished_reply(
     db: AsyncSession, row: DashboardChatTurn, record: ReplyRecord, note: str = ""
-) -> None:
+) -> _UnfinishedReply:
     """Save what the user already saw of a reply whose process is gone and that ends here."""
     stop_running_steps(record.tool_calls, "Cancelled")
     content = record.content + note
+    regenerate_of = row.settings.get("regenerate_of") if row.settings is not None else None
+    regenerate_id = uuid.UUID(regenerate_of) if regenerate_of else None
+    message_id = regenerate_id or row.message_id
     if row.settings is None or not (content or record.tool_calls):
-        return
-    regenerate_of = row.settings.get("regenerate_of")
-    await _store_reply(
+        return _UnfinishedReply(message_id, None, {})
+    earlier: EarlierReply | None = None
+    if regenerate_id is not None:
+        reply = await db.get(DashboardMessage, regenerate_id)
+        if reply is None:
+            return _UnfinishedReply(message_id, None, {})
+        earlier = EarlierReply.of(reply, await reply_versions(db, reply.id))
+    saved_at = datetime.now(timezone.utc)
+    reply_fields = await _store_reply(
         db,
         ChatTurn(
             content="",
             credential_id=uuid.UUID(row.settings["credential_id"]),
             model=row.settings["model"],
             attachments=[],
-            regenerate_of=uuid.UUID(regenerate_of) if regenerate_of else None,
+            regenerate_of=regenerate_id,
         ),
-        row.message_id,
+        message_id,
         row.conversation_id,
         content,
         record.tool_calls or None,
-        datetime.now(timezone.utc),
-        None,
+        saved_at,
+        earlier,
         row.started_at,
     )
+    return _UnfinishedReply(message_id, saved_at, reply_fields, note)
+
+
+async def _finish_unfinished_turn(
+    db: AsyncSession,
+    row: DashboardChatTurn,
+    record: ReplyRecord,
+    note: str = "",
+    *,
+    stop_event: str | None = None,
+) -> None:
+    """Save what the user saw of an ended turn, delete its row, and close its stream."""
+    conv_id = str(row.conversation_id)
+    saved = await _save_unfinished_reply(db, row, record, note)
+    await db.delete(row)
+    await db.commit()
+    if stop_event is not None:
+        await registry.publish(conv_id, {"type": stop_event})
+    message_id = str(saved.message_id)
+    if saved.note:
+        await registry.publish(
+            conv_id, {"type": "content", "text": saved.note, "message_id": message_id}
+        )
+    await registry.publish(
+        conv_id,
+        {
+            "type": "assistant_done",
+            "message_id": message_id,
+            "cancelled": True,
+            **_saved_at_field(saved.saved_at),
+            **saved.reply_fields,
+        },
+    )
+    await registry.finish(conv_id)
 
 
 async def _recorded_reply(row: DashboardChatTurn) -> ReplyRecord:
@@ -1598,10 +1651,7 @@ async def continue_turn(conversation_id: uuid.UUID) -> None:
         await registry.drop_finished_events(conv_id)
         if not conversation.is_running:
             # Stopped after its process had gone.
-            await _save_unfinished_reply(db, row, await _recorded_reply(row))
-            await db.delete(row)
-            await db.commit()
-            await registry.finish(conv_id)
+            await _finish_unfinished_turn(db, row, await _recorded_reply(row))
             return
         turn: ChatTurn | None = None
         if row.settings is not None:
@@ -1678,16 +1728,11 @@ async def _give_up_turn(
     record: ReplyRecord,
 ) -> None:
     """End a turn that cannot go on: keep what the user saw and say that it stopped there."""
-    conv_id = str(row.conversation_id)
-    await _save_unfinished_reply(db, row, record, chat_turns.GIVEN_UP_NOTE)
     conversation.is_running = False
     conversation.has_unread = True
     await db.flush()
     stop_event = await _stop_queue(db, conversation)
-    await db.delete(row)
-    await db.commit()
-    await registry.publish(conv_id, {"type": stop_event})
-    await registry.finish(conv_id)
+    await _finish_unfinished_turn(db, row, record, chat_turns.GIVEN_UP_NOTE, stop_event=stop_event)
 
 
 MCP_CONVERSATION_SOURCE = "mcp"
@@ -2466,17 +2511,15 @@ async def cancel_conversation_stream(
         conversation.is_running = False
     row = await chat_turns.lock_turn(db, conversation_id)
     # Its process is gone and none has taken over yet, so nobody else saves and ends the reply.
-    abandoned = not found and row is not None and chat_turns.is_silent(row)
-    if abandoned:
-        await _save_unfinished_reply(db, row, await _recorded_reply(row))
+    if not found and row is not None and chat_turns.is_silent(row):
+        await _finish_unfinished_turn(db, row, await _recorded_reply(row), stop_event=event)
+        return
     # Otherwise the row stays: the process that runs the turn ends it, or `continue_turn` does
     # when that process turns out to be gone.
-    if row is not None and (found or abandoned):
+    if row is not None and found:
         await db.delete(row)
     await db.commit()
     await registry.publish(str(conversation_id), {"type": event})
-    if abandoned:
-        await registry.finish(str(conversation_id))
 
 
 async def _resolve_build_request(
