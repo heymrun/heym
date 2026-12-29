@@ -78,6 +78,16 @@ class TraceTimeRow:
 
 
 @dataclass(frozen=True)
+class TraceSourceRow:
+    """Calls and cost of one trace source, such as workflow or dashboard_chat."""
+
+    source: str
+    calls: int
+    total_tokens: int
+    cost_usd: Decimal
+
+
+@dataclass(frozen=True)
 class TraceStats:
     """KPIs, top models and the time series for one window."""
 
@@ -409,3 +419,43 @@ async def compute_trace_stats(
             for ts, values in sorted(by_time_map.items(), key=lambda kv: kv[0])
         ],
     )
+
+
+async def compute_trace_sources(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    filters: list,
+    search: str | None,
+    resolve_costs: CostResolver = resolve_costs_for_user,
+) -> list[TraceSourceRow]:
+    """Calls and cost per source, the most expensive first; they add up to the KPIs."""
+    stmt = apply_trace_search(
+        select(
+            LLMTrace.source.label("source"),
+            LLMTrace.model.label("model"),
+            func.count().label("calls"),
+            func.coalesce(func.sum(LLMTrace.prompt_tokens), 0).label("prompt_tokens"),
+            func.coalesce(func.sum(LLMTrace.completion_tokens), 0).label("completion_tokens"),
+            func.coalesce(func.sum(LLMTrace.total_tokens), 0).label("total_tokens"),
+        )
+        .where(*filters)
+        .group_by(LLMTrace.source, LLMTrace.model),
+        search,
+    )
+    rows = list((await db.execute(stmt)).all())
+    costs = await resolve_costs(
+        db,
+        user_id,
+        [(r.model or "", int(r.prompt_tokens or 0), int(r.completion_tokens or 0)) for r in rows],
+    )
+    by_source: dict[str, TraceSourceRow] = {}
+    for row, (cost, _is_priced) in zip(rows, costs, strict=False):
+        earlier = by_source.get(row.source) or TraceSourceRow(row.source, 0, 0, Decimal("0"))
+        by_source[row.source] = TraceSourceRow(
+            source=row.source,
+            calls=earlier.calls + int(row.calls),
+            total_tokens=earlier.total_tokens + int(row.total_tokens or 0),
+            cost_usd=earlier.cost_usd + (cost or Decimal("0")),
+        )
+    return sorted(by_source.values(), key=lambda r: (-r.cost_usd, -r.calls, r.source))

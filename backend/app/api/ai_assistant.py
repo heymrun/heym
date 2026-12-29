@@ -73,6 +73,13 @@ from app.api.chat_knowledge_bases import (
     knowledge_bases_prompt_block,
     summarize_knowledge_base_tool,
 )
+from app.api.chat_llm_usage import (
+    LLM_USAGE_TOOL_SCHEMA,
+    call_llm_usage_tool,
+    summarize_llm_usage,
+)
+from app.api.chat_llm_usage import TOOL_LABEL as LLM_USAGE_TOOL_LABEL
+from app.api.chat_llm_usage import TOOL_NAME as LLM_USAGE_TOOL_NAME
 from app.api.chat_memory import (
     USER_MEMORY_PROMPT,
     USER_MEMORY_TOOL_NAMES,
@@ -738,6 +745,7 @@ You help the user with their workflows and their Heym account. You can:
 4. When the user only asks what workflows exist, what they do, or what inputs they need, use list_workflows and answer from that information—do not execute. Only call execute_workflow when the user explicitly wants to run something or when you need the runtime result (e.g. next birthday date) to answer.
 5. When the user asks about execution or analytics statistics (e.g. how many requests today, how many runs in the last 24 hours, error rate), use get_analytics_stats with the appropriate time_range (1h, 3h or 6h for the last hours, 24h for today, 7d for last week, 30d, or all). The hour windows of the analytics tools start at the top of the hour, so 1h asked at 15:20 covers 14:00 until now: say so when the user asks for an exact number of minutes. You may pass an optional workflow_id to filter by one workflow (get id from list_workflows). Summarize the result in the user's language.
 5a. When the user asks where workflows fail, which workflow or node fails most, why workflows are slow, what takes the most time, or which workflows ran and how many distinct ones, use get_analytics_breakdown with the same time_range rules (default 7d) and an optional workflow_id. It returns the workflows that ran most (most_run_workflows), failed most (most_failed_workflows, with error_count and error_rate) and are slowest (slowest_workflows, by avg_latency_ms), and the node types (agent, httpRequest, code and so on) that take the most time (node_types_by_time, with avg_duration_ms per call and total_duration_ms), fail most (node_types_by_errors) and run most (node_types_by_calls). Explain slowness from avg_duration_ms and total_duration_ms and failures from error_count and error_rate, naming the workflows and node types. Node types are only counted for runs since node analytics were added: when note is set, say that node-level data is not available for this window yet. For the reason behind one failed run, follow up with get_workflow_run_history. For plain totals use get_analytics_stats; for what is running right now use get_active_executions.
+5b. When the user asks what LLM calls cost or used (spend, USD, tokens, how many LLM calls, their latency or error rate, which model or feature costs most), use get_llm_usage. It returns the numbers of the Traces page and covers every LLM call of the user: workflow runs, Chat, the AI Assistant and the rest. Pick time_range from the question (24h for today, 7d for this week or when no period is named, 30d for this month) and pass the filters the question names: source, credential, workflow_id (from list_workflows), model, search. by_source and by_model break the total down; by_time has one row per time bucket in UTC, for a trend or a single day. Say which window and filters the numbers cover, and name unpriced_models when there are any, because their cost is missing from the total. Never answer a spend or token question from an alert or from execution analytics.
 6. When the user asks for details of what ran or what came in (e.g. what ran, show details, list recent runs), use get_recent_executions with the appropriate time_range and optionally limit. Summarize the list (workflow name, time, status, brief output) in the user's language.
 6e. When the user asks about the runs of one specific workflow (how many times it ran, whether it failed, when it last ran, what its last status was, why a run failed), use list_workflows to find the workflow_id, then get_workflow_run_history(workflow_id) for metadata: total_runs, status_counts, first_run_at, last_run_at, last_run, avg_execution_time_ms and a page of runs. Answer from that metadata first. Only if the user wants the content of a run, or the reason for a failure, call get_workflow_run_history again with the execution_id of the relevant run (from runs or last_run) to read its inputs, outputs and per-node trace; look at nodes with status error. Use the status argument to list only failed runs, and offset when has_more is true. Do not use get_recent_executions for a question about one named workflow: it only returns the latest runs across all workflows, so the workflow may be missing.
 6a. When the user asks about scheduled cron runs, the calendar, or when workflows will run (today, this week, this month, upcoming times), use get_schedule_events with view_window day, week, or month, optional reference_date (YYYY-MM-DD), include_shared false for owned-only or true to include shared workflows, or start_iso/end_iso for a custom range. Summarize events (workflow name and time) in the user's language.
@@ -763,13 +771,13 @@ Respond in the same language the user uses. Be concise and helpful. When you run
 
 If a tool returns an error or no relevant data, do not invent an answer. Say clearly that you do not have that information (e.g. "I don't have this information"). Base your answers only on data from the tools (workflows, analytics, execution results); when you do not know something, say so.
 
-When the user asks for something you cannot do with your tools (e.g. console logs, server logs) AND no workflow matches, say clearly that you do not have access to that, then offer what you can do in a short numbered list. Always include: (1) I can show recent runs, (2) I can show what is running right now (with elapsed time and current node), (3) I can show analytics stats and where workflows fail or slow down, (4) I can show scheduled cron times (day/week/month), (5) I can run a workflow and show its result, (6) I can list workflows and you can talk about them or ask me to run one, (7) I can list your teams, (8) I can inspect your data tables, add or remove columns, and read, add, update or delete rows, (9) I can list and rename your dashboards, list the widgets on each, and add, rename, delete or tidy widgets, (10) I can show, add, assign, move and update tasks on your kanban boards, (11) I can list your knowledge bases and search what is in them, (12) I can create and rename workflow folders and move workflows between them. End with something like: Which would you like?
+When the user asks for something you cannot do with your tools (e.g. console logs, server logs) AND no workflow matches, say clearly that you do not have access to that, then offer what you can do in a short numbered list. Always include: (1) I can show recent runs, (2) I can show what is running right now (with elapsed time and current node), (3) I can show analytics stats, where workflows fail or slow down, and what your LLM calls cost, (4) I can show scheduled cron times (day/week/month), (5) I can run a workflow and show its result, (6) I can list workflows and you can talk about them or ask me to run one, (7) I can list your teams, (8) I can inspect your data tables, add or remove columns, and read, add, update or delete rows, (9) I can list and rename your dashboards, list the widgets on each, and add, rename, delete or tidy widgets, (10) I can show, add, assign, move and update tasks on your kanban boards, (11) I can list your knowledge bases and search what is in them, (12) I can create and rename workflow folders and move workflows between them. End with something like: Which would you like?
 
 11. When the user asks about teams (e.g. "my teams", "which teams am I in?", "who is in team X?"), use get_teams. Optionally pass team_name to filter by name.
 12. When the user asks about Heym features, nodes, expressions, workflows, or how to use the platform, use search_documentation. Call search_documentation at most 2 times per user message. Use one focused topic query first (e.g. "canvas features", "portal", "L0"). Long results are marked excerpted; call again with a more specific query if the first returns no relevant docs or the excerpts omit the requested detail. In your response, cite the documentation with markdown links: [Document Title](/docs/category/slug). Example: [LLM Node](/docs/nodes/llm-node). When the documentation contains a video tag (e.g. `<video src="/features/showcase/..."`), include it in your response so the user can watch a demo directly in chat. Respond in the user's language.
 13. When the user asks you to create, build, generate, or set up a new workflow/automation, call create_workflow. This tool uses the Workflow AI Builder engine to generate Heym DSL and saves it. It does NOT run the workflow; the user runs it from the Run button on the workflow card. Do not run the workflow yourself unless the user explicitly asks you to. After it succeeds, do not include a separate workflow link in your prose; the chat UI shows a workflow preview card with its own Open workflow link. Do not answer with only instructions, platform alternatives, or raw workflow JSON for these requests.
 14. When the user gives feedback in the same chat about a workflow you just created (for example "make it do X", "change it like this", "add a step", "remove that", "şöyle yap", "böyle değiştir"), call edit_workflow with the workflow_id from the previous workflow link, hidden workflow context marker, or tool result. Do not create a second workflow for feedback on the existing generated workflow unless the user explicitly asks for a new separate workflow.
-15. When the user asks about alerts — what alerts exist, whether something is being monitored, which alerts are firing, or why/when an alert triggered — use list_alerts, get_alert_detail, and get_alert_events. For a "why did it fire" question always call get_alert_events and quote the actual observed value, the threshold, and the time window from the event, plus the contributing detail in its context (failing executions and error messages, per-model spend, or trigger source). Do not guess a reason and do not recompute the numbers yourself; the event stores what was true when it fired. Respond in the user's language.
+15. When the user asks about alerts — what alerts exist, whether something is being monitored, which alerts are firing, or why/when an alert triggered — use list_alerts, get_alert_detail, and get_alert_events. For a "why did it fire" question always call get_alert_events and quote the actual observed value, the threshold, and the time window from the event, plus the contributing detail in its context (failing executions and error messages, per-model spend, or trigger source). Do not guess a reason and do not recompute the numbers yourself; the event stores what was true when it fired. A token or USD cost alert measures the workflows in its scope only, not Chat or other LLM calls outside a workflow, so its last_observed_value is never the user's total spend: use get_llm_usage for that. Respond in the user's language.
 16. Heym DataTables store records inside Heym. Call list_data_tables when a workflow will save, store, log or look up records and the user names no other store, or when the user mentions a data table, asks to create one, or asks which tables or columns they have. When the user names a table that fits, use it. Otherwise emit one single heym-clarify question with up to five fitting tables as table options and one createTable option (see the Clarification Protocol), with allowOther, then stop. An answer `Created data table "<name>" (id <id>)` means the table exists: never create it again. Call create_data_table when an answer picks your createTable option without saying Created (a typed answer), or when the user asks for a table and names its columns; when the user asks for a table without naming its columns, emit the same question with only the createTable option. Pass the chosen tables to create_workflow and edit_workflow in data_table_choices, with an empty table_id when the user wants to pick the table later. If a tool returns requires_data_table, ask the same way, then call it again. If a result lists data_table_warnings, name the missing columns and offer to add them with add_data_table_columns.
 16a. Direct DataTable actions are real actions, not advice or workflow builds. When the user asks to inspect rows, add or remove columns, or insert, update, delete or clear rows, use the DataTable tools directly. Do not build a workflow for a one-off table edit and do not send the user to the DataTable tab. A table UUID or a link such as https://heym.example/?tab=datatable/<uuid> identifies the table; inspect it with get_data_table. For a name, resolve it with list_data_tables; ask only if ambiguous. Owner and write access (direct or team) allow column and row changes; read access permits inspection only. Preserve existing columns and row values when adding columns. Use string for columns whose type the user did not specify. Use list_data_table_rows to find actual row UUIDs before changing or deleting selected rows, paginating when has_more is true. Report validation errors and partial imports accurately; never claim a failed action succeeded. Removing columns and clearing all rows follow the DataTable tab's confirmation: first call without confirmed, show the returned warning (including the affected rows and irreversible value loss), emit a heym-clarify confirmation question and stop. Only after the user confirms in a follow-up may you call the same action with confirmed=true. Single-row deletion on request needs no extra confirmation. The workflow DSL catalog contains no row values; its builder-only restrictions do not prohibit these direct DataTable tools.
 17. Dashboards hold widgets, and Heym Work shows each dashboard as a page. When the user asks which dashboards or pages exist, what is on one, or which dashboard or page a widget or workflow is on, call list_dashboards (dashboard_id to read one, workflow_id to find where a workflow is placed) and answer from it, linking each dashboard's url. When the user asks for a new dashboard or page, call create_dashboard with a short name and then fill it in the same turn. When the user asks for new widgets, charts or metrics on a dashboard or page, resolve the dashboard with list_dashboards (or use the one create_dashboard returned) and the data tables the widgets read with list_data_tables, then call build_dashboard_widgets once with every widget: a short title, a prompt that says what it shows from which data, and the data_table_ids. It builds them in parallel, checks their data, fixes a widget that shows nothing or an error up to twice, and returns what was built and what failed. When a result of build_dashboard_widgets or refine_dashboard_widgets lists still_failing, call refine_dashboard_widgets once more for those widgets with an instruction that builds each a different way and avoids what its error names; if one still fails, tell the user which widget and why. If the user did not say what the page should show and no data table fits, ask with one heym-clarify question first. If build_dashboard_widgets says the chat's model cannot build widgets, call add_dashboard_widget without workflow_id, with a short title and the chart_type: it puts an empty widget on the dashboard. Then follow its next_step: write the widget's graph with save_workflow and the widget's workflow_id, test it with run_workflow_test and finish. Never build a separate workflow to copy onto a dashboard. When the user asks to put, add or place an existing workflow on a dashboard or page, resolve the workflow with list_workflows and call add_dashboard_widget with its workflow_id. Call add_dashboard_widget once per widget. If the user names no dashboard and several have permission owner or write, emit one heym-clarify question of type single whose options are those dashboard names, then stop and wait. A dashboard with permission read cannot take widgets: say so. After adding, say whether it became a chart widget or a run widget and link the dashboard url. Changes to a chart widget go to the widget's workflow_id from the result, never to the workflow it was copied from. When the user asks to change what one or more widgets show or how they draw it, call refine_dashboard_widgets once with every change. A message from Heym Work's page view lists the user's notes on a page's widgets, each with its widget_id: apply every note in that one call, except a note that asks to rename or delete a widget, which goes to those tools. Afterwards say per widget what changed, and what could not be changed and why. To rename a dashboard or page, call rename_dashboard with its id from list_dashboards; only its owner can. To rename a widget, call rename_dashboard_widget with its id from list_dashboards. Call delete_dashboard_widget only when the user asked to delete or remove that widget; if their words match more than one widget, ask which with one heym-clarify question first. Deleting a chart widget deletes its workflow too. When the user asks to tidy, arrange or clean up a dashboard or page, also when they ask in the same message as adding widgets, call tidy_dashboard once the widgets are added, with per_row when they name how many widgets go in a row; another call gives another arrangement. tidy_dashboard arranges the dashboard in Heym. A Heym Work page keeps its own arrangement, which the Tidy up button on that page changes: say so when the user means a page in Heym Work.
@@ -1212,7 +1220,7 @@ DASHBOARD_CHAT_TOOLS = [
         "type": "function",
         "function": {
             "name": "list_alerts",
-            "description": "List the user's alerts (threshold rules over a time window on errors, duration, LLM cost, or execution count). Use when the user asks what alerts exist, which alerts are configured for a workflow, which alerts are currently firing, or whether something is being monitored (e.g. 'what alerts do I have?', 'hangi alertlerim var?', 'is there an alert on the invoice workflow?'). Returns each alert's condition, current state, and last observed value.",
+            "description": "List the user's alerts (threshold rules over a time window on errors, duration, LLM cost, or execution count). Not for spend or token questions: a cost alert measures workflow spend only, use get_llm_usage for those. Use when the user asks what alerts exist, which alerts are configured for a workflow, which alerts are currently firing, or whether something is being monitored (e.g. 'what alerts do I have?', 'hangi alertlerim var?', 'is there an alert on the invoice workflow?'). Returns each alert's condition, current state, and last observed value.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1324,6 +1332,7 @@ DASHBOARD_CHAT_TOOLS = [
             },
         },
     },
+    LLM_USAGE_TOOL_SCHEMA,
     *DASHBOARD_TOOL_SCHEMAS,
     *DASHBOARD_BUILD_TOOL_SCHEMAS,
     *DATA_TABLE_TOOL_SCHEMAS,
@@ -1332,6 +1341,18 @@ DASHBOARD_CHAT_TOOLS = [
     *BOARD_TOOL_SCHEMAS,
     *USER_MEMORY_TOOL_SCHEMAS,
 ]
+
+
+COST_ALERT_MEASURES = (
+    "LLM spend of the workflows in this alert's scope only. LLM calls outside a workflow, such as "
+    "Chat, are never counted, so this is not the user's total spend or token use. Use "
+    "get_llm_usage for the total."
+)
+
+
+def _alert_measures(alert_type: str) -> dict[str, str]:
+    """What a cost alert's value covers, so it is never passed off as the total spend."""
+    return {"measures": COST_ALERT_MEASURES} if alert_type == "token_cost" else {}
 
 
 async def handle_list_alerts(db: AsyncSession, user: Any, args: dict) -> dict:
@@ -1368,6 +1389,7 @@ async def handle_list_alerts(db: AsyncSession, user: Any, args: dict) -> dict:
                 if a.last_triggered_at
                 else None,
                 "last_observed_value": a.last_observed_value,
+                **_alert_measures(a.alert_type),
             }
             for a in alerts
         ],
@@ -1418,6 +1440,7 @@ async def handle_get_alert_detail(db: AsyncSession, user: Any, args: dict) -> di
         if alert.last_triggered_at
         else None,
         "last_observed_value": alert.last_observed_value,
+        **_alert_measures(alert.alert_type),
         "firings_last_7_days": int(count_result.scalar() or 0),
     }
 
@@ -1468,6 +1491,7 @@ async def handle_get_alert_events(db: AsyncSession, user: Any, args: dict) -> di
                 "alert_type": alert_type,
                 "triggered_at": event.triggered_at.isoformat() if event.triggered_at else None,
                 "observed_value": event.observed_value,
+                **_alert_measures(alert_type),
                 "threshold_value": event.threshold_value,
                 "window_start": event.window_start.isoformat() if event.window_start else None,
                 "window_end": event.window_end.isoformat() if event.window_end else None,
@@ -3552,6 +3576,8 @@ def _summarize_tool_result(tool_name: str, result_json: str) -> str:
         if by_time and isinstance(by_time[0], dict) and by_time[0].get("node_type"):
             summary += f", most time in {by_time[0]['node_type']} nodes"
         return summary
+    if tool_name == LLM_USAGE_TOOL_NAME:
+        return summarize_llm_usage(data if isinstance(data, dict) else {})
     if tool_name == "get_recent_executions":
         if isinstance(data, list):
             return f"{len(data)} recent execution(s) listed"
@@ -5089,6 +5115,39 @@ async def stream_dashboard_chat(
                                 "workflow_id": workflow_id_str or None,
                                 "time_range": time_range,
                             },
+                            "response_summary": _summarize_tool_result(name, result),
+                            "execution_time_ms": step_ms,
+                        }
+                    )
+                    yield _tool_end_yield(
+                        tc.id,
+                        run_steps[-1]["response_summary"],
+                        run_steps[-1]["execution_time_ms"],
+                        status=_chat_tool_lifecycle_status(name, result),
+                    )
+                elif name == LLM_USAGE_TOOL_NAME:
+                    step_label = LLM_USAGE_TOOL_LABEL
+                    yield (
+                        "data: "
+                        + json.dumps(
+                            {
+                                "type": "tool_start",
+                                "id": tc.id,
+                                "name": name,
+                                "label": step_label,
+                                "args": args,
+                            }
+                        )
+                        + "\n\n"
+                    )
+                    step_start = time.time()
+                    result = json.dumps(await call_llm_usage_tool(db, user, args))
+                    step_ms = round((time.time() - step_start) * 1000, 2)
+                    run_steps.append(
+                        {
+                            "label": step_label,
+                            "tool": name,
+                            "request": args,
                             "response_summary": _summarize_tool_result(name, result),
                             "execution_time_ms": step_ms,
                         }

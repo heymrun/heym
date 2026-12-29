@@ -54,6 +54,7 @@ You can also start a conversation from the chat box on the [Workflows tab](./wor
 - **Scheduled workflows** – Ask when cron workflows run (today, this week, this month, or a custom date range). The assistant uses the same schedule data as the [Scheduled](./scheduled-tab.md) tab and can limit results to workflows you own or include those shared with you
 - **Workflow run history** – Ask about one workflow ("how many times did the daily report run?", "did it fail?", "when did it last run?"). Chat looks the workflow up by its ID and answers from its run count, status breakdown, first and last run time, and average duration. Ask why a run failed or what it returned and Chat then opens that single run to read its inputs, outputs, and per-node errors
 - **Where runs fail and why they are slow** – Ask where your workflows fail or why they are slow and Chat names the workflows that ran most, failed most and are slowest, and the node types that take the most time (average per call and total), fail most and run most, the same numbers as the [Analytics](./analytics-tab.md) tab. Node types are counted for runs from the release that added node analytics. Ask about the last hour, 3 or 6 hours, 24 hours, 7 or 30 days, or all time; the hour windows start on the hour, so "the last hour" at 15:20 covers 14:00 until now.
+- **LLM calls, tokens and cost** – Ask what your LLM calls cost or used ("how much did we spend today?", "which model costs the most this month?", "what did Chat cost this week?"). Chat answers with the numbers of the [Traces](./traces-tab.md) page and picks the time range and filters from your question. See [Asking About LLM Spend](#asking-about-llm-spend)
 - **Live run status** – Ask what is running right now and Chat answers with the count, the workflow names, how long each run has been going, which node it is on, and a link straight to the live run
 - **Run context chips** – **Ask AI** in [Execution History](../reference/execution-history.md#ask-ai) opens a new conversation with the selected workflow run attached as chips. See [Asking About a Run](#asking-about-a-run)
 - **Files** – Attach up to 10 files at once: PDFs, spreadsheets, DOCX, CSV or JSON files, images, or plain text files of any name. You can also name a file already in Drive. Each file is stored in your [Drive](../reference/drive.md) and Chat opens it in an isolated sandbox: it inspects the structure first and reads only the part your question needs, so large files never fill the context. Chat also makes files for you (PDF, Word, Excel, CSV) and reads web pages you give it. See [Working with Files](#working-with-files)
@@ -232,6 +233,25 @@ Remove a chip with its **×** to leave it out. Then ask your question, for examp
 
 The sent message shows the chips under your question. They belong to that message only; follow-up questions in the same conversation keep the context from the history.
 
+## Asking About LLM Spend
+
+Chat reads the same numbers as the stats header of the [Traces](./traces-tab.md) page: calls, tokens, USD cost, average latency and error rate, with the cost by model, by source and over time. It only reads; nothing changes.
+
+Name a period or a filter in your question and Chat applies it:
+
+| You can name | Examples |
+|--------------|----------|
+| **Time range** | the last 1, 3, 6 or 24 hours, 7 or 30 days, or all time. "Today" is the last 24 hours. Without a period, Chat uses the last 7 days, like the page |
+| **Source** | workflow runs, Chat, the AI Assistant, Evals and the other sources of the page |
+| **Credential** | "what did the production key cost this month?" |
+| **Workflow** | "what does the invoice workflow cost per week?" counts that workflow's own runs |
+| **Model** | "how many tokens did we use on this model today?" |
+| **Search** | text in the model, node, workflow or credential name, or in the request and response |
+
+The numbers cover your own LLM calls, as on the page. The reply Chat is writing is not in them yet, because its trace is saved when it finishes. Models without a price in the [LLM Cost Table](./datatable-tab.md#llm-cost-table-system-table) are named, because their cost is missing from the total.
+
+The same questions work in Slack, through the [Heym node](../nodes/heym-node.md), and from MCP clients through `heym_chat`.
+
 ## Asking About Alerts
 
 Chat can answer questions about the [alerts](./alerts-tab.md) you have defined:
@@ -247,6 +267,10 @@ failing execution ids and error messages for error alerts, per-model spend for c
 the trigger-source breakdown for execution-count alerts. It reports what was true when the alert
 fired rather than recomputing the window, because the window has passed and a fresh calculation
 can give a different answer.
+
+A cost alert measures the workflows in its scope, not Chat or other calls outside a workflow. For
+your total spend Chat reads the Traces numbers instead, see
+[Asking About LLM Spend](#asking-about-llm-spend).
 
 ## Working with Evals
 

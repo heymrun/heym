@@ -79,6 +79,7 @@ When it is on, `heym_chat` appears in `tools/list` alongside your workflow tools
 - Delete workflows, workflow folders and Drive files you own, after you confirm (see [Cleaning up](#cleaning-up))
 - Report analytics, recent executions, and upcoming cron schedules
 - Explain where workflows fail and why they are slow: the workflows that ran most, failed most and are slowest, and the node types with the most time, errors and calls, over the last 1, 3 or 6 hours, 24 hours, 7 or 30 days, or all time
+- Report what your LLM calls cost and used, with the numbers, time ranges and filters of the [Traces](./traces-tab.md) page (see [Chat › Asking About LLM Spend](./chat-tab.md#asking-about-llm-spend))
 - Report the run history of one workflow: how many times it ran, status counts, when it ran, and on request the inputs, outputs, and per-node errors of a single run
 - Report what is running right now: how many executions are active, their workflow names, how long each has been running, the node each is currently on, and a link to the live run
 - Read boards, columns, and card details directly with board tools, and create cards on request. See the [Board tab](./board-tab.md).

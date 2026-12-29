@@ -20,6 +20,10 @@ The page opens with a stats summary above the trace list, computed across the se
 
 A single **Time range** selector at the top of the filter bar drives both the stats header and the trace list. Choices: Last 1 hour, Last 3 hours, Last 6 hours, Last 24 hours, Last 7 days (default), Last 30 days, All time. Changing the range resets pagination and reloads charts and list together.
 
+## Asking Chat
+
+[Chat](./chat-tab.md#asking-about-llm-spend) and `heym_chat` over MCP answer questions about these numbers, for example "how much did we spend in the last 24 hours, by model?". They read the same stats with the same time ranges and filters, so the answer matches this page.
+
 ## Trace List
 
 - Paginated list of recent traces within the selected time range
