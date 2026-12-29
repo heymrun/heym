@@ -4,6 +4,7 @@ Set from the session by the route that starts the run, never from what the brows
 It travels in the run's inputs, so it reaches the cluster run queue and HITL resume snapshots.
 """
 
+from collections.abc import Callable, Iterable
 from typing import Any
 
 ACTOR_INPUT_KEY = "__heym_actor"
@@ -34,3 +35,16 @@ def without_actor(inputs: Any) -> Any:
     if not isinstance(inputs, dict) or ACTOR_INPUT_KEY not in inputs:
         return inputs
     return {key: value for key, value in inputs.items() if key != ACTOR_INPUT_KEY}
+
+
+def is_a_label(nodes: Iterable[dict[str, Any]]) -> bool:
+    """Whether a node is labelled ``actor``; then ``$actor`` reads that node."""
+    return any((node.get("data") or {}).get("label") == ACTOR_CONTEXT_NAME for node in nodes)
+
+
+def put_in_context(
+    context: dict[str, Any], actor: dict[str, str | None] | None, wrap: Callable[[Any], Any]
+) -> None:
+    """Add ``$actor``. Upstream data with an ``actor`` key must not pass for who acted."""
+    if actor is not None or ACTOR_CONTEXT_NAME not in context:
+        context[ACTOR_CONTEXT_NAME] = wrap(dict(actor or NO_ACTOR))

@@ -38,13 +38,7 @@ from app.api.data_tables import (
 )
 from app.http_identity import HEYM_USER_AGENT
 from app.observability import tracing
-from app.services import expression_syntax
-from app.services.acting_user import (
-    ACTOR_CONTEXT_NAME,
-    NO_ACTOR,
-    actor_from_inputs,
-    without_actor,
-)
+from app.services import acting_user, expression_syntax
 from app.services.agent_review_resume import (
     CHANGES_REQUESTED,
     approval_texts,
@@ -2149,10 +2143,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         self.page_params: dict[str, object] | None = None
         # `$actor`: who started the run (see acting_user). A node with that label keeps its name.
         self.run_actor: dict[str, str | None] | None = None
-        self._actor_is_a_label = any(
-            (node.get("data") or {}).get("label") == ACTOR_CONTEXT_NAME
-            for node in self.nodes.values()
-        )
+        self._actor_is_a_label = acting_user.is_a_label(self.nodes.values())
         self._wrapped_vars_cache: DotDict | None = None
         self._wrapped_global_cache: DotDict | None = None
         self._merged_global_context_cache: dict[str, object] | None = None
@@ -6120,11 +6111,8 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         if self.page_params is not None and PAGE_CONTEXT_NAME not in combined:
             # A node labelled `page` keeps its name; $page is only a fallback.
             combined[PAGE_CONTEXT_NAME] = self._wrap_value(dict(self.page_params))
-        if not self._actor_is_a_label and (
-            self.run_actor is not None or ACTOR_CONTEXT_NAME not in combined
-        ):
-            # Upstream data with an `actor` key must not pass for the person who acted.
-            combined[ACTOR_CONTEXT_NAME] = self._wrap_value(dict(self.run_actor or NO_ACTOR))
+        if not self._actor_is_a_label:
+            acting_user.put_in_context(combined, self.run_actor, self._wrap_value)
 
         if self.credentials_context:
             credentials_dict = DotDict()
@@ -7525,7 +7513,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         start_time = time.time()
         self.page_params = page_params_from_inputs(initial_inputs)
         # A sub-workflow's inputs name nobody; it keeps the actor its parent handed down.
-        self.run_actor = actor_from_inputs(initial_inputs) or self.run_actor
+        self.run_actor = acting_user.actor_from_inputs(initial_inputs) or self.run_actor
         self.execution_start_time = start_time
         self._arm_deadline()
         self.check_cancelled()
@@ -7552,7 +7540,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
             node = self.nodes[node_id]
             if node.get("type") == "textInput":
                 node["data"] = node.get("data", {})
-                node["data"]["_initial_inputs"] = without_actor(initial_inputs)
+                node["data"]["_initial_inputs"] = acting_user.without_actor(initial_inputs)
                 body = initial_inputs.get("body") if isinstance(initial_inputs, dict) else {}
                 if isinstance(body, dict) and "text" in body:
                     node["data"]["value"] = body["text"]
@@ -7560,7 +7548,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                     node["data"]["value"] = initial_inputs["text"]
             elif receives_initial_inputs(node):
                 node["data"] = node.get("data", {})
-                node["data"]["_initial_inputs"] = without_actor(initial_inputs)
+                node["data"]["_initial_inputs"] = acting_user.without_actor(initial_inputs)
 
         pending_count: dict[str, int] = {}
         for node_id in active_nodes:
@@ -8292,7 +8280,7 @@ def resume_workflow_execution(
     wf_executor.label_to_output = copy.deepcopy(snapshot.get("label_to_output") or {})
     wf_executor._rebuild_wrapped_label_output_cache()
     wf_executor.page_params = page_params_from_inputs(snapshot.get("initial_inputs"))
-    wf_executor.run_actor = actor_from_inputs(snapshot.get("initial_inputs"))
+    wf_executor.run_actor = acting_user.actor_from_inputs(snapshot.get("initial_inputs"))
     wf_executor.skipped_nodes = set(snapshot.get("skipped_nodes") or [])
     wf_executor.inactive_nodes = set(snapshot.get("inactive_nodes") or [])
     wf_executor.loop_states = copy.deepcopy(snapshot.get("loop_states") or {})
@@ -8856,7 +8844,7 @@ def execute_llm_batch_notification_branch(
     wf_executor.label_to_output = copy.deepcopy(snapshot.get("label_to_output") or {})
     wf_executor._rebuild_wrapped_label_output_cache()
     wf_executor.page_params = page_params_from_inputs(snapshot.get("initial_inputs"))
-    wf_executor.run_actor = actor_from_inputs(snapshot.get("initial_inputs"))
+    wf_executor.run_actor = acting_user.actor_from_inputs(snapshot.get("initial_inputs"))
     wf_executor.skipped_nodes = set(snapshot.get("skipped_nodes") or [])
     wf_executor.inactive_nodes = set(snapshot.get("inactive_nodes") or [])
     wf_executor.loop_states = copy.deepcopy(snapshot.get("loop_states") or {})
@@ -9123,7 +9111,7 @@ def execute_hitl_notification_branch(
     wf_executor.label_to_output = copy.deepcopy(snapshot.get("label_to_output") or {})
     wf_executor._rebuild_wrapped_label_output_cache()
     wf_executor.page_params = page_params_from_inputs(snapshot.get("initial_inputs"))
-    wf_executor.run_actor = actor_from_inputs(snapshot.get("initial_inputs"))
+    wf_executor.run_actor = acting_user.actor_from_inputs(snapshot.get("initial_inputs"))
     wf_executor.skipped_nodes = set(snapshot.get("skipped_nodes") or [])
     wf_executor.inactive_nodes = set(snapshot.get("inactive_nodes") or [])
     wf_executor.loop_states = copy.deepcopy(snapshot.get("loop_states") or {})
@@ -9550,7 +9538,7 @@ def _execute_workflow_streaming_impl(
     wf_executor._ensure_execution_id()
     wf_executor._arm_deadline()
     wf_executor.page_params = page_params_from_inputs(inputs)
-    wf_executor.run_actor = actor_from_inputs(inputs)
+    wf_executor.run_actor = acting_user.actor_from_inputs(inputs)
     if executor_holder is not None:
         executor_holder["executor"] = wf_executor
     # Re-attach the streaming root span context so node spans (run in worker
@@ -9584,12 +9572,12 @@ def _execute_workflow_streaming_impl(
         node = wf_executor.nodes[node_id]
         if node.get("type") == "textInput":
             node["data"] = node.get("data", {})
-            node["data"]["_initial_inputs"] = without_actor(inputs)
+            node["data"]["_initial_inputs"] = acting_user.without_actor(inputs)
             if "text" in inputs:
                 node["data"]["value"] = inputs["text"]
         elif receives_initial_inputs(node):
             node["data"] = node.get("data", {})
-            node["data"]["_initial_inputs"] = without_actor(inputs)
+            node["data"]["_initial_inputs"] = acting_user.without_actor(inputs)
 
     pending_count: dict[str, int] = {}
     for node_id in active_nodes:
