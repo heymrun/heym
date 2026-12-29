@@ -93,6 +93,7 @@ The result's **Wrap** button wraps long output lines inside the box; turn it off
 
 - Anyone who can open the dashboard can run the widget, as anyone can refresh a chart. Access to the workflow is the dashboard owner's: adding the widget needs a workflow that both you and the owner can run, and the run itself uses the workflow owner's credentials, like any upload link.
 - The result stays on your screen until you leave the page; other viewers do not see your files, values or results. The run appears in execution history with the trigger `dashboard`.
+- The workflow can read who ran it: `$actor.userName` and `$actor.userEmail` name the signed-in person who pressed **Run** or dropped the file, see [Expression DSL](../reference/expression-dsl.md#special-variables).
 - A dashboard share never grants access to the workflow itself. **Edit workflow** opens it for people who already have access, and **Fine-tune with AI** is not offered.
 - File runs execute on the main instance, where uploaded files are stored, as every File Upload Trigger run does.
 

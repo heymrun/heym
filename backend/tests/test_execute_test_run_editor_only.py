@@ -62,6 +62,7 @@ def _workflow(**overrides: object) -> SimpleNamespace:
         "id": uuid.uuid4(),
         "owner_id": uuid.uuid4(),
         "name": "Public form",
+        "kind": "workflow",
         "nodes": [{"id": "o", "type": "output", "data": {"label": "out", "message": "ok"}}],
         "edges": [],
         "rate_limit_requests": None,
@@ -89,7 +90,7 @@ def _success() -> ExecutionResult:
     )
 
 
-EDITOR = SimpleNamespace(id=uuid.uuid4(), email="editor@example.com")
+EDITOR = SimpleNamespace(id=uuid.uuid4(), email="editor@example.com", name="Editor")
 
 
 class ExecuteEndpointTestRunTests(unittest.IsolatedAsyncioTestCase):

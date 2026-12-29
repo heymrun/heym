@@ -1,4 +1,4 @@
-import type { WidgetActionEvent } from "@/types/dashboard";
+import type { WidgetActionEvent, WidgetActor } from "@/types/dashboard";
 import { tableLinkHref } from "@/components/Dashboards/chartTable";
 
 /**
@@ -47,8 +47,12 @@ const LINK_SCRIPT = `(function () {
   }, true);
 })();`;
 
-const actionScript = (channel: string): string => `(function () {
-  var channel = ${JSON.stringify(channel)};
+/** A value as a script literal; a name with `</script>` in it must not end the script. */
+const literal = (value: unknown): string => JSON.stringify(value ?? null).replace(/</g, "\\u003c");
+
+const heymScript = (channel: string | undefined, actor: WidgetActor | null): string => `(function () {
+  var channel = ${literal(channel)};
+  var actor = ${literal(actor)};
   var pending = null;
   var sequence = 0;
   window.addEventListener("message", function (event) {
@@ -61,7 +65,8 @@ const actionScript = (channel: string): string => `(function () {
     else action.resolve();
   });
   window.heym = Object.freeze({
-    action: function (message, data) {
+    actor: actor && Object.freeze(actor),
+    action: !channel ? undefined : function (message, data) {
       return new Promise(function (resolve, reject) {
         if (pending) throw new Error("A widget action is already running");
         var json = JSON.stringify({ message: message ?? null, data: data ?? null });
@@ -74,7 +79,12 @@ const actionScript = (channel: string): string => `(function () {
 })();`;
 
 /** The srcdoc of an html widget: Heym's CSP, link script and base styles, then the author's HTML. */
-export function buildHtmlWidgetDocument(html: string, dark: boolean, actionChannel?: string): string {
+export function buildHtmlWidgetDocument(
+  html: string,
+  dark: boolean,
+  actionChannel?: string,
+  actor: WidgetActor | null = null,
+): string {
   const scheme = dark ? "dark" : "light";
   return [
     "<!doctype html><html><head><meta charset=\"utf-8\">",
@@ -85,7 +95,7 @@ export function buildHtmlWidgetDocument(html: string, dark: boolean, actionChann
     "body{font-family:ui-sans-serif,system-ui,sans-serif;font-size:14px;line-height:1.5;overflow-wrap:anywhere}",
     "img,svg,video,canvas{max-width:100%}</style>",
     `<script>${LINK_SCRIPT}</script>`,
-    actionChannel ? `<script>${actionScript(actionChannel)}</script>` : "",
+    actionChannel || actor ? `<script>${heymScript(actionChannel, actor)}</script>` : "",
     "</head><body>",
     html,
     "</body></html>",

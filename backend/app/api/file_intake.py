@@ -21,6 +21,7 @@ from app.api.deps import get_client_ip, get_current_user
 from app.db.models import ExecutionHistory, FileUploadSlot, User, Workflow
 from app.db.session import async_session_maker, get_db
 from app.services import file_intake_service, file_storage
+from app.services.acting_user import actor_inputs
 from app.services.execution_cancellation import clear_execution, register_execution
 from app.services.hitl_service import build_public_base_url
 from app.services.pending_execution import needs_local_pending_persist, persist_pending_execution
@@ -244,10 +245,22 @@ async def upload_to_slot(
     global_variables_context = await get_global_variables_context(db, workflow.owner_id)
     workflow_cache = await collect_referenced_workflows(db, nodes, actor_user_id=workflow.owner_id)
 
+    # Only a dashboard link is minted for the person who drops the file.
+    dropped_by = (
+        actor_inputs(await db.get(User, slot.created_by_user_id))
+        if slot.mint_source == "dashboard"
+        else {}
+    )
+
     if "text/event-stream" in request.headers.get("accept", ""):
         await db.commit()
     execution_id = uuid.uuid4()
-    run_inputs = {"headers": {}, "query": {}, "body": dict(slot.initial_inputs or {})}
+    run_inputs = {
+        "headers": {},
+        "query": {},
+        "body": dict(slot.initial_inputs or {}),
+        **dropped_by,
+    }
 
     async def complete_upload(db: AsyncSession, slot: FileUploadSlot) -> dict:
         cancel_event = register_execution(
@@ -265,7 +278,7 @@ async def upload_to_slot(
                     workflow_id=workflow.id,
                     nodes=nodes,
                     edges=workflow.edges,
-                    inputs={"headers": {}, "query": {}, "body": dict(slot.initial_inputs or {})},
+                    inputs=run_inputs,
                     workflow_cache=workflow_cache,
                     test_run=False,
                     credentials_context=credentials_context,
@@ -295,6 +308,7 @@ async def upload_to_slot(
             history_inputs = {
                 "file": file_payload,
                 **({"body": slot.initial_inputs} if slot.initial_inputs else {}),
+                **dropped_by,
             }
             trigger_source = file_intake_service.upload_trigger_source(slot.mint_source)
             if needs_local_pending_persist(execution_result):

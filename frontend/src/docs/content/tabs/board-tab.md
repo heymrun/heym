@@ -172,6 +172,9 @@ The chain passes a standard payload as the workflow's input. Read it with normal
 }
 ```
 
+- `$actor.userName` and `$actor.userEmail` name the person who moved or ran the card, for example
+  `$actor.userName moved $input.card.title to $input.move.to_column`. Heym sets them, not the
+  mapper, and they stay the same while the card advances by itself.
 - `comments` — every comment on the card, oldest first.
 - `history` — the full activity timeline (comments, moves, outputs), capped at the
   most recent 200 entries.

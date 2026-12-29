@@ -57,6 +57,7 @@ class WorkflowHttpMethodTests(unittest.IsolatedAsyncioTestCase):
             sse_enabled=False,
             http_method=http_method,
             name="Method Workflow",
+            kind="workflow",
         )
 
     async def _call(
@@ -116,7 +117,7 @@ class WorkflowHttpMethodTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_test_run_bypasses_enforcement(self) -> None:
         """The editor's Run button must keep working whatever the dropdown says."""
-        editor = SimpleNamespace(id=uuid.uuid4())
+        editor = SimpleNamespace(id=uuid.uuid4(), email="editor@example.com", name="Editor")
         response = await self._call(
             self._workflow("GET"), "POST", query=b"test_run=true", current_user=editor
         )

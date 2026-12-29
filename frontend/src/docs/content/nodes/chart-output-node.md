@@ -221,6 +221,29 @@ In workflow JSON, set `sourceHandle` on the edge leaving the initial HTML node.
 
 The Action branch only starts on an action. Opening or refreshing the dashboard runs the initial render. Each action starts a new run using the dashboard owner's workflow access. The action response is shown to the viewer who sent it. On a detail page, the branch also gets `$page.record`. Treat the message and data as viewer input.
 
+### Who acted: `$actor`
+
+The Action branch knows who clicked. `$actor.userName` and `$actor.userEmail` hold the name and email of the signed-in person who sent the action, on the Heym dashboard and on [Heym Work](../reference/heym-work.md) pages alike. Heym fills them in from the session, so a card cannot pretend to be somebody else, unlike a name sent in `data`.
+
+For an HTML board whose cards send `heym.action("move", { card: "Offer", column: "Done" })`, a [Set](./set-node.md) or [DataTable](./datatable-node.md) node in the branch of the chart `board` can write:
+
+```text
+$actor.userName moved $board.data.card to $board.data.column
+```
+
+In the widget's own script, `heym.actor.userName` and `heym.actor.userEmail` name the person looking at the card:
+
+```html
+<p id="hello"></p>
+<script>
+  document.getElementById("hello").textContent = `Hello ${heym.actor.userName}`;
+</script>
+```
+
+- Write `heym.actor` in the node's `html` template itself. A script that arrives with the data, such as in a table row, does not get the viewer's name or email on its own.
+- In the initial HTML `$actor` is empty: every viewer shares that chart, so it belongs to nobody. Use `heym.actor` there.
+- [Run widgets](../tabs/dashboard-tab.md#run-widgets) and [board cards](../tabs/board-tab.md#what-workflows-receive) pass `$actor` to their workflows too.
+
 ### Sandbox
 
 The dashboard shows the HTML in an `<iframe sandbox="allow-scripts">` with its own Content Security Policy. Widget content can come from data someone else controls, such as a table row, an HTTP response or an LLM answer, so the frame keeps it away from the person viewing the dashboard:

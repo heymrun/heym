@@ -30,3 +30,12 @@ describe("$page.record suggestion", () => {
     expect(labels).not.toContain("$page.record");
   });
 });
+
+describe("$actor suggestion", () => {
+  it("offers who acted, and steps back for a node with that label", () => {
+    const fields = ["$actor.userName", "$actor.userEmail"];
+
+    expect(suggestionLabels([node("rows", "set")], "ac")).toEqual(expect.arrayContaining(fields));
+    expect(suggestionLabels([node("rows", "set"), node("actor", "set")], "ac")).not.toContain(fields[0]);
+  });
+});

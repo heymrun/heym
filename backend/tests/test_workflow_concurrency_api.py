@@ -57,6 +57,7 @@ class ExecuteEndpointConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             id=uuid.uuid4(),
             owner_id=uuid.uuid4(),
             name="wf",
+            kind="workflow",
             nodes=[{"id": "o", "type": "output", "data": {"label": "o", "message": "ok"}}],
             edges=[],
             rate_limit_requests=None,
@@ -138,7 +139,7 @@ class ExecuteEndpointConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.status_code, 429)
 
     async def test_an_editor_test_run_is_exempt(self) -> None:
-        user = SimpleNamespace(id=uuid.uuid4())
+        user = SimpleNamespace(id=uuid.uuid4(), email="editor@example.com", name="Editor")
         _, dispatch = await self._call(
             self._workflow(), _success(), query=b"test_run=true", session_user=user
         )
@@ -151,7 +152,7 @@ class ExecuteEndpointConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(dispatch.await_args.kwargs["concurrency_exempt"])
 
     async def test_a_session_without_access_is_gated(self) -> None:
-        user = SimpleNamespace(id=uuid.uuid4())
+        user = SimpleNamespace(id=uuid.uuid4(), email="editor@example.com", name="Editor")
         _, dispatch = await self._call(
             self._workflow(),
             _success(),

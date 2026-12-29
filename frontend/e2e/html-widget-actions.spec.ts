@@ -42,7 +42,9 @@ test("routes widget messages through one Action connection and validates termina
             html: `<p>$colorChanger.message $colorChanger.data.color $colorChanger.data.count HTTP $request.status</p>${buttons}`,
           } },
           { id: "redrawPage", type: "chartOutput", position: { x: 560, y: 180 }, data: {
-            label: "redrawPage", chartType: "html", html: `<p>Redrawn $colorChanger.data.count</p>${buttons}`,
+            label: "redrawPage", chartType: "html",
+            html: `<p>Redrawn $colorChanger.data.count by $actor.userName ($actor.userEmail)</p><p id="viewer"></p>${buttons}
+              <script>document.getElementById('viewer').textContent = 'Seen by ' + heym.actor.userName;</script>`,
           } },
           { id: "legacy", type: "set", position: { x: 1090, y: 0 }, data: { label: "legacy" } },
         ],
@@ -103,7 +105,9 @@ test("routes widget messages through one Action connection and validates termina
     const redrawResponse = await secondRun;
     await expectOk(redrawResponse);
     expect(redrawResponse.request().postDataJSON()).toMatchObject({ node_id: "card", message: "redraw" });
-    await expect(frame.getByText("Redrawn 3")).toBeVisible();
+    const me = await (await page.request.get("/api/auth/me")).json() as { name: string; email: string };
+    await expect(frame.getByText(`Redrawn 3 by ${me.name} (${me.email})`)).toBeVisible();
+    await expect(frame.getByText(`Seen by ${me.name}`)).toBeVisible();
     await page.reload();
     await expect(frame.getByText("Ready")).toBeVisible();
   } finally {

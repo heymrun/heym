@@ -62,6 +62,7 @@ def _workflow(**overrides: object) -> SimpleNamespace:
         "id": uuid.uuid4(),
         "owner_id": uuid.uuid4(),
         "name": "Sample workflow",
+        "kind": "workflow",
         "nodes": [
             {"id": "n1", "type": "set", "data": {"label": "step1", "value": "live-value"}},
             {
@@ -424,7 +425,7 @@ class StreamEndpointEphemeralPinAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(captured["ephemeral_pinned_outputs"])
 
     async def test_authenticated_editor_passes_ephemeral_pinned_outputs(self) -> None:
-        editor = SimpleNamespace(id=uuid.uuid4(), email="editor@example.com")
+        editor = SimpleNamespace(id=uuid.uuid4(), email="editor@example.com", name="Editor")
         captured = await self._run_stream(session_user=editor, has_access=True)
         self.assertTrue(captured["test_run"])
         self.assertEqual(

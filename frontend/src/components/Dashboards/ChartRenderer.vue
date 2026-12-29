@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import type { ChartPayload, RunWidgetAction } from "@/types/dashboard";
+import { computed } from "vue";
+
+import type { ChartPayload, RunWidgetAction, WidgetActor } from "@/types/dashboard";
 import ChartView from "@/components/Dashboards/ChartView.vue";
 import type { TableRecord, TableRowLink } from "@/components/Dashboards/chartTable";
+import { useAuthStore } from "@/stores/auth";
 import { useThemeStore } from "@/stores/theme";
 
 defineProps<{
@@ -18,6 +21,10 @@ const emit = defineEmits<{
 }>();
 
 const themeStore = useThemeStore();
+const authStore = useAuthStore();
+const actor = computed((): WidgetActor | null =>
+  authStore.user ? { userEmail: authStore.user.email, userName: authStore.user.name } : null,
+);
 </script>
 
 <template>
@@ -27,6 +34,7 @@ const themeStore = useThemeStore();
     :dark="themeStore.isDark"
     :row-link="rowLink"
     :run-html-action="runHtmlAction"
+    :actor="actor"
     @markdown-task-toggle="(lineIndex) => emit('markdown-task-toggle', lineIndex)"
     @markdown-task-update="(payload) => emit('markdown-task-update', payload)"
     @row-open="(record) => emit('row-open', record)"

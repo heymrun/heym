@@ -12,9 +12,16 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
-from app.db.models import DashboardWidget, DashboardWidgetRecordCache, ExecutionHistory, Workflow
+from app.db.models import (
+    DashboardWidget,
+    DashboardWidgetRecordCache,
+    ExecutionHistory,
+    User,
+    Workflow,
+)
 from app.db.session import async_session_maker
 from app.models.dashboard_schemas import WidgetDataResponse
+from app.services.acting_user import actor_inputs
 from app.services.background_tasks import spawn_background_task
 from app.services.cluster.dispatch import dispatch_workflow
 from app.services.dashboard_widget_policy import dashboard_widget_blocked_nodes_error
@@ -527,13 +534,14 @@ async def run_html_widget_action(
     owner_id: uuid.UUID,
     action: WidgetAction,
     record: str | None,
+    acting_user: User,
 ) -> WidgetDataResponse:
     """Run one click and return its HTML to the caller without writing the shared chart cache."""
     result, _ = await run_widget_workflow(
         db,
         workflow,
         owner_id,
-        {**page_inputs(record), **action.inputs()},
+        {**page_inputs(record), **action.inputs(), **actor_inputs(acting_user)},
         return_on_chart_output=True,
     )
     payload = next(

@@ -211,6 +211,7 @@ class TestWidgetActionRoute(unittest.IsolatedAsyncioTestCase):
                 owner,
                 WidgetAction("card", "color_change", {"color": "blue"}),
                 "item-1",
+                user,
             )
             with self.assertRaises(HTTPException) as rejected:
                 await dashboards.widget_action(
@@ -242,6 +243,7 @@ class TestWidgetActionRoute(unittest.IsolatedAsyncioTestCase):
                 uuid.uuid4(),
                 WidgetAction("card", "click", None),
                 None,
+                SimpleNamespace(email="a@example.com", name="A"),
             )
         self.assertEqual(response.payload["html"], "For one viewer")
         self.assertEqual(widget.cached_payload["html"], "Original")

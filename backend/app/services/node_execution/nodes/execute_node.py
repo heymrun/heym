@@ -166,6 +166,7 @@ def execute(ctx: NodeExecutionContext) -> object:
                 file_scope=self.file_scope,
                 http_cookies=self.http_cookies,
             )
+            sub_executor.run_actor = self.run_actor
             enriched_execute_inputs = {
                 "headers": {},
                 "query": {},

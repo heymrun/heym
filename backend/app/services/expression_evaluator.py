@@ -1174,6 +1174,7 @@ class ExpressionEvaluatorService:
         workflow_description: str = "",
         public_base_url: str = "",
         page_params: dict[str, Any] | None = None,
+        run_actor: dict[str, str | None] | None = None,
     ) -> None:
         self.workflow_nodes = workflow_nodes or []
         self.workflow_edges = workflow_edges or []
@@ -1185,6 +1186,7 @@ class ExpressionEvaluatorService:
         self.workflow_description = workflow_description
         self.public_base_url = public_base_url
         self.page_params = page_params
+        self.run_actor = run_actor
 
     def _executor(self) -> Any:
         """A workflow executor carrying this request's credentials, variables and page params."""
@@ -1202,6 +1204,7 @@ class ExpressionEvaluatorService:
         )
         executor.vars = dict(self.vars_context)
         executor.page_params = dict(self.page_params) if self.page_params is not None else None
+        executor.run_actor = self.run_actor
         return executor
 
     def evaluate(

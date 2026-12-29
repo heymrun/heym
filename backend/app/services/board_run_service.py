@@ -26,9 +26,11 @@ from app.db.models import (
     BoardColumn,
     BoardColumnWorkflow,
     ExecutionHistory,
+    User,
     Workflow,
 )
 from app.db.session import async_session_maker
+from app.services.acting_user import actor_inputs, without_actor
 from app.services.board_attachment_service import load_card_attachments
 from app.services.board_mapper_service import (
     board_mapper_is_configured,
@@ -532,6 +534,10 @@ async def _run_chain(
                         await _set_card_status(db, card_id, "failed")
                         await db.commit()
                         return
+
+                # After the mapper: a model writes those inputs, and must not name the actor.
+                actor = await db.get(User, actor_user_id) if actor_user_id else None
+                inputs = {**without_actor(inputs), **actor_inputs(actor)}
 
                 workflow_cache = await collect_referenced_workflows(
                     db, workflow.nodes, actor_user_id=run_as
