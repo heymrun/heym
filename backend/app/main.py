@@ -129,6 +129,7 @@ from app.services.hitl_service import build_public_base_url, build_review_url
 from app.services.imap_trigger_service import imap_trigger_manager
 from app.services.k8s_credentials import lifecycle as k8s_credentials_lifecycle
 from app.services.key_rotation import key_rotation_service
+from app.services.llm_pricing_sync import run_pricing_sync_loop
 from app.services.notion_service import NotionService
 from app.services.outlook_trigger.poller import outlook_trigger_manager
 from app.services.qdrant_pool import close_all_clients as close_qdrant_clients
@@ -279,10 +280,12 @@ async def lifespan(app: FastAPI):
 
     sandbox_janitor = asyncio.create_task(run_janitor())
     chat_workspace_sweeper = asyncio.create_task(run_idle_sweeper())
+    pricing_sync = asyncio.create_task(run_pricing_sync_loop())
     yield
     await chat_turn_recovery_service.stop()
     sandbox_janitor.cancel()
     chat_workspace_sweeper.cancel()
+    pricing_sync.cancel()
     shutdown_tracing()
     await heym_event_dispatcher.stop()
     await websocket_trigger_manager.stop()

@@ -373,7 +373,7 @@ or allowlist every instance.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `HEYM_LLM_PRICING_SYNC_ENABLED` | Periodically sync model pricing data. | `true` |
+| `HEYM_LLM_PRICING_SYNC_ENABLED` | Sync model prices and context windows at startup and once a day. | `true` |
 | `APP_VERSION` | Override the reported app version. Empty reads the `VERSION` file. | — |
 | `HEYM_BACKEND_IMAGE` | Compose only (`./deploy.sh`): tag the backend is built and run as. Every sibling sandbox image (MCP stdio, Playwright, Codex, OpenCode) defaults to it. | `heym-backend:local` |
 

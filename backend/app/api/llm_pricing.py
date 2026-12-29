@@ -16,7 +16,7 @@ from app.models.schemas import (
     LLMPricingRow,
     LLMPricingSyncStatus,
 )
-from app.services.llm_pricing_sync import ensure_pricing_synced
+from app.services.llm_pricing_sync import ensure_pricing_synced, last_synced_at
 
 router = APIRouter()
 
@@ -29,6 +29,7 @@ def _global_to_row(g: LLMPricing) -> LLMPricingRow:
         operator=g.operator,
         input_per_1m_usd=g.input_per_1m_usd,
         output_per_1m_usd=g.output_per_1m_usd,
+        context_window=g.context_window,
         source=g.source,
         is_override=False,
         is_custom=False,
@@ -42,6 +43,7 @@ def _apply_override(base: LLMPricingRow, override: LLMPricingOverride) -> LLMPri
         update={
             "input_per_1m_usd": override.input_per_1m_usd,
             "output_per_1m_usd": override.output_per_1m_usd,
+            "context_window": override.context_window or base.context_window,
             "is_override": True,
             "override_id": override.id,
             "updated_at": override.updated_at,
@@ -73,7 +75,7 @@ def _custom_matches_global(custom: LLMPricingOverride, global_row: LLMPricing) -
     return bool(provider and provider == global_row.provider and custom.model == global_row.model)
 
 
-def _custom_to_row(o: LLMPricingOverride) -> LLMPricingRow:
+def _custom_to_row(o: LLMPricingOverride, context_window: int | None = None) -> LLMPricingRow:
     return LLMPricingRow(
         id=o.id,
         provider=o.provider,
@@ -81,6 +83,7 @@ def _custom_to_row(o: LLMPricingOverride) -> LLMPricingRow:
         operator="equals",
         input_per_1m_usd=o.input_per_1m_usd,
         output_per_1m_usd=o.output_per_1m_usd,
+        context_window=o.context_window or context_window,
         source="user",
         is_override=False,
         is_custom=True,
@@ -116,7 +119,7 @@ async def list_pricing(
         if matching_customs:
             for custom_override in matching_customs:
                 if custom_override.id not in seen_custom_ids:
-                    rows.append(_custom_to_row(custom_override))
+                    rows.append(_custom_to_row(custom_override, g.context_window))
                     seen_custom_ids.add(custom_override.id)
             continue
 
@@ -151,9 +154,7 @@ async def sync_status(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LLMPricingSyncStatus:
-    last_synced_result = await db.execute(select(func.max(LLMPricing.last_synced_at)))
-    last_synced = last_synced_result.scalar_one_or_none()
-
+    last_synced = await last_synced_at(db)
     total_result = await db.execute(select(func.count()).select_from(LLMPricing))
     override_result = await db.execute(
         select(func.count())
@@ -182,7 +183,7 @@ async def clear_user_customizations(
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     """Delete all of this user's pricing overrides and custom rows.
-    Global Helicone-managed rows are not touched."""
+    The synced global rows are not touched."""
     await db.execute(
         delete(LLMPricingOverride).where(LLMPricingOverride.user_id == current_user.id)
     )
@@ -224,6 +225,7 @@ async def update_pricing(
             model=model_name,
             input_per_1m_usd=payload.input_per_1m_usd,
             output_per_1m_usd=payload.output_per_1m_usd,
+            context_window=payload.context_window,
             note=payload.note,
             base_pricing_id=global_row.id if global_row is not None else None,
         )
@@ -231,6 +233,8 @@ async def update_pricing(
     else:
         override.input_per_1m_usd = payload.input_per_1m_usd
         override.output_per_1m_usd = payload.output_per_1m_usd
+        if "context_window" in payload.model_fields_set:
+            override.context_window = payload.context_window
         override.note = payload.note
         override.updated_at = datetime.now(timezone.utc)
 
@@ -238,7 +242,7 @@ async def update_pricing(
     await db.refresh(override)
 
     if override.base_pricing_id is None:
-        return _custom_to_row(override)
+        return _custom_to_row(override, global_row.context_window if global_row else None)
     if global_row is not None:
         return _apply_override(_global_to_row(global_row), override)
     return _custom_to_row(override)
@@ -290,6 +294,7 @@ async def create_custom_pricing(
         model=model,
         input_per_1m_usd=payload.input_per_1m_usd,
         output_per_1m_usd=payload.output_per_1m_usd,
+        context_window=payload.context_window,
         note=payload.note,
         base_pricing_id=None,
     )

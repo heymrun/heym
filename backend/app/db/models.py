@@ -1085,7 +1085,10 @@ class LLMPricing(Base):
     operator: Mapped[str] = mapped_column(String(20), nullable=False, default="equals")
     input_per_1m_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
     output_per_1m_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
-    source: Mapped[str] = mapped_column(String(20), nullable=False, default="helicone")
+    # Input tokens the model takes. Unknown for legacy rows.
+    context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # "models.dev", or "legacy" for a row from before Heym used it.
+    source: Mapped[str] = mapped_column(String(20), nullable=False, default="models.dev")
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -1108,6 +1111,8 @@ class LLMPricingOverride(Base):
     model: Mapped[str] = mapped_column(String(200), nullable=False)
     input_per_1m_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
     output_per_1m_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
+    # Input tokens the model takes, as the user entered it. None uses what Heym knows.
+    context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     base_pricing_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

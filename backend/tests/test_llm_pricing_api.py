@@ -32,13 +32,14 @@ def _global(model="gpt-4o", op="equals"):
         operator=op,
         input_per_1m_usd=Decimal("5"),
         output_per_1m_usd=Decimal("15"),
-        source="helicone",
+        context_window=128_000,
+        source="models.dev",
         last_synced_at=datetime.now(timezone.utc),
         updated_at=datetime.now(timezone.utc),
     )
 
 
-def _override(model="gpt-4o", base_id=None, provider=None):
+def _override(model="gpt-4o", base_id=None, provider=None, context_window=None):
     return _Row(
         id=uuid.uuid4(),
         user_id=uuid.uuid4(),
@@ -46,6 +47,7 @@ def _override(model="gpt-4o", base_id=None, provider=None):
         model=model,
         input_per_1m_usd=Decimal("1"),
         output_per_1m_usd=Decimal("3"),
+        context_window=context_window,
         note=None,
         base_pricing_id=base_id,
         updated_at=datetime.now(timezone.utc),
@@ -102,7 +104,7 @@ class ListPricingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[0].provider, "cerebras")
         self.assertEqual(rows[0].model, "zai-glm-4.7")
 
-    async def test_list_custom_row_masks_same_model_from_helicone(self):
+    async def test_list_custom_row_masks_the_synced_row(self):
         user = MagicMock()
         user.id = uuid.uuid4()
         global_row = _global("anthropic/claude-3-5-sonnet")
@@ -413,6 +415,95 @@ class PriceValidationTests(unittest.TestCase):
                     LLMPricingPatch(**prices)
                 with self.assertRaises(ValidationError):
                     LLMPricingCustomCreate(model="local-model", **prices)
+
+
+class ContextWindowTests(unittest.IsolatedAsyncioTestCase):
+    PRICES = {"input_per_1m_usd": Decimal("1"), "output_per_1m_usd": Decimal("2")}
+
+    def setUp(self):
+        self.user = MagicMock(id=uuid.uuid4())
+
+    async def _list(self, globals_, overrides):
+        db = AsyncMock()
+        db.execute = AsyncMock(side_effect=[_exec_with(globals_), _exec_with(overrides)])
+        with patch("app.api.llm_pricing.ensure_pricing_synced", AsyncMock(return_value=False)):
+            rows = await list_pricing(current_user=self.user, db=db)
+        return {row.model: row.context_window for row in rows}
+
+    async def _patch(self, override, global_row=None, **payload):
+        db = AsyncMock()
+        db.execute = AsyncMock(
+            side_effect=[
+                MagicMock(scalar_one_or_none=MagicMock(return_value=global_row)),
+                MagicMock(scalar_one_or_none=MagicMock(return_value=override)),
+            ]
+        )
+        return await update_pricing(
+            model_name=override.model,
+            payload=LLMPricingPatch(**self.PRICES, **payload),
+            current_user=self.user,
+            db=db,
+        )
+
+    async def test_the_list_shows_the_users_window_before_the_synced_one(self):
+        edited, untouched, custom = _global("edited"), _global("untouched"), _global("custom")
+        windows = await self._list(
+            [edited, untouched, custom],
+            [
+                _override("edited", base_id=edited.id, context_window=50_000),
+                _override("untouched", base_id=untouched.id),
+                _override("custom", context_window=60_000),
+                _override("private", context_window=70_000),
+                _override("private-unknown"),
+            ],
+        )
+        self.assertEqual(
+            windows,
+            {
+                "edited": 50_000,
+                "untouched": 128_000,
+                "custom": 60_000,
+                "private": 70_000,
+                "private-unknown": None,
+            },
+        )
+
+    async def test_a_price_edit_without_a_window_keeps_the_entered_one(self):
+        override = _override("private", context_window=50_000)
+        row = await self._patch(override)
+        self.assertEqual((override.context_window, row.context_window), (50_000, 50_000))
+
+    async def test_a_window_is_changed_and_cleared(self):
+        global_row = _global("gpt-4o")
+        override = _override("gpt-4o", base_id=global_row.id, context_window=50_000)
+        row = await self._patch(override, global_row, context_window=60_000)
+        self.assertEqual((override.context_window, row.context_window), (60_000, 60_000))
+        row = await self._patch(override, global_row, context_window=None)
+        self.assertEqual((override.context_window, row.context_window), (None, 128_000))
+
+    async def test_a_custom_model_is_created_with_its_window(self):
+        db = AsyncMock()
+        db.execute = AsyncMock(
+            return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=None))
+        )
+        db.add = MagicMock()
+
+        async def refresh(row):
+            row.id, row.updated_at = uuid.uuid4(), datetime.now(timezone.utc)
+
+        db.refresh = AsyncMock(side_effect=refresh)
+        payload = LLMPricingCustomCreate(model="org/x", context_window=32_000, **self.PRICES)
+        row = await create_custom_pricing(payload=payload, current_user=self.user, db=db)
+        self.assertEqual(db.add.call_args[0][0].context_window, 32_000)
+        self.assertEqual(row.context_window, 32_000)
+
+    def test_a_size_no_model_has_is_rejected(self):
+        for window in (0, -1, 128, 999, 100_000_001, "200K"):
+            with self.subTest(window=window):
+                with self.assertRaises(ValidationError):
+                    LLMPricingPatch(context_window=window, **self.PRICES)
+                with self.assertRaises(ValidationError):
+                    LLMPricingCustomCreate(model="m", context_window=window, **self.PRICES)
 
 
 class ClearCustomizationsTests(unittest.IsolatedAsyncioTestCase):

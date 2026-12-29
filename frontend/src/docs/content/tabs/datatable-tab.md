@@ -97,24 +97,30 @@ A pinned **System tables** section appears above your user-created tables with a
 
 ### Where the data comes from
 
-Heym keeps a global table of per-model pricing seeded from Helicone's public pricing endpoint (`https://www.helicone.ai/api/llm-costs`). The sync runs in the background the first time you open the table or Traces and is throttled to one fetch per 24 hours. Press **Refresh** to force an immediate re-sync. Helicone removes from the upstream list are not deleted locally, so historic cost lookups stay stable.
+Heym keeps a global table of per-model prices and context windows from [models.dev](https://models.dev), an open catalog of AI models (`https://models.dev/api.json`). The sync runs in the background when Heym starts and once every 24 hours after that. Press **Refresh** to force an immediate re-sync. Set `HEYM_LLM_PRICING_SYNC_ENABLED=false` to switch it off.
+
+Traces name only the model, so there is one price per model name: from the company that makes the model, or from a large host such as Azure or OpenRouter when the maker does not list it. If your provider charges something else, edit the row.
+
+Models that models.dev no longer lists are not deleted, so the cost of older traces stays stable.
 
 ### Schema (read-only columns)
 
 | Column | Meaning |
 |---|---|
-| Provider | `ANTHROPIC`, `OPENAI`, `GOOGLE`, … (informational, used by Helicone) |
+| Provider | `ANTHROPIC`, `OPENAI`, `GOOGLE`, … where the price comes from (informational) |
 | Model | Model identifier matched against `trace.model` |
-| Op | Match operator: `equals`, `startsWith`, or `includes` |
+| Op | Match operator: `equals`, or `startsWith` and `includes` on some legacy rows |
 | Input $/1M | USD per 1 million prompt tokens |
 | Output $/1M | USD per 1 million completion tokens |
-| Source | `helicone`, `seed`, or `user` |
+| Context | Input tokens the model takes. Heym also uses it to decide when to [compress the context](../reference/agent-architecture.md#context-compression) |
+| Source | `models.dev`, `user`, or `legacy` for a row from before Heym used models.dev |
 
 ### Customizing pricing
 
-- **Edit a row** to override its prices. Your override is per-user and is marked with a `Customized` badge; future Helicone syncs leave it alone.
+- **Edit a row** to override its prices or its context. Your override is per-user and is marked with a `Customized` badge; future syncs leave it alone.
 - **Reset to default** removes the override and restores the global value for that row.
-- **Add Custom Model** opens a dialog to create a user-only row (for example, a private fine-tuned model Helicone does not list). Custom rows are marked `User added` and deleting them removes them entirely.
+- **Add Custom Model** opens a dialog to create a user-only row (for example, a private fine-tuned model that models.dev does not list). Enter its prices and, optionally, its context. Custom rows are marked `User added` and deleting them removes them entirely.
+- **Context** takes the input tokens of the model as `200000`, `200K` or `1M`, at least 1,000. Your value counts for your own runs and chats with that model, before any size Heym knows. Clear the field to go back to the synced size. For a model Heym does not know, it asks the provider and otherwise assumes 200K, so enter the size of a self-hosted model that takes less.
 
 ### Matching against traces
 

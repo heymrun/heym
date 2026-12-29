@@ -2198,6 +2198,7 @@ class LLMPricingRow(BaseModel):
     operator: str
     input_per_1m_usd: Decimal
     output_per_1m_usd: Decimal
+    context_window: int | None = None
     source: str
     is_override: bool
     is_custom: bool
@@ -2205,10 +2206,16 @@ class LLMPricingRow(BaseModel):
     updated_at: datetime
 
 
+# At least 1,000, so that "128" meant as 128K does not make every run compress its context.
+ContextWindow = Annotated[int, Field(ge=1_000, le=100_000_000)]
+
+
 class LLMPricingPatch(BaseModel):
     # Zero is a real price: local models and some providers do not charge for a side.
     input_per_1m_usd: Decimal = Field(ge=Decimal("0"))
     output_per_1m_usd: Decimal = Field(ge=Decimal("0"))
+    # Left out keeps the user's value, null goes back to what Heym knows.
+    context_window: ContextWindow | None = None
     note: str | None = None
 
 
@@ -2216,6 +2223,7 @@ class LLMPricingCustomCreate(BaseModel):
     model: str = Field(min_length=1, max_length=200)
     input_per_1m_usd: Decimal = Field(ge=Decimal("0"))
     output_per_1m_usd: Decimal = Field(ge=Decimal("0"))
+    context_window: ContextWindow | None = None
     note: str | None = None
 
 

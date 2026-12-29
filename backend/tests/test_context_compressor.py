@@ -138,7 +138,7 @@ class TestGetContextLimit(unittest.TestCase):
         mock_client = MagicMock()
         mock_client.models.retrieve.side_effect = Exception("API error")
         result = get_context_limit("some-totally-unknown-model-xyz", mock_client)
-        self.assertEqual(result, 128_000)
+        self.assertEqual(result, 200_000)
 
     def test_api_returns_non_int_falls_back_to_default(self) -> None:
         from app.services.context_compressor import get_context_limit
@@ -148,7 +148,7 @@ class TestGetContextLimit(unittest.TestCase):
         mock_client = MagicMock()
         mock_client.models.retrieve.return_value = mock_model_info
         result = get_context_limit("custom-provider-model-xyz", mock_client)
-        self.assertEqual(result, 128_000)
+        self.assertEqual(result, 200_000)
 
     def test_gpt_5_family_uses_input_limits(self) -> None:
         from app.services.context_compressor import get_context_limit
@@ -187,6 +187,75 @@ class TestGetContextLimit(unittest.TestCase):
         }
         for model, limit in expected.items():
             self.assertEqual(get_context_limit(model, MagicMock()), limit, model)
+
+    def test_gemini_deepseek_and_muse_ember_use_their_own_window(self) -> None:
+        from app.services.context_compressor import get_context_limit
+
+        expected = {
+            "gemini-helium": 1_048_576,
+            "~google/gemini-helium-latest": 1_048_576,
+            "gemini-4-hydrogen": 1_048_576,
+            "gemini-4-neon": 1_048_576,
+            "gemini-4-carbon": 1_048_576,
+            "gemini-4-argon": 1_048_576,
+            "~google/gemini-neon-latest": 1_048_576,
+            "~google/gemini-carbon-latest": 1_048_576,
+            "gemini-pro-latest": 1_048_576,
+            "gemini-flash-latest": 1_048_576,
+            "gemini-flash-lite-latest": 1_048_576,
+            "deepseek-v4-pro": 1_000_000,
+            "deepseek-v4.1-flash": 1_000_000,
+            "deepseek-v4.1-flash-fast": 1_000_000,
+            "deepseek-flash": 1_000_000,
+            "~deepseek/deepseek-pro-latest": 1_000_000,
+            "deepseek-v4-flash-free": 200_000,
+            "deepseek-v4.1-flash-free": 200_000,
+            "muse-ember-1.0": 1_048_576,
+            "meta/muse-ember-1.1": 1_048_576,
+        }
+        client = MagicMock()
+        for model, limit in expected.items():
+            with self.subTest(model=model):
+                self.assertEqual(get_context_limit(model, client), limit)
+        client.models.retrieve.assert_not_called()
+
+    def test_deepseek_prover_is_not_taken_for_the_pro_alias(self) -> None:
+        from app.services.context_compressor import get_context_limit
+
+        client = MagicMock()
+        client.models.retrieve.side_effect = Exception("API error")
+        self.assertEqual(get_context_limit("deepseek/deepseek-prover-v2", client), 200_000)
+
+    def test_models_below_the_default_keep_a_128k_window(self) -> None:
+        """The default is above their real window, so they must not fall through to it."""
+        from app.services.context_compressor import get_context_limit
+
+        client = MagicMock()
+        for model in (
+            "gemini-nano-banana-3",
+            "openai/gpt-oss-120b",
+            "gpt-oss:20b",
+            "deepseek/deepseek-v3.2",
+            "deepseek-r1:7b",
+            "deepseek-chat",
+            "z-ai/glm-4.5-air",
+            "glm-4.6v",
+            "glm-4.7-flash",
+            "meta/muse-glimmer-30b",
+            "meta-llama/llama-3.3-70b-instruct",
+            "llama3.1:8b",
+            "google/gemma-3-27b-it",
+            "gemma3:12b",
+            "mistral-small-3.2-24b-instruct",
+            "mistral-nemo",
+            "ministral-3b-2512",
+            "command-r-plus-08-2024",
+            "amazon/nova-micro-v1",
+            "qwen/qwen3-32b",
+        ):
+            with self.subTest(model=model):
+                self.assertEqual(get_context_limit(model, client), 128_000)
+        client.models.retrieve.assert_not_called()
 
     def test_gemini_model_matched_by_substring(self) -> None:
         from app.services.context_compressor import get_context_limit

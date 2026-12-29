@@ -10,6 +10,8 @@ import asyncio
 import json
 import logging
 import time
+import uuid
+from collections.abc import Mapping
 from typing import Any
 
 from app.services.google_endpoint import (
@@ -45,7 +47,7 @@ def _token_limit_kwargs(model: str, limit: int) -> dict[str, Any]:
 
 # Context window sizes by model name (substring match, case-insensitive).
 # Sources: OpenAI API docs, Anthropic API docs, Google AI Studio — 2025-06.
-# The provider API is always tried first; these are fallback values.
+# Fallback values: a model that the daily models.dev sync knows by name uses that window.
 KNOWN_LIMITS: dict[str, int] = {
     # OpenAI
     "gpt-4.1": 1_047_576,
@@ -109,9 +111,20 @@ KNOWN_LIMITS: dict[str, int] = {
     "claude-opus-5": 1_000_000,
     "claude-sonnet-5": 1_000_000,
     # Google
+    "gemini-helium": 1_048_576,
+    "gemini-neon": 1_048_576,
+    "gemini-carbon": 1_048_576,
+    "gemini-4": 1_048_576,
     "gemini-3": 1_048_576,
-    # DeepSeek
+    "gemini-pro-latest": 1_048_576,
+    "gemini-flash-latest": 1_048_576,
+    "gemini-flash-lite-latest": 1_048_576,
+    # DeepSeek. OpenCode's free ids have a smaller window than the family.
+    "deepseek-v4-flash-free": 200_000,
+    "deepseek-v4.1-flash-free": 200_000,
     "deepseek-v4": 1_000_000,
+    "deepseek-flash": 1_000_000,
+    "deepseek-pro-latest": 1_000_000,
     # Z.ai GLM
     "glm-5": 1_000_000,
     # Xiaomi MiMo
@@ -125,6 +138,7 @@ KNOWN_LIMITS: dict[str, int] = {
     "kimi-k2": 262_144,
     # Meta
     "muse-spark": 1_048_576,
+    "muse-ember": 1_048_576,
     "llama-4-scout": 10_000_000,
     # MiniMax
     "minimax-m4": 1_000_000,
@@ -144,9 +158,32 @@ KNOWN_LIMITS: dict[str, int] = {
     "nemotron-3-ultra": 1_000_000,
     "solar-pro-4": 524_288,
     "laguna-s-2.1": 262_144,
+    # Families with a window of about 128K, below the default for unknown models.
+    # Ollama writes some of them without the first hyphen.
+    "gemini-nano-banana": 128_000,
+    "gpt-oss": 128_000,
+    "deepseek-v3": 128_000,
+    "deepseek-r1": 128_000,
+    "deepseek-chat": 128_000,
+    "glm-4.5": 128_000,
+    "glm-4.6v": 128_000,
+    "glm-4.7-flash": 128_000,
+    "muse-glimmer-30b": 128_000,
+    "llama-3": 128_000,
+    "llama3": 128_000,
+    "gemma-3": 128_000,
+    "gemma3": 128_000,
+    "mistral-small-3": 128_000,
+    "mistral-nemo": 128_000,
+    "ministral-3b": 128_000,
+    "command-r": 128_000,
+    "nova-micro": 128_000,
+    "qwen3-32b": 128_000,
 }
 
-_DEFAULT_LIMIT = 128_000
+# Of the current models with tools that are not listed above, about nine in ten have a
+# larger window (OpenRouter catalog, 2026-12).
+_DEFAULT_LIMIT = 200_000
 _HARD_COMPRESSION_TARGET_TOKENS = 16_000
 _HARD_COMPRESSION_MIN_TARGET_TOKENS = 2_000
 
@@ -303,21 +340,51 @@ async def _summarize_text_to_budget(
     return _fit_text_to_token_budget(summary, target_tokens)
 
 
-def get_context_limit(model: str, client: Any) -> int:
+# Windows by exact model name, lower case. Replaced as a whole after each sync, so threads
+# that read it need no lock.
+_synced_windows: Mapping[str, int] = {}
+
+
+def set_synced_context_windows(windows: Mapping[str, int]) -> None:
+    """Use these windows from now on, by lower-case model name (``llm_pricing_sync``)."""
+    global _synced_windows
+    _synced_windows = windows
+
+
+def table_context_limit(model: str) -> int | None:
+    """The window ``KNOWN_LIMITS`` gives the model's family."""
+    model_lower = model.lower()
+    return next((limit for key, limit in KNOWN_LIMITS.items() if key in model_lower), None)
+
+
+def known_context_limit(model: str) -> int | None:
+    """The model's window as far as Heym knows it without asking the provider."""
+    return _synced_windows.get(model.lower()) or table_context_limit(model)
+
+
+def get_context_limit(model: str, client: Any, user_id: uuid.UUID | None = None) -> int:
     """Return the context window size for a model.
 
-    Prefer ``KNOWN_LIMITS`` for common models so idle chat pages never block the
+    What the user entered for it in the LLM Cost Table comes first (``user_id``).
+
+    Prefer ``known_context_limit`` for common models so idle chat pages never block the
     asyncio event loop on a synchronous provider round-trip. Invalid API keys and
     provider 5xx retries can take tens of seconds; holding the loop that long
     stalls every other request on the worker (including conversation deletes).
 
     Unknown models still consult the provider ``/models`` API; on failure fall
-    back to ``_DEFAULT_LIMIT`` (128K).
+    back to ``_DEFAULT_LIMIT`` (200K).
     """
-    model_lower = model.lower()
-    for key, limit in KNOWN_LIMITS.items():
-        if key in model_lower:
-            return limit
+    if user_id is not None:
+        from app.services.user_context_window import user_context_window
+
+        entered = user_context_window(user_id, model)
+        if entered is not None:
+            return entered
+
+    known = known_context_limit(model)
+    if known is not None:
+        return known
 
     if is_agent_platform_base_url(getattr(client, "base_url", None)):
         # It has no `/models` lookup in OpenAI's shape.

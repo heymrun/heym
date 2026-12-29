@@ -2,13 +2,18 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Coins, Plus, RefreshCcw, RotateCcw, Trash2, X } from "lucide-vue-next";
 
-import type { LLMPricingRow, LLMPricingSyncStatus } from "@/types/pricing";
+import type {
+  LLMPricingPatchPayload,
+  LLMPricingRow,
+  LLMPricingSyncStatus,
+} from "@/types/pricing";
 
 import Button from "@/components/ui/Button.vue";
 import Card from "@/components/ui/Card.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import Input from "@/components/ui/Input.vue";
 import Label from "@/components/ui/Label.vue";
+import { CONTEXT_WINDOW_HINT, formatContextWindow, parseContextWindow } from "@/lib/contextWindow";
 import { formatDate } from "@/lib/utils";
 import { llmPricingApi } from "@/services/api";
 
@@ -47,10 +52,10 @@ function fmtPrice(value: string | number | null | undefined): string {
 }
 
 const editingId = ref<string | null>(null);
-const editInput = ref({ input: "", output: "" });
+const editInput = ref({ input: "", output: "", context: "" });
 
 const showAddDialog = ref(false);
-const addForm = ref({ model: "", input: "", output: "" });
+const addForm = ref({ model: "", input: "", output: "", context: "" });
 const adding = ref(false);
 const addError = ref("");
 
@@ -205,6 +210,7 @@ function startEdit(row: LLMPricingRow): void {
   editInput.value = {
     input: row.input_per_1m_usd,
     output: row.output_per_1m_usd,
+    context: String(row.context_window ?? ""),
   };
 }
 
@@ -213,11 +219,22 @@ function cancelEdit(): void {
 }
 
 async function saveEdit(row: LLMPricingRow): Promise<void> {
+  error.value = "";
+  const payload: LLMPricingPatchPayload = {
+    input_per_1m_usd: editInput.value.input,
+    output_per_1m_usd: editInput.value.output,
+  };
+  const context = editInput.value.context.trim();
+  // An untouched synced size stays synced instead of becoming the user's own.
+  if (context !== String(row.context_window ?? "")) {
+    payload.context_window = context ? parseContextWindow(context) : null;
+    if (context && payload.context_window === null) {
+      error.value = `${row.model}: ${CONTEXT_WINDOW_HINT}`;
+      return;
+    }
+  }
   try {
-    const updated = await llmPricingApi.updateOverride(row.model, {
-      input_per_1m_usd: editInput.value.input,
-      output_per_1m_usd: editInput.value.output,
-    });
+    const updated = await llmPricingApi.updateOverride(row.model, payload);
     const idx = rows.value.findIndex((r) => r.model === row.model);
     if (idx >= 0) rows.value[idx] = updated;
     editingId.value = null;
@@ -254,7 +271,13 @@ async function deleteCustom(row: LLMPricingRow): Promise<void> {
 async function submitAdd(): Promise<void> {
   addError.value = "";
   if (!addForm.value.model || !addForm.value.input || !addForm.value.output) {
-    addError.value = "All fields required";
+    addError.value = "Model name and both prices are required";
+    return;
+  }
+  const context = addForm.value.context.trim();
+  const contextWindow = context ? parseContextWindow(context) : null;
+  if (context && contextWindow === null) {
+    addError.value = CONTEXT_WINDOW_HINT;
     return;
   }
   adding.value = true;
@@ -263,9 +286,10 @@ async function submitAdd(): Promise<void> {
       model: addForm.value.model,
       input_per_1m_usd: addForm.value.input,
       output_per_1m_usd: addForm.value.output,
+      context_window: contextWindow,
     });
     showAddDialog.value = false;
-    addForm.value = { model: "", input: "", output: "" };
+    addForm.value = { model: "", input: "", output: "", context: "" };
     emit("pricing-changed");
     await loadAll();
   } catch (err) {
@@ -316,7 +340,13 @@ defineExpose({ clearFocusedSearchOnEscape });
         </h2>
         <p class="text-xs text-muted-foreground">
           Per-model pricing used to compute cost in the Traces dashboard. Global rows are
-          synced from Helicone; your edits create per-user overrides.
+          synced daily from
+          <a
+            href="https://models.dev"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="underline underline-offset-2 hover:text-foreground"
+          >models.dev</a>; your edits create per-user overrides.
         </p>
         <div
           v-if="syncStatus"
@@ -392,7 +422,7 @@ defineExpose({ clearFocusedSearchOnEscape });
       :class="embedded ? 'p-0 overflow-hidden flex-1' : 'p-0 overflow-hidden'"
     >
       <div class="overflow-x-auto">
-        <table class="w-full min-w-[640px] text-sm">
+        <table class="w-full min-w-[720px] text-sm">
           <thead class="bg-muted/30">
             <tr class="text-left text-xs uppercase tracking-wide text-muted-foreground">
               <th class="px-3 py-2">
@@ -409,6 +439,9 @@ defineExpose({ clearFocusedSearchOnEscape });
               </th>
               <th class="px-3 py-2">
                 Output $/1M
+              </th>
+              <th class="px-3 py-2">
+                Context
               </th>
               <th class="px-3 py-2">
                 Source
@@ -455,6 +488,21 @@ defineExpose({ clearFocusedSearchOnEscape });
                   class="h-7 w-24"
                 />
                 <span v-else>${{ fmtPrice(row.output_per_1m_usd) }}</span>
+              </td>
+              <td
+                class="px-3 py-2"
+                :title="row.context_window ? `${row.context_window.toLocaleString('en-US')} input tokens` : undefined"
+              >
+                <Input
+                  v-if="editingId === row.id"
+                  v-model="editInput.context"
+                  class="h-7 w-28"
+                  placeholder="200K"
+                  :aria-label="`Context of ${row.model}`"
+                />
+                <template v-else>
+                  {{ formatContextWindow(row.context_window) }}
+                </template>
               </td>
               <td class="px-3 py-2 text-xs text-muted-foreground">
                 {{ row.source }}
@@ -509,7 +557,7 @@ defineExpose({ clearFocusedSearchOnEscape });
             </tr>
             <tr v-if="filteredRows.length === 0">
               <td
-                colspan="7"
+                colspan="8"
                 class="px-3 py-6 text-center text-sm text-muted-foreground"
               >
                 {{ loading ? "Loading…" : "No pricing rows" }}
@@ -549,6 +597,18 @@ defineExpose({ clearFocusedSearchOnEscape });
               placeholder="1.50"
             />
           </div>
+        </div>
+        <div>
+          <Label for="pricing-add-context">Context (input tokens, optional)</Label>
+          <Input
+            id="pricing-add-context"
+            v-model="addForm.context"
+            placeholder="200K or 1M"
+          />
+          <p class="mt-1 text-xs text-muted-foreground">
+            Heym compresses a conversation before it reaches this size. Leave it empty to use
+            the size Heym knows, or 200K.
+          </p>
         </div>
         <div
           v-if="addError"
