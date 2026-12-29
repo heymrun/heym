@@ -175,6 +175,10 @@ The Playwright node's **Run Code** mode (`playwrightCode`) is off by default. Wh
 | `HEYM_PLAYWRIGHT_SANDBOX` | `auto`/`docker` (sibling container, fail-closed) or `subprocess` (in-process; trusted/local only). `./run.sh` sets `subprocess` when no image is configured. | `auto` |
 | `HEYM_PLAYWRIGHT_SANDBOX_IMAGE` | Sibling runner image. Compose defaults to `HEYM_BACKEND_IMAGE`; GHCR release image defaults to `ghcr.io/heymrun/heym:<version>`. Empty falls back to `HEYM_CODEX_DOCKER_IMAGE`, then container inspect. | — |
 | `HEYM_PLAYWRIGHT_SANDBOX_PYTHON` | Interpreter inside the sibling image. Empty auto-detects `/app/backend/.venv/bin/python` (GHCR) or `/app/.venv/bin/python` (Compose). | auto |
+| `HEYM_PLAYWRIGHT_SANDBOX_MEMORY` | Memory limit of one browser, for example `4g` or `1536m`. It is also the size of its `/tmp`, through which Chromium's processes share memory. Raise it when heavy pages end in `Page crashed` or `Target crashed`. An unusable value is logged and replaced by the default. | `2g` |
+| `HEYM_PLAYWRIGHT_SANDBOX_CPUS` | CPU limit of one browser. On Docker it is lowered to the number of CPUs the host has. | `4` |
+
+Both limits apply to every browser in this sandbox: **Run Code**, and Chat's `load_url` and `browse_web`. They have no effect with `HEYM_PLAYWRIGHT_SANDBOX=subprocess`, nor on step-based Playwright nodes, which run Chromium inside the backend container. Docker reserves nothing up front, but several browsers can be open at once, so plan for the memory limit times `HEYM_CHAT_BROWSER_MAX_SESSIONS`. On Kubernetes the memory limit is also the pod's memory request.
 
 ## Chat browser
 

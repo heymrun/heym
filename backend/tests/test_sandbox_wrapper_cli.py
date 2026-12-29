@@ -37,6 +37,7 @@ class WrapperCliTest(unittest.TestCase):
             patch.object(wrapper_cli.Path, "cwd", return_value=self.root / RUN),
             patch("subprocess.Popen", return_value=process) as popen,
             patch("app.services.sandbox.docker_backend._docker_rm") as rm,
+            patch("app.services.sandbox.docker_backend._probe_cpus", return_value=8),
         ):
             code = wrapper_cli.main(["opencode", "run", "hi"])
         self.assertEqual(code, 0)

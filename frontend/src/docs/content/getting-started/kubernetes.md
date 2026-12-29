@@ -18,7 +18,7 @@ runs as its own pod through the Kubernetes API.
 
 ## Install
 
-Use a dedicated namespace, a PostgreSQL database and persistent storage. The default claim requests 50 GiB of ReadWriteMany storage. Select a compatible storage class or patch the claim to ReadWriteOnce before applying it. The main pod requests 500m CPU and 1 GiB memory, with limits of 4 CPUs and 4 GiB. Allow additional capacity for sandbox pods. Use a direct PostgreSQL connection or session pooling for startup so the advisory lock stays on one connection across migrations.
+Use a dedicated namespace, a PostgreSQL database and persistent storage. The default claim requests 50 GiB of ReadWriteMany storage. Select a compatible storage class or patch the claim to ReadWriteOnce before applying it. The main pod requests 500m CPU and 1 GiB memory, with limits of 4 CPUs and 4 GiB. Allow additional capacity for sandbox pods: a browser pod requests 2 GiB of memory (`HEYM_PLAYWRIGHT_SANDBOX_MEMORY`). Use a direct PostgreSQL connection or session pooling for startup so the advisory lock stays on one connection across migrations.
 
 For a new release installation, start with `deploy/kubernetes/overlays/restricted`. It enforces restricted pod security in the namespace, runs Heym as UID 1000 and keeps the image filesystem read-only. The storage driver must support writes by this user. Keep existing installations on `deploy/kubernetes/base` until you have checked ownership and backed up your files. The base keeps the existing runtime user.
 

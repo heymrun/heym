@@ -174,6 +174,18 @@ def _probe_docker() -> bool:
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
+def _probe_cpus() -> int | None:
+    """How many CPUs the Docker daemon has, or None when it does not say."""
+    try:
+        result = subprocess.run(
+            ["docker", "info", "--format", "{{.NCPU}}"], capture_output=True, text=True, timeout=5
+        )
+    except (FileNotFoundError, subprocess.SubprocessError, OSError):
+        return None
+    count = result.stdout.strip()
+    return int(count) if result.returncode == 0 and count.isdecimal() and int(count) else None
+
+
 class DockerBackend:
     """Sibling containers on the Docker daemon behind ``/var/run/docker.sock``."""
 
@@ -181,6 +193,7 @@ class DockerBackend:
 
     def __init__(self) -> None:
         self._available: bool | None = None
+        self._cpus: int | None = None
         self._lock = threading.Lock()
 
     def available(self) -> bool:
@@ -207,7 +220,7 @@ class DockerBackend:
     def run(self, spec: SandboxSpec, stdin: str | None, timeout_seconds: float) -> SandboxResult:
         """Run one container to completion; remove it and raise on timeout."""
         proc = subprocess.Popen(
-            render_docker_argv(self.with_ca_files(spec)),
+            render_docker_argv(self.with_ca_files(self.within_host_cpus(spec))),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -226,9 +239,24 @@ class DockerBackend:
 
     def process_command(self, spec: SandboxSpec) -> ProcessCommand:
         """``docker run`` argv for callers that spawn and supervise the process."""
-        return ProcessCommand(
-            argv=render_docker_argv(self.with_ca_files(spec)), env={}, name=spec.name
-        )
+        argv = render_docker_argv(self.with_ca_files(self.within_host_cpus(spec)))
+        return ProcessCommand(argv=argv, env={}, name=spec.name)
+
+    def within_host_cpus(self, spec: SandboxSpec) -> SandboxSpec:
+        """``spec`` with at most the host's CPUs: Docker refuses to start a container with more."""
+        try:
+            wanted = float(spec.cpus or 0)
+        except ValueError:
+            return spec
+        if wanted <= 1:
+            return spec
+        with self._lock:
+            if self._cpus is None:
+                self._cpus = _probe_cpus()
+            available = self._cpus
+        if available is None or wanted <= available:
+            return spec
+        return replace(spec, cpus=str(available))
 
     def with_ca_files(self, spec: SandboxSpec) -> SandboxSpec:
         """``spec`` plus the CA files its environment names; one that cannot be mounted is left out."""

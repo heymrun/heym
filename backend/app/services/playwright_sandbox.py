@@ -32,6 +32,7 @@ built image.
 
 import logging
 import os
+import re
 import sys
 import uuid
 
@@ -46,6 +47,13 @@ _DEFAULT_SANDBOX_PYTHONS = (
     "/app/backend/.venv/bin/python",
     "/app/.venv/bin/python",
 )
+
+_DEFAULT_MEMORY_MB = 2048
+_DEFAULT_CPUS = "4"
+_MEMORY_SIZE = re.compile(r"(\d+(?:\.\d+)?)\s*([kmg]?)(?:i?b)?", re.IGNORECASE)
+_UNIT_BYTES = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}
+# Docker refuses a container with less.
+_MIN_MEMORY_MB = 6
 
 
 # Environment variables a Playwright subprocess may inherit. Everything else (SECRET_KEY,
@@ -156,9 +164,24 @@ def _resolve_image() -> str | None:
     )
 
 
+def _memory_limit() -> str:
+    """``HEYM_PLAYWRIGHT_SANDBOX_MEMORY`` in megabytes, spelled so Docker, tmpfs and Kubernetes take it."""
+    raw = os.environ.get("HEYM_PLAYWRIGHT_SANDBOX_MEMORY", "").strip()
+    if not raw:
+        return f"{_DEFAULT_MEMORY_MB}m"
+    match = _MEMORY_SIZE.fullmatch(raw)
+    megabytes = int(float(match[1]) * _UNIT_BYTES[match[2].lower()]) >> 20 if match else 0
+    if megabytes < _MIN_MEMORY_MB:
+        logger.warning(
+            "Unusable HEYM_PLAYWRIGHT_SANDBOX_MEMORY=%r; using %dm", raw, _DEFAULT_MEMORY_MB
+        )
+        return f"{_DEFAULT_MEMORY_MB}m"
+    return f"{megabytes}m"
+
+
 def _playwright_spec(image: str, name: str) -> SandboxSpec:
     """Throwaway sandbox that reads the script on stdin. Network stays on for browsing."""
-    memory = os.environ.get("HEYM_PLAYWRIGHT_SANDBOX_MEMORY", "1g")
+    memory = _memory_limit()
     user = os.environ.get("HEYM_PLAYWRIGHT_SANDBOX_USER", "").strip()
     return SandboxSpec(
         site="playwright",
@@ -169,12 +192,14 @@ def _playwright_spec(image: str, name: str) -> SandboxSpec:
         network=os.environ.get("HEYM_PLAYWRIGHT_SANDBOX_NETWORK", "bridge"),
         user=user or None,
         read_only_root=False,
-        tmpfs=(Tmpfs("/tmp", "rw,nosuid", "256m"),),
+        # Playwright starts Chromium with --disable-dev-shm-usage, so pages share memory through
+        # /tmp. A smaller /tmp crashes heavy pages long before the memory limit, which counts it.
+        tmpfs=(Tmpfs("/tmp", "rw,nosuid", memory),),
         shm_size=os.environ.get("HEYM_PLAYWRIGHT_SANDBOX_SHM_SIZE", "1g"),
         pids=os.environ.get("HEYM_PLAYWRIGHT_SANDBOX_PIDS", "512"),
         memory=memory,
         memory_swap=memory,
-        cpus=os.environ.get("HEYM_PLAYWRIGHT_SANDBOX_CPUS", "2"),
+        cpus=os.environ.get("HEYM_PLAYWRIGHT_SANDBOX_CPUS", "").strip() or _DEFAULT_CPUS,
         env=("PYTHONIOENCODING=utf-8", "PYTHONDONTWRITEBYTECODE=1"),
     )
 
