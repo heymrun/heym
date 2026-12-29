@@ -146,7 +146,7 @@ To prevent context overflow on long-running agents, Heym automatically compresse
 
 1. **Estimate tokens**: `total_chars / 4` for text across all messages, plus a flat 1,600 tokens per attached image (fast, no tokenizer needed)
 2. **Threshold check**: if `estimated_tokens < context_limit × 0.80`, skip compression
-3. **Context limit**: try `client.models.retrieve(model).context_window`; fall back to a built-in table (`gpt-4o` → 128K, `claude-3-5-sonnet` → 200K, `gemini-2.0-flash` → 1M, etc.); default 128K
+3. **Context limit**: the context you entered for the model in the [LLM Cost Table](../tabs/datatable-tab.md#llm-cost-table-system-table); then the synced size in that table; then a built-in table of model families (`gpt-4o` → 128K, `claude-3-5-sonnet` → 200K, `gemini-2.0-flash` → 1M, etc.); then `client.models.retrieve(model).context_window`; default 200K
 4. **Anchor preservation**: always keep
    - First `system` message (agent identity and instructions)
    - First `user` message (original task)

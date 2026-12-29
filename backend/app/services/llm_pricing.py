@@ -41,7 +41,7 @@ class PricingRules:
 def _match_global_rule(
     model: str, rules: Sequence[PricingRule | LLMPricing]
 ) -> PricingRule | LLMPricing | None:
-    """Apply Helicone operator semantics. Priority: equals > startsWith > includes.
+    """The rule for a model. Priority: equals > startsWith > includes (legacy rows only).
     Within startsWith/includes, the longest matching rule.model wins (most specific).
     """
     equals_match = next((r for r in rules if r.operator == "equals" and r.model == model), None)

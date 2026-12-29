@@ -98,7 +98,7 @@ class ResolverTests(unittest.IsolatedAsyncioTestCase):
         out = await resolve_costs_for_user(db, self.user_id, [("gpt-4o", 1_000_000, 1_000_000)])
         self.assertEqual(out, [(Decimal("4"), True)])
 
-    async def test_custom_exact_model_beats_helicone_rule(self):
+    async def test_custom_exact_model_beats_global_rule(self):
         db = self._db_with(
             globals_=[_global("claude", "includes", 5, 15)],
             overrides=[_override("claude-3-5-sonnet", 1, 3, provider="anthropic")],

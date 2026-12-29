@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 import uuid
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -232,11 +233,15 @@ class SameNameFileTests(unittest.TestCase):
         first = self._store(b"one")[0]
         with SessionLocal() as db:
             row = db.get(GeneratedFile, uuid.UUID(first["id"]))
-            saved_at = row.created_at
             self.assertEqual(row.metadata_json, {CHAT_CONVERSATION_KEY: str(self.conversation_id)})
             token = db.execute(
                 select(FileAccessToken.token).where(FileAccessToken.file_id == row.id)
             ).scalar_one()
+            # The database dates the first version and Python the next, and the two clocks can
+            # differ by more than the time between them.
+            saved_at = row.created_at - timedelta(hours=1)
+            row.created_at = saved_at
+            db.commit()
 
         second = self._store(b"two, longer")[0]
 

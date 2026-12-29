@@ -2250,16 +2250,12 @@ async def list_credential_models(credential: Credential) -> list[LLMModel]:
 
     config = decrypt_config(credential.encrypted_config)
 
-    from app.services.context_compressor import KNOWN_LIMITS
+    from app.services.context_compressor import known_context_limit
     from app.services.llm_provider import fetch_models
 
     models = await fetch_models(credential.type, config)
     for m in models:
-        model_lower = m.id.lower()
-        for key, limit in KNOWN_LIMITS.items():
-            if key in model_lower:
-                m.context_window = limit
-                break
+        m.context_window = known_context_limit(m.id) or m.context_window
     return models
 
 

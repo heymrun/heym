@@ -1749,7 +1749,9 @@ class LLMService:
                 and transport.carries_response_format
                 and self._defers_format_while_tools_run(binding.credential_type, binding.base_url)
             )
-            _context_limit = get_context_limit(model, client)
+            _context_limit = get_context_limit(
+                model, client, self.trace_context.user_id if self.trace_context else None
+            )
 
             if routed_view is not None:
                 turn_history, _compression_info = await routed_view.for_turn(

@@ -3869,7 +3869,7 @@ async def stream_dashboard_chat(
         hard_compression_target_tokens,
     )
 
-    _context_limit = get_context_limit(model, client)
+    _context_limit = await asyncio.to_thread(get_context_limit, model, client, user_id)
     _hard_compression_target = hard_compression_target_tokens(_context_limit)
     # Compression summarises over Chat Completions, which these models refuse.
     _compression_unavailable = gateway_protocol(client, model) is not None

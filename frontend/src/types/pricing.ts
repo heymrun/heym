@@ -5,6 +5,7 @@ export interface LLMPricingRow {
   operator: "equals" | "startsWith" | "includes";
   input_per_1m_usd: string;
   output_per_1m_usd: string;
+  context_window: number | null;
   source: string;
   is_override: boolean;
   is_custom: boolean;
@@ -21,6 +22,8 @@ export interface LLMPricingSyncStatus {
 export interface LLMPricingPatchPayload {
   input_per_1m_usd: string;
   output_per_1m_usd: string;
+  /** Left out keeps the entered value, null goes back to what Heym knows. */
+  context_window?: number | null;
   note?: string | null;
 }
 
@@ -28,5 +31,6 @@ export interface LLMPricingCustomPayload {
   model: string;
   input_per_1m_usd: string;
   output_per_1m_usd: string;
+  context_window?: number | null;
   note?: string | null;
 }

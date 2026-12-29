@@ -1444,6 +1444,11 @@ class TestRoutedCompression(unittest.IsolatedAsyncioTestCase):
 
     LIMITS = {"small-model": 8_000, "big-model": 200_000}
 
+    def setUp(self) -> None:
+        from app.services.llm_trace import LLMTraceContext
+
+        self.trace_context = LLMTraceContext(user_id=uuid.uuid4(), credential_id=uuid.uuid4())
+
     def _binding(self, model: str, client: object) -> object:
         from app.services.llm_service import TurnBinding
 
@@ -1474,15 +1479,26 @@ class TestRoutedCompression(unittest.IsolatedAsyncioTestCase):
             sent.append(len(history))
             return next(turns)
 
+        def limit(name: str, _client: object, user_id: uuid.UUID | None) -> int:
+            self.assertEqual(user_id, self.trace_context.user_id)
+            return self.LIMITS[name]
+
         if routed_models is None:
-            service = LLMService(credential_type=CredentialType.openai, api_key="sk")
+            service = LLMService(
+                credential_type=CredentialType.openai,
+                api_key="sk",
+                trace_context=self.trace_context,
+            )
             resolve_patch = mock.patch.object(
                 service, "_get_client", return_value=(client, "OpenAI")
             )
             model = "small-model"
         else:
             service = LLMService(
-                credential_type=CredentialType.model_router, api_key="", router=mock.Mock()
+                credential_type=CredentialType.model_router,
+                api_key="",
+                router=mock.Mock(),
+                trace_context=self.trace_context,
             )
             service.router.label = "Auto Model"
             service.router.credential_id = str(uuid.uuid4())
@@ -1498,7 +1514,7 @@ class TestRoutedCompression(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(llm_service_module.ChatCompletionsTransport, "create", create),
             mock.patch(
                 "app.services.context_compressor.get_context_limit",
-                side_effect=lambda name, _client: self.LIMITS[name],
+                side_effect=limit,
             ),
         ):
             await service.execute_with_tools(

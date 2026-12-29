@@ -1632,7 +1632,7 @@ class ContextSummaryEndpointTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "app.services.context_compressor.get_context_limit",
                 return_value=128_000,
-            ),
+            ) as context_limit,
         ):
             result = await get_context_summary(
                 conversation_id=conv_id,
@@ -1645,6 +1645,7 @@ class ContextSummaryEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(result, ContextSummaryResponse)
         self.assertEqual(result.limit, 128_000)
         self.assertEqual(result.used, 1)
+        self.assertEqual(context_limit.call_args.args[-1], user.id)
         self.assertEqual(result.breakdown.system, 1)
 
 

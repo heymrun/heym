@@ -193,7 +193,7 @@ Every LLM call in Heym is automatically costed. The [Traces Tab](../tabs/traces-
 
 - **Per-trace cost** – Input tokens, output tokens, and total USD shown on every trace row
 - **Cost analytics** – KPI cards and a per-model cost chart update with the selected time range (1h / 3h / 6h / 24h / 7d / 30d / All)
-- **LLM Cost Table** – A system table in the [DataTable tab](../tabs/datatable-tab.md) is seeded from Helicone every 24 hours; you can override prices or add custom rows for models not yet listed
+- **LLM Cost Table** – A system table in the [DataTable tab](../tabs/datatable-tab.md) is synced from [models.dev](https://models.dev) every 24 hours; you can override prices or add custom rows for models not yet listed
 - **Missing-price warning** – Traces for models without a pricing entry surface an inline warning with a direct link to the cost table
 
 Every execution carries its own USD cost, broken down by model.

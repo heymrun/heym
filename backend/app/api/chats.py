@@ -3329,5 +3329,5 @@ async def get_context_summary(
         attachment_content=None,
     )
     used = sum(breakdown.values())
-    limit = get_context_limit(model, client)
+    limit = await asyncio.to_thread(get_context_limit, model, client, current_user.id)
     return ContextSummaryResponse(used=used, limit=limit, breakdown=breakdown)
