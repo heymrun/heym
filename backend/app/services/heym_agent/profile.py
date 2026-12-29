@@ -19,7 +19,9 @@ AGENT_CAPABILITIES = (
     "an agent's baseline; insert knowledge into an agent's persistent memory graph, turning "
     "the memory on when it is off and asking for the text when the request has none; report "
     "analytics, where workflows fail and why they are slow (by "
-    "workflow and by node type), recent executions, the run history of one "
+    "workflow and by node type), LLM calls, tokens and USD spend as the Traces page shows them "
+    "(for a time range, by model, source, credential or workflow), recent executions, the run "
+    "history of one "
     "workflow (how many times it ran, statuses, when, and the details of a single run), and "
     "which executions are running right now (with elapsed time, current node, and a link to "
     "each live run); read and resolve human-in-the-loop reviews; manage kanban boards and "
@@ -124,10 +126,12 @@ AGENT_SKILLS: tuple[AgentSkillInfo, ...] = (
         "observability",
         "Runs and analytics",
         "Report analytics, where workflows fail and why they are slow (by workflow and node "
-        "type), recent executions, a workflow's run history and the runs in progress.",
-        ("analytics", "executions", "observability"),
+        "type), LLM calls, tokens and USD spend, recent executions, a workflow's run history "
+        "and the runs in progress.",
+        ("analytics", "executions", "observability", "cost"),
         (
             "How many times did the lead scorer fail this week?",
+            "How much did our LLM calls cost in the last 24 hours, by model?",
             "Why are my workflows slow today?",
         ),
     ),

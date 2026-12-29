@@ -1,5 +1,6 @@
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import delete, func, select
@@ -27,6 +28,60 @@ from app.services.trace_metrics import resolve_range as _resolve_range
 __all__ = ["_apply_source_filter", "_resolve_range", "router"]
 
 router = APIRouter()
+
+
+@dataclass(frozen=True)
+class TraceWindow:
+    """The Traces page's numbers for one time range and filter selection."""
+
+    start: datetime | None
+    end: datetime
+    bucket_seconds: int
+    filters: list
+    stats: trace_metrics.TraceStats
+
+
+async def load_trace_window(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    range_key: str,
+    source: str | None = None,
+    credential_id: uuid.UUID | None = None,
+    workflow_id: uuid.UUID | None = None,
+    status: str | None = None,
+    search: str | None = None,
+    model: str | None = None,
+) -> TraceWindow:
+    """The user's trace stats, for the Traces page and for Chat's ``get_llm_usage``.
+
+    Both read this function, so Chat never reports another number than the page.
+    """
+    await ensure_pricing_synced(db, force=False)
+
+    start_dt, end_dt, bucket_seconds = _resolve_range(range_key)
+    filters = trace_metrics.trace_filters(
+        user_id,
+        credential_id=credential_id,
+        workflow_id=workflow_id,
+        source=source,
+        status=status,
+        model=model,
+    )
+    if start_dt is not None:
+        filters.append(LLMTrace.created_at >= start_dt)
+
+    stats = await trace_metrics.compute_trace_stats(
+        db,
+        user_id=user_id,
+        filters=filters,
+        search=search,
+        bucket_seconds=bucket_seconds,
+        resolve_costs=resolve_costs_for_user,
+    )
+    return TraceWindow(
+        start=start_dt, end=end_dt, bucket_seconds=bucket_seconds, filters=filters, stats=stats
+    )
 
 
 @router.get("", response_model=LLMTraceListResponse)
@@ -131,30 +186,22 @@ async def get_trace_stats(
 ) -> TraceStatsResponse:
     """Aggregate KPIs, per-model breakdown, and per-time-bucket series for the
     current user's LLM traces in the requested window."""
-    await ensure_pricing_synced(db, force=False)
-
-    start_dt, end_dt, bucket_seconds = _resolve_range(range)
-    filters = trace_metrics.trace_filters(
+    window = await load_trace_window(
+        db,
         current_user.id,
+        range_key=range,
+        source=source,
         credential_id=credential_id,
         workflow_id=workflow_id,
-        source=source,
         status=status_filter,
+        search=search,
         model=model,
     )
-    if start_dt is not None:
-        filters.append(LLMTrace.created_at >= start_dt)
-
-    stats = await trace_metrics.compute_trace_stats(
-        db,
-        user_id=current_user.id,
-        filters=filters,
-        search=search,
-        bucket_seconds=bucket_seconds,
-        resolve_costs=resolve_costs_for_user,
-    )
+    stats = window.stats
     return TraceStatsResponse(
-        range=TraceStatsRangeMeta(start=start_dt, end=end_dt, bucket_seconds=bucket_seconds),
+        range=TraceStatsRangeMeta(
+            start=window.start, end=window.end, bucket_seconds=window.bucket_seconds
+        ),
         kpis=TraceStatsKpis(**asdict(stats.kpis)),
         by_model=[TraceStatsByModel(**asdict(row)) for row in stats.by_model],
         by_time=[TraceStatsByTime(**asdict(row)) for row in stats.by_time],

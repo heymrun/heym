@@ -145,6 +145,8 @@ The [Chat tab](./chat-tab.md) can answer questions about your alerts:
 
 For a "why did it fire" question, Chat quotes the actual observed value, the threshold, and the time window from the firing record, along with the contributing detail.
 
+Ask "how much did we spend today?" and Chat answers from the [Traces](./traces-tab.md) numbers, not from a cost alert, because an alert leaves out calls made outside a workflow.
+
 ## Sharing
 
 Alerts can be shared with individual users or with [teams](./teams-tab.md). People you share with can see the alert and its firing history. Only the owner can edit, pause, delete, or re-share it.
