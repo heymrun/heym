@@ -8,6 +8,7 @@ Covers three defenses:
 
 import os
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from app.config import settings
@@ -247,6 +248,63 @@ class PlaywrightSandboxHardeningTests(unittest.TestCase):
             cmd = playwright_sandbox.build_docker_command("img", "n")
         self.assertIn("--user", cmd)
         self.assertIn("65534:65534", cmd)
+
+    @staticmethod
+    def _limits(**env: str) -> dict[str, str]:
+        with patch.dict(os.environ, env, clear=True):
+            cmd = playwright_sandbox.build_docker_command("img", "n")
+        return {
+            flag: cmd[cmd.index(flag) + 1]
+            for flag in ("--memory", "--memory-swap", "--cpus", "--tmpfs")
+        }
+
+    def test_default_limits_also_when_set_but_empty(self) -> None:
+        expected = {
+            "--memory": "2048m",
+            "--memory-swap": "2048m",
+            "--cpus": "4",
+            "--tmpfs": "/tmp:rw,nosuid,size=2048m",
+        }
+        self.assertEqual(self._limits(), expected)
+        self.assertEqual(
+            self._limits(HEYM_PLAYWRIGHT_SANDBOX_MEMORY="", HEYM_PLAYWRIGHT_SANDBOX_CPUS=" "),
+            expected,
+        )
+
+    def test_memory_setting_also_sizes_tmp(self) -> None:
+        # Chromium shares memory through /tmp, so a fixed /tmp would crash pages the limit allows.
+        for raw, expected in [
+            ("4g", "4096m"),
+            ("1536m", "1536m"),
+            ("1.5G", "1536m"),
+            ("3GB", "3072m"),
+            ("2Gi", "2048m"),
+            ("1073741824", "1024m"),
+        ]:
+            with self.subTest(raw=raw):
+                limits = self._limits(
+                    HEYM_PLAYWRIGHT_SANDBOX_MEMORY=raw, HEYM_PLAYWRIGHT_SANDBOX_CPUS="6"
+                )
+                self.assertEqual(limits["--memory"], expected)
+                self.assertEqual(limits["--memory-swap"], expected)
+                self.assertEqual(limits["--tmpfs"], f"/tmp:rw,nosuid,size={expected}")
+                self.assertEqual(limits["--cpus"], "6")
+
+    def test_unusable_memory_falls_back_to_the_default(self) -> None:
+        for raw in ("lots", "2048", "0", "-1", "2g,exec"):
+            with self.subTest(raw=raw), self.assertLogs(playwright_sandbox.logger, "WARNING"):
+                limits = self._limits(HEYM_PLAYWRIGHT_SANDBOX_MEMORY=raw)
+                self.assertEqual(limits["--memory"], "2048m")
+                self.assertEqual(limits["--tmpfs"], "/tmp:rw,nosuid,size=2048m")
+
+    def test_compose_files_forward_the_limits(self) -> None:
+        # Compose forwards nothing it has not declared.
+        root = Path(__file__).resolve().parents[2]
+        for name in ("docker-compose.yml", "deploy/docker/compose.yaml"):
+            for var, default in (("MEMORY", "2g"), ("CPUS", "4")):
+                var = f"HEYM_PLAYWRIGHT_SANDBOX_{var}"
+                with self.subTest(file=name, var=var):
+                    self.assertIn(f"{var}: ${{{var}:-{default}}}", (root / name).read_text())
 
     def test_resolve_image_falls_back_to_codex_docker_image(self) -> None:
         # Compose and the GHCR release image set HEYM_CODEX_DOCKER_IMAGE; Playwright

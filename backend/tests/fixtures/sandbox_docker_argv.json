@@ -1116,15 +1116,15 @@
       ],
       [
         "--cpus",
-        "2"
+        "4"
       ],
       [
         "--memory",
-        "1g"
+        "2048m"
       ],
       [
         "--memory-swap",
-        "1g"
+        "2048m"
       ],
       [
         "--name",
@@ -1151,7 +1151,7 @@
       ],
       [
         "--tmpfs",
-        "/tmp:rw,nosuid,size=256m"
+        "/tmp:rw,nosuid,size=2048m"
       ],
       [
         "-i"

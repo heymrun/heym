@@ -1,6 +1,7 @@
 import os
 import subprocess
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -205,6 +206,54 @@ class BackendTest(unittest.TestCase):
     def test_missing_cli_is_unavailable(self) -> None:
         with patch("subprocess.run", side_effect=FileNotFoundError):
             self.assertFalse(DockerBackend().available())
+
+    def _cpus(self, wanted: str | None, info: object) -> tuple[str | None, MagicMock]:
+        """The ``--cpus`` value both ways of starting a container use, and the probe."""
+        spec = replace(self._spec(), cpus=wanted)
+        proc = MagicMock(returncode=0)
+        proc.communicate.return_value = ("", "")
+        behaviour = {"side_effect": info} if isinstance(info, Exception) else {"return_value": info}
+        with (
+            patch("subprocess.run", **behaviour) as probe,
+            patch("subprocess.Popen", return_value=proc) as popen,
+        ):
+            backend = DockerBackend()
+            started = backend.process_command(spec).argv
+            backend.run(spec, None, 5)
+        self.assertEqual(popen.call_args.args[0], started)
+        return (started[started.index("--cpus") + 1] if "--cpus" in started else None), probe
+
+    def test_cpu_limit_is_lowered_to_what_the_host_has(self) -> None:
+        # Docker refuses to start a container with more CPUs than the host.
+        for wanted, host, expected in [
+            ("4", "2\n", "2"),
+            ("2", "1\n", "1"),
+            ("4", "4\n", "4"),
+            ("4", "18\n", "4"),
+            ("2.5", "2\n", "2"),
+        ]:
+            with self.subTest(wanted=wanted, host=host):
+                used, probe = self._cpus(wanted, subprocess.CompletedProcess([], 0, host, ""))
+                self.assertEqual(used, expected)
+                probe.assert_called_once()
+
+    def test_cpu_limit_stays_when_the_host_does_not_say(self) -> None:
+        failures = (
+            subprocess.CompletedProcess([], 1, "", "no daemon"),
+            subprocess.CompletedProcess([], 0, "0\n", ""),
+            subprocess.TimeoutExpired(cmd="docker", timeout=5),
+            FileNotFoundError(),
+        )
+        for info in failures:
+            with self.subTest(info=info):
+                self.assertEqual(self._cpus("4", info)[0], "4")
+
+    def test_a_limit_every_host_has_needs_no_probe(self) -> None:
+        for wanted in (None, "1", "0.5", "many"):
+            with self.subTest(wanted=wanted):
+                used, probe = self._cpus(wanted, subprocess.CompletedProcess([], 0, "1\n", ""))
+                self.assertEqual(used, wanted)
+                probe.assert_not_called()
 
     def test_process_command_is_the_docker_argv(self) -> None:
         command = DockerBackend().process_command(self._spec())

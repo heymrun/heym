@@ -96,6 +96,9 @@ services:
       # Sibling sandbox images follow HEYM_BACKEND_IMAGE, so repointing the
       # backend does not leave them chasing a tag this deployment never built.
       HEYM_PLAYWRIGHT_SANDBOX_IMAGE: ${HEYM_PLAYWRIGHT_SANDBOX_IMAGE:-${HEYM_BACKEND_IMAGE:-heym-backend:local}}
+      # Limits of one browser. The CPU limit is lowered to what the host has.
+      HEYM_PLAYWRIGHT_SANDBOX_MEMORY: ${HEYM_PLAYWRIGHT_SANDBOX_MEMORY:-2g}
+      HEYM_PLAYWRIGHT_SANDBOX_CPUS: ${HEYM_PLAYWRIGHT_SANDBOX_CPUS:-4}
       # Chat's browse_web tool: a browser per task in the Playwright sandbox above.
       HEYM_CHAT_BROWSER_ENABLED: ${HEYM_CHAT_BROWSER_ENABLED:-true}
       HEYM_CHAT_BROWSER_MAX_SESSIONS: ${HEYM_CHAT_BROWSER_MAX_SESSIONS:-4}
