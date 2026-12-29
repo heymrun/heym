@@ -8,6 +8,7 @@ import type {
   TriggerKind,
 } from "@/types/expression";
 import {
+  ACTOR_FIELDS,
   ARRAY_METHODS,
   BOOLEAN_METHODS,
   BUILTIN_FUNCTIONS,
@@ -859,6 +860,20 @@ export function useExpressionCompletion(
       });
     }
 
+    if (
+      "actor".startsWith(prefix.toLowerCase()) &&
+      !options.nodes.some((node) => node.data.label === "actor")
+    ) {
+      for (const field of ACTOR_FIELDS) {
+        suggestions.push({
+          ...field,
+          label: `${labelPrefix}actor.${field.label}`,
+          insertText: `actor.${field.insertText}`,
+          type: "node",
+        });
+      }
+    }
+
     // Don't show date builtins or other $functions inside function args
     if (!isInsideFunctionArg) {
       const matchingDateBuiltins = DATE_BUILTINS.filter((f) =>
@@ -1086,6 +1101,13 @@ export function useExpressionCompletion(
         return methodsForType;
       }
       return methodsForType.filter((s) =>
+        s.label.toLowerCase().startsWith(prefix.toLowerCase()),
+      );
+    }
+
+    if (nodeLabel === "actor" && !options.nodes.some((n) => n.data.label === "actor")) {
+      const actorSuggestions = propertyPath.length === 0 ? ACTOR_FIELDS : STRING_METHODS;
+      return actorSuggestions.filter((s) =>
         s.label.toLowerCase().startsWith(prefix.toLowerCase()),
       );
     }

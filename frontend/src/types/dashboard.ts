@@ -115,6 +115,8 @@ export interface ChartPayload {
   // Author HTML for the `html` chart type, rendered in a sandboxed frame (htmlWidgetDocument.ts).
   html?: string;
   html_action_node_id?: string;
+  // The widget's template reads `heym.actor`, so its frame gets the viewer's name and email.
+  html_actor?: boolean;
   unit?: string;
   decimals?: number;
   min?: number;
@@ -168,6 +170,12 @@ export type WidgetActionData = null | boolean | number | string
 export interface WidgetActionEvent {
   message: string | null;
   data: WidgetActionData;
+}
+
+/** The signed-in person a widget is shown to: `heym.actor` in its HTML, `$actor` in the run they start. */
+export interface WidgetActor {
+  userEmail: string;
+  userName: string;
 }
 
 export type RunWidgetAction = (nodeId: string, event: WidgetActionEvent) => Promise<void>;

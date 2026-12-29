@@ -181,7 +181,10 @@ class EvaluationSetupPageTests(unittest.IsolatedAsyncioTestCase):
             patch.object(expressions, "build_public_base_url", return_value="http://localhost"),
         ):
             return await expressions.build_evaluation_setup(
-                request, MagicMock(), AsyncMock(), SimpleNamespace(id=uuid.uuid4())
+                request,
+                MagicMock(),
+                AsyncMock(),
+                SimpleNamespace(id=uuid.uuid4(), email="a@example.com", name="A"),
             )
 
     async def test_a_widget_workflow_gets_page_in_the_dialog(self) -> None:

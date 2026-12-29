@@ -25,6 +25,7 @@ from app.models.dashboard_schemas import (
     WidgetRunRequest,
 )
 from app.services import dashboard_data, file_intake_service
+from app.services.acting_user import ACTOR_INPUT_KEY
 from app.services.file_run_widget import FILE_RUN_WIDGET_TYPE, run_widget_payload
 from app.services.workflow_access import workflow_access_clause
 from tests.route_requests import json_request
@@ -381,7 +382,15 @@ class RunWidgetTests(unittest.IsolatedAsyncioTestCase):
         _db, ran, run_as, inputs = run.await_args.args
         self.assertIs(ran, workflow)
         self.assertEqual(run_as, self.dashboard.owner_id)
-        self.assertEqual(inputs, {"headers": {}, "query": {}, "body": {"vendor": "Acme"}})
+        self.assertEqual(
+            inputs,
+            {
+                "headers": {},
+                "query": {},
+                "body": {"vendor": "Acme"},
+                ACTOR_INPUT_KEY: {"userEmail": self.viewer.email, "userName": self.viewer.name},
+            },
+        )
         self.assertEqual(
             (response.run_id, response.status, response.output),
             (self.run_id, "success", {"result": "ok"}),

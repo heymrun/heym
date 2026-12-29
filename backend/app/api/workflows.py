@@ -92,6 +92,7 @@ from app.models.schemas import (
     WorkflowVersionResponse,
 )
 from app.services import file_intake_service, workflow_concurrency
+from app.services.acting_user import actor_inputs
 from app.services.active_execution_overview import collect_active_executions_for_user
 from app.services.audit_log import OUTCOME_DENIED, OUTCOME_FAILURE, audit
 from app.services.auth import create_workflow_execution_token, decode_token
@@ -3764,6 +3765,8 @@ async def execute_workflow_endpoint(
         "query": dict(request.query_params),
         "body": raw_body,
     }
+    if test_run and workflow.kind != "dashboard_widget":
+        enriched_inputs.update(actor_inputs(session_user))
 
     client_ip = get_client_ip(request)
     workflow_id_str = str(workflow.id)
@@ -4668,6 +4671,8 @@ async def execute_workflow_stream(
         "query": dict(request.query_params),
         "body": raw_body,
     }
+    if test_run and workflow.kind != "dashboard_widget":
+        enriched_inputs.update(actor_inputs(session_user))
 
     client_ip = get_client_ip(request)
     workflow_id_str = str(workflow.id)

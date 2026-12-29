@@ -2513,7 +2513,7 @@ class ExecuteWorkflowApiDownstreamFailureTests(unittest.IsolatedAsyncioTestCase)
 class TestRunExecuteNoHistoryTests(unittest.IsolatedAsyncioTestCase):
     """The editor's own test run (e.g. expression preview) must not insert ExecutionHistory rows."""
 
-    EDITOR = SimpleNamespace(id=uuid.uuid4())
+    EDITOR = SimpleNamespace(id=uuid.uuid4(), email="editor@example.com", name="Editor")
 
     def _make_workflow(self) -> SimpleNamespace:
         return SimpleNamespace(
@@ -2526,6 +2526,7 @@ class TestRunExecuteNoHistoryTests(unittest.IsolatedAsyncioTestCase):
             cache_ttl_seconds=None,
             sse_enabled=False,
             name="Preview",
+            kind="workflow",
             concurrency_limit=None,
         )
 

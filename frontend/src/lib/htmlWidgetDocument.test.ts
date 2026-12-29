@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { WidgetActor } from "@/types/dashboard";
 import {
   buildHtmlWidgetDocument,
   HTML_WIDGET_ACTION_MESSAGE,
@@ -50,6 +51,32 @@ describe("buildHtmlWidgetDocument", () => {
     expect(buildHtmlWidgetDocument("", false)).not.toContain("window.heym");
     expect(buildHtmlWidgetDocument("", false, "channel")).toContain("window.heym");
     expect(buildHtmlWidgetDocument("", false, "channel")).toContain("connect-src 'none'");
+  });
+});
+
+describe("heym.actor", () => {
+  const heymOf = (actor: WidgetActor | null, channel?: string): { actor?: WidgetActor | null; action?: unknown } => {
+    const doc = buildHtmlWidgetDocument("<p>Hi</p>", false, channel, actor);
+    const script = doc.split("<script>").pop()?.split("</script>")[0] ?? "";
+    const frame: { heym?: { actor?: WidgetActor; action?: unknown }; addEventListener: () => void } = {
+      addEventListener: () => undefined,
+    };
+    new Function("window", "parent", script)(frame, {});
+    return frame.heym ?? {};
+  };
+
+  it("names the viewer with and without an Action connection", () => {
+    const actor = { userEmail: "burak@example.com", userName: "Burak" };
+    expect(heymOf(actor).actor).toEqual(actor);
+    expect(heymOf(actor).action).toBeUndefined();
+    expect(heymOf(actor, "channel")).toMatchObject({ actor, action: expect.any(Function) });
+    expect(heymOf(null, "channel").actor).toBeNull();
+  });
+
+  it("keeps a name with markup in it inside the script", () => {
+    const actor = { userEmail: "a@example.com", userName: "</script><img src=x onerror=alert(1)>" };
+    expect(buildHtmlWidgetDocument("", false, undefined, actor)).not.toContain("<img");
+    expect(heymOf(actor).actor).toEqual(actor);
   });
 });
 

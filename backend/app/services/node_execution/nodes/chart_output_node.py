@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from importlib import import_module
 
 from app.services.node_execution.base import NodeExecutionContext
@@ -24,6 +25,8 @@ EXPRESSION_FIELDS = (
     "title",
     "url",
 )
+
+_READS_ACTOR = re.compile(r"\bheym\s*\??\.\s*actor\b")
 
 
 def _resolve_expression_fields(ctx: NodeExecutionContext, node_data: dict) -> dict:
@@ -86,4 +89,7 @@ def execute(ctx: NodeExecutionContext) -> object:
             output["html_action_node_id"] = self.widget_action.node_id
         elif ctx.node_id in self.widget_action_sources:
             output["html_action_node_id"] = ctx.node_id
+        # Judged by the saved template, so HTML that came in with the data cannot ask for it.
+        if _READS_ACTOR.search(str(ctx.node_data.get("html") or "")):
+            output["html_actor"] = True
     return output

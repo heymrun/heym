@@ -68,6 +68,7 @@ from app.models.dashboard_schemas import (
     WidgetUpdateRequest,
 )
 from app.services import file_intake_service
+from app.services.acting_user import actor_inputs
 from app.services.audit_log import audit
 from app.services.count_card_widget import count_card_nodes, countable_value
 from app.services.dashboard_access import (
@@ -175,6 +176,10 @@ _AI_WIDGET_SUFFIX = (
     "the card node's label. Use a switch on message to route different events and an HTTP node "
     "for requests. Every chartOutput reached from Action must be HTML and terminal. Its HTML "
     "can include controls that send more events to the initial chart's Action branch. "
+    "When it matters who acted (who moved a card, who approved), read $actor.userName and "
+    "$actor.userEmail in the Action branch, never a name sent in data; in the widget's script "
+    "heym.actor.userName and heym.actor.userEmail name the person looking at it. $actor is "
+    "null in the initial HTML. "
     "For markdown checklists / task lists, use chartType text and put GFM task list lines "
     "(- [ ] / - [x]) directly in chartOutput text (not only in upstream rows). "
     "For numbered markdown lines (especially descending lists), prefix each line with the "
@@ -1277,6 +1282,7 @@ async def widget_action(
         dashboard.owner_id,
         WidgetAction(body.node_id, body.message, body.data),
         body.record,
+        current_user,
     )
 
 
@@ -1310,6 +1316,7 @@ async def run_widget(
         )
     fields = {field["key"] for field in start_input_fields(workflow.nodes, workflow.edges)}
     values = {key: value for key, value in body.inputs.items() if key in fields}
+    run_inputs = {"headers": {}, "query": {}, "body": values, **actor_inputs(current_user)}
     if "text/event-stream" in request.headers.get("accept", ""):
         from app.db.session import async_session_maker
 
@@ -1319,7 +1326,7 @@ async def run_widget(
         async def detached_run() -> WidgetRunResponse:
             async with async_session_maker() as run_db:
                 result, history_entry = await run_widget_workflow(
-                    run_db, workflow, owner_id, {"headers": {}, "query": {}, "body": values}
+                    run_db, workflow, owner_id, run_inputs
                 )
                 return WidgetRunResponse(
                     run_id=history_entry.id if history_entry is not None else None,
@@ -1330,9 +1337,7 @@ async def run_widget(
                 )
 
         return stream_result(detached_run())
-    result, history_entry = await run_widget_workflow(
-        db, workflow, dashboard.owner_id, {"headers": {}, "query": {}, "body": values}
-    )
+    result, history_entry = await run_widget_workflow(db, workflow, dashboard.owner_id, run_inputs)
     return WidgetRunResponse(
         run_id=history_entry.id if history_entry is not None else None,
         status=str(result.status),

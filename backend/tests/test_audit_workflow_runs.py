@@ -31,6 +31,7 @@ def _user() -> MagicMock:
     user = MagicMock()
     user.id = USER_ID
     user.email = "burak@example.com"
+    user.name = "Burak"
     return user
 
 
@@ -39,6 +40,7 @@ def _workflow(**overrides: object) -> SimpleNamespace:
         "id": uuid.uuid4(),
         "owner_id": uuid.uuid4(),
         "name": "Invoice triage",
+        "kind": "workflow",
         "nodes": [{"id": "n1", "type": "output"}],
         "edges": [],
         "rate_limit_requests": None,

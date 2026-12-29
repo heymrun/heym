@@ -4350,6 +4350,10 @@ The Action branch starts only when the dashboard receives the event. Read `$colo
 requests. For multiple message variants, connect the Action handle to a `switch` on `$colorChanger.message`.
 Any `chartOutput` reached from Action must have `chartType: "html"` and no outgoing edges.
 Buttons in any returned HTML send messages back to the initial chart's Action connection.
+To record who acted, such as who moved a card, read `$actor.userName` and `$actor.userEmail` in the Action
+branch. Heym sets them from the session, so never take the name or email from `data`. In the widget's own
+script, `heym.actor.userName` and `heym.actor.userEmail` name the person looking at it, for example to greet
+them. `$actor` is null in the initial HTML, because every viewer shares that chart.
 
 **HITL inbox (`chartType: "hitl"`):** a dashboard carousel of the signed-in user's pending human
 reviews. It needs no upstream rows and no `dataPath`. The header shows `1/n pending`. The workflow
@@ -4491,6 +4495,7 @@ When a merge node (e.g., labeled "mergeResults") combines inputs:
 - `$executionId` - Current execution's id (equals the Execution History entry id, so `/workflows/<id>/<executionId>` opens this run on the canvas). **Runtime-only**: empty in the expression preview dialog; populated only while a workflow is executing.
 - `$vars` - Workflow-local variables (access via `$vars.variableName`; in-memory for current execution)
 - `$global` - Global Variable Store (access via `$global.variableName`; persistent, user-scoped, managed in Variables tab)
+- `$actor` - The signed-in person whose action started the run: `$actor.userName` and `$actor.userEmail`. Set for an HTML widget's Action branch, a run widget on a dashboard, a board card someone moved or ran, and a test run in the editor. Both are null when nobody acted (cron, webhook, API call) and while a dashboard widget is drawn
 
 **⚠️ IMPORTANT**: `$UUID` is a direct value, NOT a function call. Use `$UUID` not `$UUID()`.
 

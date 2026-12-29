@@ -18,6 +18,7 @@ from app.api.deps import get_current_user
 from app.api.workflows import get_credentials_context, get_workflow_for_user
 from app.db.models import LLM_CREDENTIAL_TYPES, User, Workflow
 from app.db.session import get_db
+from app.services.acting_user import actor_fields
 from app.services.credential_access import get_accessible_credential
 from app.services.encryption import decrypt_config
 from app.services.expression_evaluator import (
@@ -37,6 +38,7 @@ from app.services.llm_trace import LLMTraceContext
 from app.services.model_router import build_router_for_credential
 from app.services.page_params import preview_page_params
 from app.services.streamed_operations import run_ai_operation
+from app.services.widget_actions import WidgetActionGraph
 from app.services.workflow_dsl_prompt import (
     DASHBOARD_WIDGET_PROMPT_HINT,
     WORKFLOW_DSL_SYSTEM_PROMPT,
@@ -337,6 +339,21 @@ async def get_workflow_by_id(
     return await get_workflow_for_user(db, workflow_id, user.id)
 
 
+def preview_actor(
+    workflow: Workflow, current_node_id: str | None, user: User
+) -> dict[str, str | None] | None:
+    """``$actor`` in the dialog: whoever is signed in, as in a test run.
+
+    A widget's chart is drawn once for every viewer, so its nodes have no actor; only the
+    nodes of an Action branch do.
+    """
+    if workflow.kind == "dashboard_widget":
+        drawn, _ = WidgetActionGraph(workflow.nodes or [], workflow.edges or []).render()
+        if current_node_id is None or any(node.get("id") == current_node_id for node in drawn):
+            return None
+    return actor_fields(user)
+
+
 @dataclass
 class EvaluationSetup:
     """Everything needed to evaluate expressions for one canvas evaluation request."""
@@ -399,6 +416,7 @@ async def build_evaluation_setup(
         workflow_description=workflow.description or "",
         public_base_url=build_public_base_url(http_request),
         page_params=preview_page_params(workflow.kind),
+        run_actor=preview_actor(workflow, request.current_node_id, current_user),
     )
     return EvaluationSetup(
         service=service,

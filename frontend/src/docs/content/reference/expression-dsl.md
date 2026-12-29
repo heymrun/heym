@@ -143,6 +143,7 @@ item.value
 - `$vars` - Workflow-local variables (access via `$vars.variableName`; updated via `variable` node)
 - `$global` - Persistent global variable store (access via `$global.variableName`)
 - `$page.record` - Dashboard widget workflows only: the record of the detail page the widget is on, from the dashboard's `?record=` parameter. Null on a dashboard opened without one, and in the expression preview dialog. A node labelled `page` takes precedence. See [Detail pages](../tabs/dashboard-tab.md#detail-pages).
+- `$actor.userName` and `$actor.userEmail` - The signed-in person whose action started the run: an action in an [HTML widget](../nodes/chart-output-node.md#who-acted-actor), a [run widget](../tabs/dashboard-tab.md#run-widgets), a [board card](../tabs/board-tab.md#what-workflows-receive) someone moved or ran, or a test run in the editor. A sub-workflow gets its parent's. Null when nobody acted, such as a cron, webhook or API run, and while a dashboard chart is drawn. A node labelled `actor` takes precedence.
 
 ### $vars Usage
 - `$vars.counter` - Access a variable named `counter`

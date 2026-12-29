@@ -259,6 +259,26 @@ export const WORKFLOW_BUILTINS: CompletionSuggestion[] = [
   },
 ];
 
+/** `$actor`: the signed-in person whose action started the run. */
+export const ACTOR_FIELDS: CompletionSuggestion[] = [
+  {
+    label: "userName",
+    insertText: "userName",
+    type: "property",
+    detail: "Who acted",
+    description: "Name of the person whose action started the run",
+    propertyType: "string",
+  },
+  {
+    label: "userEmail",
+    insertText: "userEmail",
+    type: "property",
+    detail: "Who acted",
+    description: "Email of the person whose action started the run",
+    propertyType: "string",
+  },
+];
+
 export const DATE_METHODS: CompletionSuggestion[] = [
   {
     label: "format",
