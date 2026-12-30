@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -2920,3 +2921,69 @@ class TestArithmeticFirstNodesDialogRunParity(unittest.TestCase):
                 )
                 self.assertIsNone(failing.result)
                 self.assertEqual(working.result, 8)
+
+
+class TestSubstitutedValuesStayText(unittest.TestCase):
+    """A value put into an expression is data: a ``$`` inside it is never evaluated."""
+
+    GLOBALS = {"note": "GLOBAL-VALUE", "suffix": "!"}
+    CREDENTIALS = {"Stripe": "CREDENTIAL-VALUE"}
+    TEXTS = ("Hi $global", "Hi $global.note", "$credentials", "$credentials.Stripe", "10 $US", "$x")
+
+    def _run(self, value: str, text: str) -> object:
+        """The value a Set node stores when the node before it holds the text."""
+        fields = [{"key": "text"}, {"key": "n"}]
+        result = execute_workflow(
+            uuid.uuid4(),
+            [
+                {"id": "in", "type": "textInput", "data": {"label": "mail", "inputFields": fields}},
+                {
+                    "id": "set",
+                    "type": "set",
+                    "data": {"label": "set", "mappings": [{"key": "v", "value": value}]},
+                },
+            ],
+            [{"id": "e", "source": "in", "target": "set"}],
+            {"headers": {}, "query": {}, "body": {"text": text, "n": 2}},
+            credentials_context=self.CREDENTIALS,
+            global_variables_context=self.GLOBALS,
+        )
+        self.assertEqual(result.status, "success", result.node_results)
+        return next(r for r in result.node_results if r["node_id"] == "set")["output"]["v"]
+
+    def _dialog(self, value: str, text: str) -> object:
+        service = ExpressionEvaluatorService(
+            credentials_context=self.CREDENTIALS, global_variables_context=self.GLOBALS
+        )
+        return service.evaluate(value, {"mail": {"text": text, "n": 2}}).result
+
+    def test_functions_and_ternaries_use_the_value_as_it_is(self) -> None:
+        expressions: dict[str, Callable[[str], object]] = {
+            "$upper($mail.text)": str.upper,
+            "$lower($mail.text)": str.lower,
+            "$str($mail.text)": str,
+            "$len($mail.text)": len,
+            '$concat("<", $mail.text, $global.suffix)': lambda text: f"<{text}!",
+            '$replace($mail.text, "Hi", "Bye")': lambda text: text.replace("Hi", "Bye"),
+            "$upper($str($mail.text))": str.upper,
+            '$mail.n > 1 ? $mail.text : ""': str,
+            '$mail.n > 1 ? $upper($mail.text) : ""': str.upper,
+            "$array($mail.text, $mail.n)": lambda text: [text, 2],
+        }
+        for expression, expected in expressions.items():
+            for text in self.TEXTS:
+                with self.subTest(expression=expression, text=text):
+                    self.assertEqual(self._run(expression, text), expected(text))
+                    self.assertEqual(self._dialog(expression, text), expected(text))
+
+    def test_a_value_inside_a_list_or_an_object_stays_as_it_is(self) -> None:
+        executor = WorkflowExecutor([], [], global_variables_context=self.GLOBALS)
+        inputs = {"mail": {"rows": [{"text": "$global.note"}], "row": {"text": "$global"}}}
+        for expression, expected in (
+            ("$array($mail.rows, 1)", [[{"text": "$global.note"}], 1]),
+            ("$str($mail.row)", str({"text": "$global"})),
+        ):
+            with self.subTest(expression=expression):
+                self.assertEqual(
+                    executor.resolve_expression(expression, inputs, preserve_type=True), expected
+                )

@@ -75,6 +75,8 @@ Input → Agent (guardrails: Violence, Illegal Activity, severity: Medium)
 - **No retries**: Guardrail violations are intentional blocks and are never retried, even if the node has "Retry on failure" enabled.
 - No database migration is required — guardrail settings are stored in the workflow's node JSON alongside other node data.
 - Guardrails check the resolved **user message** (after template expressions are evaluated) not the raw template.
+- The **whole message** is checked. A message of up to 20,000 characters is one classification request. A longer one is checked in overlapping parts, at most 16 requests, and one violated part blocks the message.
+- Guardrails check the message that goes into the node. They do not check what the agent's tools return or the text the agent writes into a tool.
 - Setting **no categories** while guardrails are enabled is equivalent to having them disabled — no check is performed.
 - At **Low** severity, LLM classification always runs (best multilingual coverage). OpenAI credentials additionally run the Moderation API.
 - At **Medium/High** severity, OpenAI credentials use the Moderation API for natively supported categories and LLM classification for the rest. Google/custom credentials always use LLM classification.

@@ -57,7 +57,7 @@ Canvas node tools are workflow nodes connected to an agent through the `tool-inp
 
 1. Agent decides to call a connected node tool
 2. `_execute_node_tool` copies the node data
-3. Agent-provided arguments are merged into the configured node fields
+3. Agent-provided arguments are merged into the configured node fields as text; only the expressions in the node's saved fields are evaluated
 4. `execute_node` runs that node once with branch scheduling disabled
 5. The original node data is restored
 6. The node output is returned to the agent as the tool result
