@@ -908,6 +908,66 @@ class TestTokenClaimValidation(_BaseMCPChildSessionCase):
         self.assertEqual(res.status_code, 403)
         self.assertIn("not valid for this server", res.text)
 
+    async def test_named_server_session_rejected_on_default_server(self) -> None:
+        user = await self._create_user()
+        server = await self._create_named_server(user)
+        oauth_tokens = await self._create_oauth_tokens(user)
+        credentials = {
+            "api_key": {"X-MCP-Key": server._raw_api_key},
+            "oauth": {"Authorization": f"Bearer {oauth_tokens['access_token']}"},
+        }
+        requests = {
+            "ping": PING_PAYLOAD,
+            "tools/list": {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            "tools/call": {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "get_user_memory", "arguments": {}},
+            },
+        }
+
+        for source, headers in credentials.items():
+            token = await self._handshake_sse(f"/api/mcp/servers/{server.id}/sse", headers)
+
+            for method, payload in requests.items():
+                with self.subTest(source=source, method=method):
+                    res = await self.http_client.post(
+                        f"/api/mcp/message?session={token}", json=payload
+                    )
+                    self.assertEqual(res.status_code, 403)
+                    self.assertIn("not valid for this server", res.text)
+
+            # The same session keeps working on the server it was issued for.
+            with self.subTest(source=source, route="named"):
+                res = await self.http_client.post(
+                    f"/api/mcp/servers/{server.id}/message?session={token}", json=PING_PAYLOAD
+                )
+                self.assertEqual(res.status_code, 202)
+
+    async def test_default_server_session_accepted_only_on_default_server(self) -> None:
+        user = await self._create_user()
+        server = await self._create_named_server(user)
+        oauth_tokens = await self._create_oauth_tokens(user)
+        credentials = {
+            "api_key": {"X-MCP-Key": user._raw_mcp_key},
+            "oauth": {"Authorization": f"Bearer {oauth_tokens['access_token']}"},
+        }
+
+        for source, headers in credentials.items():
+            with self.subTest(source=source):
+                token = await self._handshake_sse("/api/mcp/sse", headers)
+
+                res = await self.http_client.post(
+                    f"/api/mcp/message?session={token}", json=PING_PAYLOAD
+                )
+                self.assertEqual(res.status_code, 202)
+
+                res = await self.http_client.post(
+                    f"/api/mcp/servers/{server.id}/message?session={token}", json=PING_PAYLOAD
+                )
+                self.assertEqual(res.status_code, 403)
+
     async def test_no_secret_or_digest_in_child_token_payload(self) -> None:
         raw_key = f"mcp-super-secret-key-{uuid.uuid4().hex}"
         key_digest = hash_secret(raw_key)
