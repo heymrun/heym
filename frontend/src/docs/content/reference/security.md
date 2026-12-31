@@ -39,7 +39,15 @@ Set `HEYM_REQUIRE_MFA=true` to require a code from an authenticator app (TOTP, R
 
 ## Account Deactivation
 
-Administrators deactivate an account from **Settings → Users** when someone leaves. A deactivated account authenticates nowhere: password, SSO, Heym Work, and the MCP consent page refuse it; its sessions end at once; refresh and MCP OAuth tokens are revoked; its MCP API keys and execution tokens stop working. The automatic triggers of every workflow it owns are paused, the same way **Pause triggers** pauses one workflow, so nothing keeps running in the name of someone who has left. Reactivation reverses all of it except the revoked sessions. See [Settings → Users](./user-settings.md#users-tab).
+Administrators deactivate an account from **Settings → Users** when someone leaves. A deactivated account authenticates nowhere: password, SSO, Heym Work, and the MCP consent page refuse it; its sessions end at once; refresh and MCP OAuth tokens are revoked; its MCP API keys and execution tokens stop working. The automatic triggers of every workflow it owns are paused, the same way **Pause triggers** pauses one workflow. Reactivation reverses all of it except the revoked sessions. See [Settings → Users](./user-settings.md#users-tab).
+
+Deactivation ends the person's access, not their workflows, because a team may still depend on them. These still start a run with the owner's credentials:
+
+- API, Portal, and sub-workflow calls the workflow accepts.
+- Verified requests to a Telegram, Discord, or Slack trigger's own webhook URL.
+- Upload links issued before the deactivation, once each, until they expire.
+
+[Pausing a Trigger](./triggers.md#pausing-a-trigger) lists what a pause stops for each trigger. When a workflow must stop completely, an administrator [deletes it](../tabs/workflows-tab.md#instance-administration).
 
 ## Data Retention
 

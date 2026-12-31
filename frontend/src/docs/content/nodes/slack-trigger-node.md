@@ -121,6 +121,7 @@ slackTrigger → llm → slack
 - Slack's legacy verification `token` in the event body is replaced with `[redacted]` before the run starts, so it never reaches run history or downstream nodes. Heym verifies requests with the signing secret only.
 - Sensitive headers (`x-slack-signature`, `authorization`, etc.) are stripped before they reach downstream nodes
 - A credential with a signing secret (`slack_trigger` or `slack_bot`) is required; incoming Slack events are rejected without one
+- The node's own webhook URL still starts the workflow while the trigger is [paused](../reference/triggers.md#pausing-a-trigger). The credential's events URL does not.
 
 ## Notes
 

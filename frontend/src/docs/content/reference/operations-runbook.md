@@ -359,7 +359,7 @@ Total elapsed duration, token volume, and active count are load indicators. Heym
      "$HEYM_PUBLIC_URL/api/workflows/$HEYM_WORKFLOW_ID/pause-triggers"
    ```
 
-   Pausing automatic triggers does not stop already-running or already-queued work, and does not block explicit API/webhook, manual, Portal, MCP, or sub-workflow execution. Reduce those callers separately. It is not a global workflow kill switch.
+   Pausing automatic triggers does not stop already-running or already-queued work, and does not block explicit API/webhook, manual, Portal, MCP, or sub-workflow execution. Telegram, Discord, and Slack webhook URLs and issued upload links also [keep starting runs](./triggers.md#pausing-a-trigger). Reduce those callers separately. It is not a global workflow kill switch.
 
 3. Set workflow **Properties > Concurrency limit**, queue length, and wait bounds where appropriate. API rate limits control HTTP intake; they are not a replacement for concurrency controls across trigger types. A zero concurrency limit disables the limit. Editor test runs bypass production admission controls.
 4. If an identified active run must stop, request cancellation using its exact execution ID:

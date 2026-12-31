@@ -75,6 +75,7 @@ telegramTrigger → llm → telegram
 - Heym requires a `telegram` credential with a non-empty `secret_token` on the trigger node (returning `400` if missing) and verifies `x-telegram-bot-api-secret-token` (returning `403` if missing or mismatched) before running the workflow.
 - Sensitive request headers are removed before the payload reaches downstream nodes.
 - The webhook URL is static for the node ID, so you only need to re-register it when the node itself or the credential's `secret_token` changes.
+- The webhook URL still starts the workflow while the trigger is [paused](../reference/triggers.md#pausing-a-trigger). Remove the node to stop it.
 
 ## Related
 

@@ -131,7 +131,7 @@ Visible only to instance administrators, the accounts listed in `HEYM_ADMIN_EMAI
 
 | Action | Effect |
 |--------|--------|
-| **Deactivate** | Blocks every sign-in (password, SSO, Heym Work, the MCP consent page). Ends every session, revokes refresh and MCP OAuth tokens, and stops the account's MCP API keys and execution tokens from working. Pauses the automatic triggers of every workflow the account owns. |
+| **Deactivate** | Blocks every sign-in (password, SSO, Heym Work, the MCP consent page). Ends every session, revokes refresh and MCP OAuth tokens, and stops the account's MCP API keys and execution tokens from working. Pauses the automatic triggers of every workflow the account owns; some webhook triggers and issued upload links [can still start runs](./triggers.md#pausing-a-trigger). |
 | **Reactivate** | Allows sign-in again. MCP API keys and execution tokens work again. Resumes only the triggers the deactivation paused; a workflow an administrator paused separately stays paused. |
 | **Sign out** | Ends every session of the account without blocking its next sign-in. |
 | **Reset 2FA** | Removes the authenticator and recovery codes, for someone who lost both. They set up a new one at their next password sign-in. |

@@ -111,6 +111,27 @@ Discord sends interaction webhooks to `POST /api/discord/webhook/{node_id}`. The
 
 The RabbitMQ consumer starts when the leader worker initializes. Workflows with `rabbitmq` nodes where `rabbitmqOperation === "receive"` get a consumer. Input includes `message_data` (body, headers, routing_key, etc.) and `triggered_by: "rabbitmq"`.
 
+## Pausing a Trigger
+
+A trigger is paused when someone [disables its node](./canvas-features.md#enable--disable), when an administrator uses [Pause triggers](../tabs/workflows-tab.md#instance-administration), or when its owner's account is [deactivated](./security.md#account-deactivation). What a pause stops depends on how the trigger starts runs:
+
+| Trigger | While paused |
+|---------|--------------|
+| Cron, IMAP, Gmail, Outlook, Google Drive, Google Sheets, Heym, WebSocket, RabbitMQ (receive) | Starts no runs |
+| Slack, through the credential's events URL `/api/slack/events/{credential_id}` | Starts no runs |
+| Slack, through the node's own webhook URL | A verified request still starts the workflow |
+| Telegram, Discord | A verified request still starts the workflow |
+| File Upload | An upload link that was already issued still starts the workflow, once, until it expires |
+
+A run that starts this way uses the workflow owner's credentials as usual. The paused trigger itself is skipped like any disabled node, so its message, event or file does not reach the downstream nodes.
+
+To stop these runs completely:
+
+- **Telegram, Discord, Slack webhook URL**: remove the trigger node and save, or delete the workflow.
+- **File Upload**: delete the workflow, or wait until its links expire (60 minutes by default, 7 days at most). Removing the trigger node does not end links that were already issued.
+
+A pause never blocks API, Portal, MCP, manual, or sub-workflow calls.
+
 ## Concurrency Limit
 
 A workflow with a [concurrency limit](./webhooks.md#concurrency-limit-and-queued-runs) queues production runs from every entry point above when its slots are full, first in, first out, across all instances. How a caller learns the result depends on the entry point:

@@ -90,6 +90,8 @@ When multiple nodes are selected, Enable/Disable applies to all of them. The con
 
 Nodes with `active: false` are skipped. Downstream nodes receive no data from skipped nodes. Use this to temporarily exclude nodes without deleting them.
 
+Disabling a trigger node pauses it. Telegram, Discord, and Slack webhook URLs and issued upload links can still start the workflow while their trigger is disabled; see [Pausing a Trigger](./triggers.md#pausing-a-trigger).
+
 To switch a node on or off from inside a workflow instead of by hand, use [Disable Node](../nodes/disable-node.md) and [Enable Node](../nodes/enable-node.md).
 
 ## Agent memory graph
