@@ -1,9 +1,11 @@
-/** Fictional company data behind the pictures of the dashboard menu, by API path. */
+/** Fictional company data behind the pictures of the pages, by API path. */
 
 /** A Thursday, so the calendar shows a full week. */
 export const NOW = new Date("2026-12-17T10:30:00Z");
 /** The Chat page opens UUIDs only. */
 export const CHAT_ID = "00000000-0000-4000-8000-000000000001";
+/** The workflow on the canvas of the editor. */
+export const EDITOR_ID = "00000000-0000-4000-8000-000000000101";
 
 const DAY = 1440;
 const ago = (minutes: number): string => new Date(NOW.getTime() - minutes * 60_000).toISOString();
@@ -176,6 +178,43 @@ const CONVERSATIONS = [
   conversation(5, "Clean up the customer table", DAY * 3),
 ];
 
+const step = (label: string, type: string, x: number, y: number, data: object = {}): object => ({
+  id: label, type, position: { x, y }, data: { label, ...data },
+});
+const connect = (source: string, target: string, handles: object = {}): object => ({
+  id: `${source}-${target}`, source, target, ...handles,
+});
+const asTool = { sourceHandle: "tool-output", targetHandle: "tool-input" };
+/** The tools sit above the agent, because its tools handle is on the top edge. */
+const REFUND = {
+  ...workflow(4, "Checks the order and the rules, then a person approves the refund", "textInput", "manual", 25),
+  id: EDITOR_ID, name: "Refund requests", owner_id: ME.id, owner_name: ME.name, permission: "owner",
+  auth_type: "jwt", auth_header_key: null, auth_header_value: null, auth_header_value_set: false,
+  webhook_body_mode: "legacy", allow_anonymous: false, cache_ttl_seconds: null, rate_limit_requests: null,
+  rate_limit_window_seconds: null, sse_enabled: false, sse_node_config: {}, auto_recover_runs: false,
+  error_workflow_id: null, minutes_saved_per_run: 6, workflow_timeout_seconds: null,
+  nodes: [
+    step("refundRequest", "textInput", 0, 200, { value: "", inputFields: [{ key: "text" }] }),
+    step("lookUpOrder", "dataTable", 120, 0, { dataTableId: "dt-7", dataTableOperation: "find" }),
+    step("getRefundPolicy", "dataTable", 350, 0, { dataTableId: "dt-8", dataTableOperation: "find" }),
+    step("supportAgent", "agent", 240, 200, {
+      credentialId: "c-1", model: "gpt-5", userMessage: "$refundRequest.body.text",
+      systemInstruction: "Check the order and the refund policy, then write a short proposal.",
+    }),
+    step("approveRefund", "approval", 480, 200, {
+      approvalKind: "approval", message: "Refund this order?", approvalDraft: "$supportAgent.text",
+    }),
+    step("sendReply", "output", 800, 200, { message: "$approveRefund.text" }),
+  ],
+  edges: [
+    connect("refundRequest", "supportAgent"),
+    connect("lookUpOrder", "supportAgent", asTool),
+    connect("getRefundPolicy", "supportAgent", asTool),
+    connect("supportAgent", "approveRefund"),
+    connect("approveRefund", "sendReply", { sourceHandle: "output" }),
+  ],
+};
+
 const chatTool = { enabled: true, credential_id: "c-1", model: "gpt-5", a2a_enabled: false };
 
 export const ANSWERS: Record<string, unknown> = {
@@ -185,6 +224,7 @@ export const ANSWERS: Record<string, unknown> = {
   },
   "/api/version": { version: "1.0.0", latest_version: null, update_available: false },
   "/api/workflows": WORKFLOWS,
+  [`/api/workflows/${EDITOR_ID}`]: REFUND,
   "/api/folders/tree": [folder("fo-1", "Customers", WORKFLOWS.slice(4))],
   "/api/boards": [{ ...BOARD, column_count: 3, card_count: 7 }],
   "/api/boards/b-1": {

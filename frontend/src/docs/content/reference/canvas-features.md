@@ -2,8 +2,7 @@
 
 The workflow editor provides several features for debugging, testing, and organizing nodes: **Run to Node**, **AI on a Node**, **Data Pin**, **Execution Logs**, **Enable/Disable**, and **Extract to Sub-Workflow**.
 
-<video src="/features/showcase/editor.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/editor.webm">▶ Watch Editor demo</a></p>
+<img src="/features/nav/editor-light.webp" alt="Workflow editor with an agent that has two tools, followed by a human approval step" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Run to Node
 
@@ -90,6 +89,8 @@ When multiple nodes are selected, Enable/Disable applies to all of them. The con
 ### Runtime Behavior
 
 Nodes with `active: false` are skipped. Downstream nodes receive no data from skipped nodes. Use this to temporarily exclude nodes without deleting them.
+
+Disabling a trigger node pauses it. Telegram, Discord, and Slack webhook URLs and issued upload links can still start the workflow while their trigger is disabled; see [Pausing a Trigger](./triggers.md#pausing-a-trigger).
 
 To switch a node on or off from inside a workflow instead of by hand, use [Disable Node](../nodes/disable-node.md) and [Enable Node](../nodes/enable-node.md).
 

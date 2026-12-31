@@ -2,8 +2,7 @@
 
 The **Traces** tab shows LLM execution traces. Inspect request/response payloads, timing, tool calls, and debug [Agent](../nodes/agent-node.md) and [LLM](../reference/node-types.md) node behavior, plus aggregate metrics (calls, tokens, cost, latency, error rate) across any time window.
 
-<video src="/features/showcase/traces.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/traces.webm">▶ Watch Traces demo</a></p>
+<img src="/features/nav/traces-light.webp" alt="Traces page with calls, tokens and cost, and charts by model" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Stats Header
 

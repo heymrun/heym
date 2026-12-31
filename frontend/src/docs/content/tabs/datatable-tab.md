@@ -2,8 +2,7 @@
 
 The **DataTable** tab lets you create and manage structured data tables directly in Heym. Tables can be used in workflows via the [DataTable node](../nodes/datatable-node.md) for programmatic CRUD operations.
 
-<video src="/features/showcase/datatable.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/datatable.webm">▶ Watch DataTable demo</a></p>
+<img src="/features/nav/datatable-light.webp" alt="DataTable page with six tables, their row counts and dates" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Creating a Table
 

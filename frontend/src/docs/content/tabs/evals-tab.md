@@ -2,8 +2,7 @@
 
 The **Evals** tab is a separate page at `/evals`. It lets you create evaluation suites, define test cases, and run evaluations against your [Agent](../nodes/agent-node.md) workflows. An [agent suite](#agent-suites) runs an agent or reads its real runs, and checks the tools it calls, its latency, its USD cost, its tokens and its number of tool calls.
 
-<video src="/features/showcase/evals.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/evals.webm">▶ Watch Evals demo</a></p>
+<img src="/features/nav/evals-light.webp" alt="Evals page with a system prompt and three test cases" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Access
 

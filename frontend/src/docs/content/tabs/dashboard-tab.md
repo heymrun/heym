@@ -2,8 +2,7 @@
 
 The **Dashboard** tab is a Grafana-style space where you build grids of chart widgets. Each widget is rendered from the output of its own hidden Heym workflow, so any data you can produce in a workflow — database queries, API calls, RAG lookups, LLM output — can become a chart. You can keep several dashboards and share each one with people or teams.
 
-<video src="/features/showcase/dashboard.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/dashboard.webm">▶ Watch Dashboard demo</a></p>
+<img src="/features/nav/dashboard-light.webp" alt="Sales dashboard with three number widgets, a bar chart and an area chart" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Dashboards
 

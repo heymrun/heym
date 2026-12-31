@@ -2,8 +2,7 @@
 
 The **Teams** tab lets you create and manage teams for sharing workflows, credentials, variables, vector stores, and Drive files with groups of users.
 
-<video src="/features/showcase/teams.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/teams.webm">▶ Watch Teams demo</a></p>
+<img src="/features/nav/teams-light.webp" alt="Teams page with four teams and their member counts" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Creating a Team
 

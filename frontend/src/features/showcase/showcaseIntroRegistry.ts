@@ -6,30 +6,31 @@ export interface ShowcaseIntroContent {
 }
 
 /**
- * Every context has a recording, and the exhaustive Record keeps it that way:
- * adding a context without one is a compile error rather than a 404 at runtime.
+ * The picture of each screen, by its base name in `public/features/nav` (made by
+ * `bun run nav-previews`). The exhaustive Record makes a screen without one a compile error
+ * rather than a 404 at runtime.
  */
-export const SHOWCASE_INTRO_VIDEO_BY_CONTEXT: Record<ShowcaseContext, string> = {
-  "dashboard:workflows": "/features/showcase/workflows.webm",
-  "dashboard:board": "/features/showcase/board.webm",
-  "dashboard:templates": "/features/showcase/templates.webm",
-  "dashboard:globalvariables": "/features/showcase/globalvariables.webm",
-  "dashboard:chat": "/features/showcase/chat.webm",
-  "dashboard:drive": "/features/showcase/drive.webm",
-  "dashboard:datatable": "/features/showcase/datatable.webm",
-  "dashboard:schedules": "/features/showcase/scheduled.webm",
-  "dashboard:credentials": "/features/showcase/credentials.webm",
-  "dashboard:vectorstores": "/features/showcase/vectorstores.webm",
-  "dashboard:mcp": "/features/showcase/mcp.webm",
-  "dashboard:traces": "/features/showcase/traces.webm",
-  "dashboard:alerts": "/features/showcase/alerts.webm",
-  "dashboard:analytics": "/features/showcase/analytics.webm",
-  "dashboard:dashboard": "/features/showcase/dashboard.webm",
-  evals: "/features/showcase/evals.webm",
-  "dashboard:teams": "/features/showcase/teams.webm",
-  "dashboard:logs": "/features/showcase/logs.mp4",
-  docs: "/features/showcase/docs.webm",
-  editor: "/features/showcase/editor.webm",
+export const SHOWCASE_INTRO_PREVIEW_BY_CONTEXT: Record<ShowcaseContext, string> = {
+  "dashboard:workflows": "workflows",
+  "dashboard:board": "board",
+  "dashboard:templates": "templates",
+  "dashboard:globalvariables": "globalvariables",
+  "dashboard:chat": "chat",
+  "dashboard:drive": "drive",
+  "dashboard:datatable": "datatable",
+  "dashboard:schedules": "schedules",
+  "dashboard:credentials": "credentials",
+  "dashboard:vectorstores": "vectorstores",
+  "dashboard:mcp": "mcp",
+  "dashboard:traces": "traces",
+  "dashboard:alerts": "alerts",
+  "dashboard:analytics": "analytics",
+  "dashboard:dashboard": "dashboard",
+  evals: "evals",
+  "dashboard:teams": "teams",
+  "dashboard:logs": "logs",
+  docs: "docs",
+  editor: "editor",
 };
 
 export const SHOWCASE_INTRO_CONTENT_BY_CONTEXT: Record<ShowcaseContext, ShowcaseIntroContent> = {
@@ -116,9 +117,9 @@ export const SHOWCASE_INTRO_CONTENT_BY_CONTEXT: Record<ShowcaseContext, Showcase
   },
 };
 
-export function getShowcaseIntroVideo(context: ShowcaseContext | null): string | null {
+export function getShowcaseIntroPreview(context: ShowcaseContext | null, isDark: boolean): string | null {
   if (!context) return null;
-  return SHOWCASE_INTRO_VIDEO_BY_CONTEXT[context] ?? null;
+  return `/features/nav/${SHOWCASE_INTRO_PREVIEW_BY_CONTEXT[context]}-${isDark ? "dark" : "light"}.webp`;
 }
 
 export function getShowcaseIntroContent(context: ShowcaseContext | null): ShowcaseIntroContent | null {

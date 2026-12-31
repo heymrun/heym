@@ -45,7 +45,8 @@ const STATUS_OPTIONS = [
 const CONFIRM: Record<UserAdminAction, (user: AdminUser) => string> = {
   deactivate: (user) =>
     `Deactivate ${user.email}? They are signed out everywhere, their keys and tokens stop ` +
-    "working, and the automatic triggers of the workflows they own are paused.",
+    "working, and the automatic triggers of the workflows they own are paused. Telegram, " +
+    "Discord and Slack webhooks and issued upload links can still start runs.",
   reactivate: (user) =>
     `Reactivate ${user.email}? They can sign in again and the triggers paused by the ` +
     "deactivation resume.",

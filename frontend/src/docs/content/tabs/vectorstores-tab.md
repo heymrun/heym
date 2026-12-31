@@ -2,8 +2,7 @@
 
 The **Vectorstores** tab manages vector stores used by [RAG](../nodes/rag-node.md) nodes. Create stores, upload documents, and share them with your team.
 
-<video src="/features/showcase/vectorstores.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/vectorstores.webm">▶ Watch Vectorstores demo</a></p>
+<img src="/features/nav/vectorstores-light.webp" alt="Vector Stores page with four stores and their vector counts" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Creating a Vector Store
 

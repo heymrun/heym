@@ -8,11 +8,12 @@ import ContextualShowcase from "@/features/showcase/components/ContextualShowcas
 import ShowcaseIntroDialog from "@/features/showcase/components/ShowcaseIntroDialog.vue";
 import QuickWorkflowDrawer from "@/components/Layout/QuickWorkflowDrawer.vue";
 import type { ShowcaseContext } from "@/features/showcase/showcase.types";
-import { getShowcaseIntroContent, getShowcaseIntroScreenKey, getShowcaseIntroVideo } from "@/features/showcase/showcaseIntroRegistry";
+import { getShowcaseIntroContent, getShowcaseIntroPreview, getShowcaseIntroScreenKey } from "@/features/showcase/showcaseIntroRegistry";
 import { cn } from "@/lib/utils";
 import { onDismissOverlays, pushOverlayState } from "@/composables/useOverlayBackHandler";
 import { useQuickDrawerStore } from "@/stores/quickDrawer";
 import { useShowcaseStore } from "@/stores/showcase";
+import { useThemeStore } from "@/stores/theme";
 
 interface Props {
   enabled?: boolean;
@@ -31,6 +32,7 @@ const props = withDefaults(defineProps<Props>(), {
 
 const quickDrawerStore = useQuickDrawerStore();
 const showcaseStore = useShowcaseStore();
+const themeStore = useThemeStore();
 const { isDrawerOpen } = storeToRefs(quickDrawerStore);
 const { activeContext, isDesktopPanelOpen } = storeToRefs(showcaseStore);
 const isMobile = useMediaQuery("(max-width: 767px)");
@@ -38,8 +40,8 @@ const canRenderDrawer = computed(() => props.enabled && !isMobile.value);
 const canRenderShowcaseDesktop = computed(() => {
   return props.showcaseEnabled && props.showcaseContext !== null && !isMobile.value;
 });
-const showcaseIntroVideoSrc = computed(() => {
-  return getShowcaseIntroVideo(props.showcaseContext);
+const showcaseIntroPreview = computed(() => {
+  return getShowcaseIntroPreview(props.showcaseContext, themeStore.isDark);
 });
 const showcaseIntroScreenKey = computed(() => {
   return getShowcaseIntroScreenKey(props.showcaseContext);
@@ -136,7 +138,7 @@ function toggleQuickDrawer(): void {
     />
     <ShowcaseIntroDialog
       :screen-key="showcaseIntroScreenKey"
-      :video-src="showcaseIntroVideoSrc"
+      :preview-src="showcaseIntroPreview"
       :content="showcaseIntroContent"
       :enabled="showcaseIntroEnabled"
     />

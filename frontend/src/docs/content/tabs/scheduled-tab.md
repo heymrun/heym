@@ -2,8 +2,7 @@
 
 The **Scheduled** tab shows all active cron workflows on a visual calendar. Switch between day, week, and month views to see when your automations are scheduled to run.
 
-<video src="/features/showcase/scheduled.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/scheduled.webm">▶ Watch Scheduled demo</a></p>
+<img src="/features/nav/schedules-light.webp" alt="Weekly calendar with the scheduled runs of the workflows" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Views
 

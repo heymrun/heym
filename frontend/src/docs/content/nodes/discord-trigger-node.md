@@ -74,6 +74,7 @@ discordTrigger → llm → output
 - Timestamps older than **5 minutes** are rejected to reduce replay attacks
 - Sensitive headers (`x-signature-ed25519`, `authorization`, etc.) are removed before data reaches downstream nodes
 - The trigger requires a valid `discord_trigger` credential; requests are rejected if the credential is missing or invalid
+- The webhook URL still starts the workflow while the trigger is [paused](../reference/triggers.md#pausing-a-trigger). Remove the node to stop it.
 
 ## Notes
 

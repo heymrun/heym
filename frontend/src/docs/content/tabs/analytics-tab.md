@@ -2,8 +2,7 @@
 
 The **Analytics** tab shows execution metrics and trends for your workflows. Monitor usage, performance, and identify bottlenecks.
 
-<video src="/features/showcase/analytics.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/analytics.webm">▶ Watch Analytics demo</a></p>
+<img src="/features/nav/analytics-light.webp" alt="Analytics page with runs, success rate and latency, and charts over time" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Summary Stats
 

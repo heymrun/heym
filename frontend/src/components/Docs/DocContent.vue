@@ -122,9 +122,9 @@ function renderMarkdown(raw: string, currentPath: string): string {
       "p", "br", "strong", "em", "u", "s", "code", "pre", "blockquote",
       "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "a", "hr",
       "table", "thead", "tbody", "tr", "th", "td", "span", "div",
-      "video", "source",
+      "img", "video", "source",
     ],
-    ALLOWED_ATTR: ["id", "href", "target", "rel", "class", "src", "controls", "playsinline", "muted", "loop", "preload", "type", "style"],
+    ALLOWED_ATTR: ["id", "href", "target", "rel", "class", "src", "alt", "loading", "controls", "playsinline", "muted", "loop", "preload", "type", "style"],
   });
 }
 
@@ -213,7 +213,6 @@ watch(
         [&_td]:p-2 [&_td]:border-b [&_td]:border-border/50 [&_td]:text-muted-foreground
         [&_hr]:my-6 [&_hr]:border-border
         [&_.language-dsl]:border-primary/30 [&_.language-dsl]:bg-primary/5
-        [&_.github-video-link]:hidden
         [&_video]:w-full [&_video]:rounded-xl [&_video]:border [&_video]:border-border/60 [&_video]:bg-black/90 [&_video]:my-4
       "
       >

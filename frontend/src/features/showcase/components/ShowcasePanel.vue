@@ -5,10 +5,11 @@ import { BookOpen, ExternalLink, MoveRight, Play, Sparkles, X } from "lucide-vue
 import ShowcaseDetails from "@/features/showcase/components/ShowcaseDetails.vue";
 import ShowcaseHighlights from "@/features/showcase/components/ShowcaseHighlights.vue";
 import ShowcaseSummary from "@/features/showcase/components/ShowcaseSummary.vue";
-import { getShowcaseIntroContent, getShowcaseIntroVideo } from "@/features/showcase/showcaseIntroRegistry";
+import { getShowcaseIntroContent, getShowcaseIntroPreview } from "@/features/showcase/showcaseIntroRegistry";
 import Button from "@/components/ui/Button.vue";
 import type { ShowcaseAction, ShowcaseDefinition } from "@/features/showcase/showcase.types";
 import { cn } from "@/lib/utils";
+import { useThemeStore } from "@/stores/theme";
 
 interface Props {
   open: boolean;
@@ -34,7 +35,8 @@ function actionIcon(action: ShowcaseAction): typeof BookOpen {
   return BookOpen;
 }
 
-const introVideoSrc = computed(() => getShowcaseIntroVideo(props.definition.id));
+const theme = useThemeStore();
+const introPreview = computed(() => getShowcaseIntroPreview(props.definition.id, theme.isDark));
 const introContent = computed(() => getShowcaseIntroContent(props.definition.id));
 </script>
 
@@ -82,22 +84,22 @@ const introContent = computed(() => getShowcaseIntroContent(props.definition.id)
 
       <div class="flex-1 space-y-6 overflow-y-auto px-5 py-5">
         <section
-          v-if="introVideoSrc"
+          v-if="introPreview"
           class="rounded-2xl border border-border/70 bg-background/70 p-3"
         >
           <p class="text-sm font-semibold text-foreground">
             {{ introContent?.title ?? "Quick overview" }}
           </p>
           <p class="mt-1 text-xs text-muted-foreground">
-            {{ introContent?.description ?? "Watch this short guide for the current screen." }}
+            {{ introContent?.description ?? "A short look at the current screen." }}
           </p>
-          <video
-            class="mt-3 w-full overflow-hidden rounded-lg border border-border/60 bg-black/90"
-            :src="introVideoSrc"
-            controls
-            playsinline
-            preload="metadata"
-          />
+          <img
+            :src="introPreview"
+            :alt="definition.title"
+            width="768"
+            height="480"
+            class="mt-3 block h-auto w-full rounded-lg border border-border/60"
+          >
         </section>
         <ShowcaseSummary :definition="definition" />
         <ShowcaseHighlights :definition="definition" />

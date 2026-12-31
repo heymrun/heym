@@ -4,8 +4,7 @@ The **Workflows** tab is the default dashboard view. It shows your workflow list
 
 Rest the pointer on a tab in the menu, or reach it with the **Tab** key, to see a picture of its page and what it is for. **Ctrl+click** (or **Cmd+click**) opens the page in a new browser tab.
 
-<video src="/features/showcase/workflows.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/workflows.webm">▶ Watch Workflows demo</a></p>
+<img src="/features/nav/workflows-light.webp" alt="Workflows page with a prompt field, a folder and the list of workflows" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Welcome Tour
 
@@ -59,7 +58,7 @@ Accounts listed in `HEYM_ADMIN_EMAILS` can list, open, edit, inspect execution h
 
 Administrators see the owner's email in the workflow list and can search by that address. Workflows owned by other people, when they are not already filed in one of the administrator's folders, are grouped under **Heym Users**, with one sub-folder per owner. That grouping is only in this list: the folders are not stored, and they cannot be renamed, moved, or deleted. A workflow the administrator has pinned, or one scheduled for deletion, stays in that section. Select a workflow to open **Instance administration** in its preview:
 
-1. **Pause triggers** is shown only for workflows containing a Cron node. It disables the workflow's Cron and other automatic trigger nodes through a normal versioned save. Existing runs can finish. Manual, API, portal, and sub-workflow calls remain available; this action is not a workflow-wide execution lock.
+1. **Pause triggers** is shown only for workflows containing a Cron node. It disables the workflow's Cron and other automatic trigger nodes through a normal versioned save. Existing runs can finish. Manual, API, portal, and sub-workflow calls remain available, and so do Telegram, Discord, and Slack webhook URLs and upload links that were already issued; this action is not a workflow-wide execution lock. See [Pausing a Trigger](../reference/triggers.md#pausing-a-trigger).
 2. The button changes to **Resume triggers** while paused, including after a page reload. Resume re-enables the triggers paused by the administrator and leaves triggers that were already disabled unchanged. For older paused workflows without a saved admin pause state, Resume enables their automatic triggers.
 3. Use the workflow row's **Delete workflow** action once runs have settled. Deletion returns a conflict while running, queued, or pending-review work remains. Scheduled deletion applies the same check.
 

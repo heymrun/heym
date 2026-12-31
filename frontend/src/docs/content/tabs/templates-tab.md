@@ -2,8 +2,7 @@
 
 The Templates tab lets you save, browse, and reuse complete workflows and individual nodes. Share something you built once and apply it to new projects in one click.
 
-<video src="/features/showcase/templates.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/templates.webm">▶ Watch Templates demo</a></p>
+<img src="/features/nav/templates-light.webp" alt="Templates page with ready-made workflows and their tags" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Overview
 

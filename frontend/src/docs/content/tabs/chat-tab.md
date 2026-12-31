@@ -2,8 +2,7 @@
 
 The **Chat** tab provides a direct LLM chat interface. Use it to test models, ask questions, run existing workflows, or create a new workflow from a natural-language request.
 
-<video src="/features/showcase/chat.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/chat.webm">▶ Watch Chat demo</a></p>
+<img src="/features/nav/chat-light.webp" alt="Chat page with a question and an answer that compares two offers in a table" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Setup
 

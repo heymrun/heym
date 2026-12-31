@@ -2,8 +2,7 @@
 
 The **Credentials** tab manages API keys and secrets used by nodes. Add credentials here and reference them by name in workflow nodes. For an overview of what credentials are and how nodes use them, see [Credentials](../reference/credentials.md).
 
-<video src="/features/showcase/credentials.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/credentials.webm">▶ Watch Credentials demo</a></p>
+<img src="/features/nav/credentials-light.webp" alt="Credentials page with six credentials, two of them shared" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Credential Types
 

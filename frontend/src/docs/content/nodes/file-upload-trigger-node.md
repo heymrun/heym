@@ -76,6 +76,7 @@ File Upload Trigger ("audio")  →  Transcribe ($audio.file)  →  LLM summary  
 - The upload URL embeds a high-entropy token — the token **is** the capability, so a sandboxed agent needs no Heym credentials to upload. Only the token's hash is stored server-side.
 - Minting requires normal workflow authentication, so only authorized callers can create upload links.
 - Every mint and every upload attempt (accepted or rejected — expired, replayed, oversize, disallowed type, unknown token) is written to an append-only audit trail.
+- An issued link stays valid until it is used or expires, also while the trigger is [paused](../reference/triggers.md#pausing-a-trigger). Deleting the workflow ends its links.
 - Uploads are enforced single-use, TTL-bounded, and size-capped; oversized uploads are rejected.
 
 ## Notes
