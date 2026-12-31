@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { X } from "lucide-vue-next";
 import type { ShowcaseIntroContent } from "@/features/showcase/showcaseIntroRegistry";
+import ImageLightbox from "@/components/ui/ImageLightbox.vue";
 import { onDismissOverlays, pushOverlayState } from "@/composables/useOverlayBackHandler";
 
 interface Props {
@@ -17,6 +18,7 @@ const props = withDefaults(defineProps<Props>(), {
 });
 
 const isOpen = ref(false);
+const enlarged = ref(false);
 let unsubscribeDismissOverlays: (() => void) | null = null;
 
 const storageKey = computed(() => {
@@ -59,6 +61,7 @@ function maybeOpen(): void {
 function dismiss(): void {
   if (!isOpen.value) return;
   markSeen();
+  enlarged.value = false;
   isOpen.value = false;
 }
 
@@ -138,18 +141,30 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <img
+        <button
           v-if="previewSrc"
-          :src="previewSrc"
-          :alt="content?.title ?? 'Preview of this screen'"
-          width="768"
-          height="480"
-          class="block h-auto w-full rounded-lg border border-border/60"
+          type="button"
+          class="block w-full cursor-zoom-in"
+          aria-label="Enlarge picture"
+          @click="enlarged = true"
         >
+          <img
+            :src="previewSrc"
+            :alt="content?.title ?? 'Preview of this screen'"
+            width="768"
+            height="480"
+            class="block h-auto w-full rounded-lg border border-border/60"
+          >
+        </button>
         <p class="mt-2 text-[11px] text-muted-foreground">
           Press <kbd class="rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-semibold">Esc</kbd> to close
         </p>
       </div>
     </div>
+    <ImageLightbox
+      :src="enlarged ? previewSrc : null"
+      :alt="content?.title ?? 'Preview of this screen'"
+      @close="enlarged = false"
+    />
   </template>
 </template>
