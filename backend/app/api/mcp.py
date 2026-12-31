@@ -618,12 +618,17 @@ async def get_mcp_user(
                 detail="Invalid or expired session token",
                 headers={"WWW-Authenticate": 'Bearer realm="heym-mcp"'},
             )
+        # A named server's session is valid on that server's own route only.
+        if resolve_result.server_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Session token not valid for this server",
+            )
         if not await session_user_active(
             resolve_result.user_id,
             issued_at=resolve_result.issued_at,
             auth_source=resolve_result.auth_source,
             key_version=resolve_result.key_version,
-            server_id_str=resolve_result.server_id,
         ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,

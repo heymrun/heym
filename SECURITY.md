@@ -201,3 +201,6 @@ vulnerabilities in Heym:
   workflow, even a read-only one, could receive that user's mail, queue messages
   and webhook events in a workflow of their own (GHSA-m783-xxxr-873v), and for
   contributing the remediation.
+- [@mujtahid-akon](https://github.com/mujtahid-akon) (Mujtahid Akon, The
+  Pennsylvania State University) for a named MCP server's session token that was
+  also accepted on the default MCP server (GHSA-vc2f-33pm-vvgm).
