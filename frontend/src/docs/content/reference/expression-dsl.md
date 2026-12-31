@@ -338,6 +338,7 @@ For booleans, write the expression directly (do not force `== true`):
   - Valid: `$node.method($other.field)` — nested `$` is supported in the evaluate dialog preview and condition evaluation.
   - Valid: `$array($a.x, $b.y)`
   - Autocomplete inside `.get(` inserts **bare** `label.field` paths (no leading `$`), same as inside `$array(...)` / `$notNull(...)`.
+- The value of a `$ref` is data. If the text of `$mail.text` contains a `$`, `$upper($mail.text)` keeps it as text and does not evaluate it.
 - **Evaluate API (Run):** If the entire submitted value is a single dot path **without** a leading `$` (for example text selected in the editor, like `execute.outputs.output.result.today`), the backend treats it the same as `$execute.outputs.output.result.today`. Values that contain a newline or carriage return after trimming are not rewritten (avoids ambiguous multi-line payloads). Prefer writing `$` in saved workflow fields; the rewrite is mainly for inspection and tooling.
 - The Evaluate dialog `Run` result is the source of truth for how a concrete expression resolves.
 

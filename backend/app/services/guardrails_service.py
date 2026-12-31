@@ -3,9 +3,11 @@
 import json
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.services.google_endpoint import is_agent_platform_base_url
 from app.services.llm_chat_bridge import completion_caller
@@ -20,6 +22,17 @@ if TYPE_CHECKING:
     from app.services.llm_trace import LLMTraceContext
 
 logger = logging.getLogger(__name__)
+
+# A message up to this length goes to the classifier in one request, so nearly every message
+# costs one. A longer one is checked in parts of this length; past _MAX_PARTS of them the parts
+# grow instead, so every character is read and the number of requests stays bounded.
+_PART_LENGTH = 20_000
+_PART_OVERLAP = 500
+_MAX_PARTS = 16
+_PARALLEL_PARTS = 4
+# The answer is one line of JSON, but a model that thinks spends this on its thinking first and
+# answers nothing when it runs out, which blocks the message. Longer messages take more of it.
+_MAX_ANSWER_TOKENS = 2000
 
 
 class GuardrailCategory(str, Enum):
@@ -194,7 +207,7 @@ def _check_llm_classification(
     """
     t0 = time.perf_counter()
     request_payload = {
-        "input_length": min(len(text), 2000),
+        "input_length": len(text),
         "categories": categories,
         "severity": severity,
     }
@@ -267,22 +280,22 @@ def _check_llm_classification(
                 api_key=api_key, session_id=trace_context.session_id if trace_context else None
             )
         # Reasoning models (o-series, gpt-5*) reject temperature/max_tokens, and a
-        # 200-token cap would be spent on reasoning before any JSON is produced.
+        # token cap could be spent on reasoning before any JSON is produced.
         # `-chat` variants (e.g. gpt-5-chat-latest) reject reasoning_effort too, so
         # send no sampling or effort parameters for them.
         if is_reasoning_model(model):
             sampling_kwargs: dict = {} if "-chat" in model.lower() else {"reasoning_effort": "low"}
         elif on_agent_platform:
-            # Gemini counts its thinking against the cap, so 200 tokens can leave no answer.
+            # Gemini counts its thinking against the cap, so a cap can leave no answer.
             sampling_kwargs = {"temperature": 0, "reasoning_effort": "low"}
         else:
-            sampling_kwargs = {"temperature": 0, "max_tokens": 200}
+            sampling_kwargs = {"temperature": 0, "max_tokens": _MAX_ANSWER_TOKENS}
         # Pick the endpoint the way Chat does; it is not always Chat Completions.
         response = completion_caller(client, model)(
             model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"Classify this message:\n{text[:2000]}"},
+                {"role": "user", "content": f"Classify this message:\n{text}"},
             ],
             **sampling_kwargs,
         )
@@ -375,6 +388,45 @@ def _check_llm_classification(
         )
 
 
+def _parts(text: str) -> list[str]:
+    """The text in overlapping parts, so a phrase on a boundary is whole in one of them."""
+    if len(text) <= _PART_LENGTH:
+        return [text]
+    longest = -(-(len(text) + (_MAX_PARTS - 1) * _PART_OVERLAP) // _MAX_PARTS)
+    length = max(_PART_LENGTH, longest)
+    step = length - _PART_OVERLAP
+    return [text[start : start + length] for start in range(0, len(text) - _PART_OVERLAP, step)]
+
+
+def _classify(text: str, **request: Any) -> list[str]:
+    """The violated categories of the whole text; the first part with one decides."""
+    parts = _parts(text)
+    if len(parts) == 1:
+        return _check_llm_classification(text=text, **request)
+
+    failure: GuardrailViolationError | None = None
+    pool = ThreadPoolExecutor(max_workers=_PARALLEL_PARTS, thread_name_prefix="heym-guardrail")
+    try:
+        checks = [
+            pool.submit(copy_context().run, _check_llm_classification, text=part, **request)
+            for part in parts
+        ]
+        for check in as_completed(checks):
+            try:
+                violated = check.result()
+            except GuardrailViolationError as error:
+                failure = failure or error
+                continue
+            if violated:
+                return violated
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    # A part nobody could classify blocks the message, as a short message does.
+    if failure is not None:
+        raise failure
+    return []
+
+
 def check_guardrails(
     text: str,
     config: GuardrailConfig,
@@ -392,6 +444,7 @@ def check_guardrails(
 
     Detection strategy:
     - LLM classification for all categories regardless of credential type.
+    - A long message is classified in overlapping parts; one violated part blocks it.
     """
     if not config.enabled or not config.categories:
         return
@@ -408,8 +461,8 @@ def check_guardrails(
         else str(config.severity)
     )
 
-    violated = _check_llm_classification(
-        text=text,
+    violated = _classify(
+        text,
         categories=categories,
         severity=severity,
         credential_type=credential_type,

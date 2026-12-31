@@ -1132,6 +1132,7 @@ Any non-trigger node can be connected to an agent's bottom "tool-input" handle o
 
 - The tool name is derived from the node label (e.g., "Fetch Users" → fetch_users)
 - Fields marked with the agent-provided toggle (agentProvidedFields) become tool parameters the LLM must supply
+- What the LLM supplies is plain text: a `$` expression in it is never evaluated. Put `$credentials`, `$global` and other expressions in fields that are NOT in agentProvidedFields
 - All other node fields (credentials, fixed config) are filled transparently at execution time
 - The node's output dict is returned as the tool result to the LLM
 - Trigger nodes (cron, webhooks, etc.) cannot be used as node tools

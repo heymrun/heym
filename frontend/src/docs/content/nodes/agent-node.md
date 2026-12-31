@@ -139,6 +139,8 @@ For example:
 - Mark `message` as agent-provided
 - The agent receives a Slack tool where it supplies only the message at runtime
 
+What the agent supplies is always text. A `$` [expression](../reference/expression-dsl.md) in it, such as `$now` or `$global.note`, is not evaluated and arrives as written. Expressions in the agent's own prompts and in the tool fields you fill in yourself resolve as usual. A call whose text repeats an expression you use in the same node is not run, and the agent is told to try again without it.
+
 If the node is not connected to an agent as a tool, the bot icon is hidden and the node behaves like a normal workflow step.
 
 ### Runtime behavior

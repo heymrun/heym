@@ -48,6 +48,7 @@ from app.services.agent_review_resume import (
     hold_final_answer,
 )
 from app.services.agent_tool_policy import node_tools_for_agent
+from app.services.agent_tool_values import ToolArguments, is_agent_text
 from app.services.app_loop import chat_turn_depth as current_chat_turn_depth
 from app.services.approval_step import (
     AFTER_THE_RESPONSE,
@@ -4971,20 +4972,19 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         if original_data.get("active") is False:
             return {"error": f"Tool node '{original_data.get('label', node_id)}' is disabled"}
 
-        agent_provided: list[str] = original_data.get("agentProvidedFields") or []
-        merged_data = {**original_data}
-        for fname in agent_provided:
-            if fname in args:
-                merged_data[fname] = args[fname]
+        arguments = ToolArguments(self, node_id, original_data, args)
+        if arguments.error:
+            return {"error": arguments.error}
 
         node_label = original_data.get("label", node_id)
         _queue = getattr(self, "agent_progress_queue", None)
         if _queue is not None:
             _queue.put(_build_node_start_event(node_id, node_label))
 
-        node["data"] = merged_data
+        node["data"] = arguments.node_data
         try:
-            result = self.execute_node(node_id, {}, allow_branch_skip=False)
+            with arguments:
+                result = self.execute_node(node_id, {}, allow_branch_skip=False)
         finally:
             node["data"] = original_data
 
@@ -6358,32 +6358,28 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         inputs: dict,
         current_node_id: str | None,
     ) -> str:
-        """Turn ``range(1, int($node.field))`` into literals so ``HeymExpressionEval`` can run."""
-        for _ in range(64):
-            spans = self._find_expressions(expr)
-            if not spans:
-                break
-            replaced = False
-            for start, end, dollar_expr in sorted(spans, key=lambda t: t[0], reverse=True):
-                if _is_inside_item_expression_string(expr, start):
-                    continue
-                resolved = self.resolve_expression(
-                    dollar_expr, inputs, current_node_id, preserve_type=True
-                )
-                if resolved is None:
-                    replacement = "None"
-                elif isinstance(resolved, str):
-                    replacement = repr(resolved)
-                elif isinstance(resolved, bool):
-                    replacement = "True" if resolved else "False"
-                elif isinstance(resolved, (dict, list)):
-                    replacement = json.dumps(resolved, ensure_ascii=False)
-                else:
-                    replacement = str(resolved)
-                expr = expr[:start] + replacement + expr[end:]
-                replaced = True
-            if not replaced:
-                break
+        """Turn ``range(1, int($node.field))`` into literals so ``HeymExpressionEval`` can run.
+
+        One pass over the expression as written: a value put into it is data, so a ``$`` in
+        that value stays text.
+        """
+        for start, end, dollar_expr in reversed(self._find_expressions(expr)):
+            if _is_inside_item_expression_string(expr, start):
+                continue
+            resolved = self.resolve_expression(
+                dollar_expr, inputs, current_node_id, preserve_type=True
+            )
+            if resolved is None:
+                replacement = "None"
+            elif isinstance(resolved, str):
+                replacement = repr(resolved)
+            elif isinstance(resolved, bool):
+                replacement = "True" if resolved else "False"
+            elif isinstance(resolved, (dict, list)):
+                replacement = json.dumps(resolved, ensure_ascii=False)
+            else:
+                replacement = str(resolved)
+            expr = expr[:start] + replacement + expr[end:]
         return expr
 
     def resolve_expression(
@@ -6394,7 +6390,7 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         preserve_type: bool = False,
         raw: bool = False,
     ) -> object:
-        if not expression.startswith("$"):
+        if not expression.startswith("$") or is_agent_text(self, expression, current_node_id):
             return expression
 
         combined = self._build_context(inputs, current_node_id)
@@ -6441,6 +6437,8 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         preserve_type: bool = False,
     ) -> object:
         """Resolve expression that may contain arithmetic operations with $ references."""
+        if is_agent_text(self, expression, current_node_id):
+            return self.evaluate_message_template(expression, inputs, current_node_id)
         combined = self._build_context(inputs, current_node_id)
 
         def replace_dollar_ref(dollar_expr: str) -> str:
