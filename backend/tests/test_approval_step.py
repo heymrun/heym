@@ -1,11 +1,13 @@
 """The approval step in whole runs: it asks, somebody answers, and the flow takes the right way."""
 
 import asyncio
+import json
 import uuid
 from unittest.mock import patch
 
+from app.api.ai_assistant import resolve_hitl_review_tool
 from app.api.hitl import list_hitl_review_sources
-from app.db.models import GeneratedFile
+from app.db.models import GeneratedFile, Workflow
 from app.db.session import async_session_maker
 from app.services.approval_step import (
     AFTER_THE_RESPONSE,
@@ -13,6 +15,7 @@ from app.services.approval_step import (
     IN_NOTIFY_BRANCH,
     IN_SUB_WORKFLOW,
 )
+from app.services.hitl_service import resume_hitl_request_in_background
 from app.services.workflow_executor import execute_workflow, execute_workflow_streaming
 from tests.approval_fixtures import START, PausingFlowCase, link, step
 
@@ -58,6 +61,64 @@ class RunCase(PausingFlowCase):
         if result.allow_downstream_pending:
             result.join_allow_downstream()
         return {row["node_id"]: row for row in result.node_results}
+
+
+class AnsweredInChatTest(RunCase):
+    """Chat knows who answers by id only. One database session carries its whole turn."""
+
+    async def answer_in_chat(self, token: str, **answer: object) -> dict:
+        """Answer by review link, as a new conversation does that only has the link to go by."""
+        with patch("app.api.ai_assistant.spawn_background_task", side_effect=lambda c: c.close()):
+            async with async_session_maker() as db:
+                result = json.loads(
+                    await resolve_hitl_review_tool(
+                        db,
+                        self.colleague_id,
+                        review_url=f"http://localhost:4017/review/{token}",
+                        conversation_id=str(uuid.uuid4()),
+                        **answer,
+                    )
+                )
+                # The turn saves its reply with this session afterwards.
+                self.assertIsNotNone(await db.get(Workflow, self.workflow_id))
+                await db.commit()
+        return result
+
+    async def test_the_flow_goes_the_way_the_answer_says(self) -> None:
+        for answer, behind in (
+            ({"action": "accept"}, {"send"}),
+            ({"action": "refuse", "refusal_reason": "Too expensive"}, {"sorry"}),
+        ):
+            with self.subTest(**answer):
+                request = await self.run_flow(ways_out(), WAYS_OUT)
+
+                result = await self.answer_in_chat(request.public_token, **answer)
+                await resume_hitl_request_in_background(request.id)
+
+                self.assertEqual(result["status"], "resolved")
+                history = await self.history_of(request)
+                self.assertEqual(history.status, "success")
+                self.assertEqual(self.ran_in(history), {"start", "tell", "ask"} | behind)
+                row = await self.request(request.id)
+                self.assertEqual(
+                    (row.decided_by_user_id, row.decided_by_name, row.decided_in),
+                    (self.colleague_id, "Alex Morgan", "chat"),
+                )
+                self.assertEqual(
+                    row.resolved_output["answeredBy"], {"id": "", "name": "Alex Morgan"}
+                )
+
+    async def test_a_choice_keeps_what_was_picked_and_by_whom(self) -> None:
+        options = [{"label": "Berlin", "value": "berlin"}, {"label": "Munich", "value": "munich"}]
+        request = await self.run_flow(
+            ways_out(approvalKind="choice", approvalOptions=options), WAYS_OUT
+        )
+
+        await self.answer_in_chat(request.public_token, action="answer", choice="munich")
+
+        output = (await self.request(request.id)).resolved_output
+        self.assertEqual(output["choice"], {"label": "Munich", "value": "munich"})
+        self.assertEqual(output["answeredBy"], {"id": "", "name": "Alex Morgan"})
 
 
 class WaysOutTest(RunCase):
