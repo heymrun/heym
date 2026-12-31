@@ -3,7 +3,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { expectInsideViewport, prepareAuthenticatedPage } from "./support";
 
 const tab = (page: Page, id: string): Locator => page.locator(`[data-tab-id="${id}"]`);
-const picture = (page: Page): Locator => page.locator('img[src^="/features/nav/"]');
+const picture = (page: Page): Locator =>
+  page.locator('img[src^="/features/nav/"]:not(.showcase-panel img)');
 
 test.beforeEach(async ({ page }) => {
   await prepareAuthenticatedPage(page);

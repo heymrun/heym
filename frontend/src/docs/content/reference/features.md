@@ -522,8 +522,7 @@ The workflow editor provides Data Pin (pin a node's last output for testing down
 
 See also [Keyboard Shortcuts](./keyboard-shortcuts.md), [Edit History](./edit-history.md), and [Execution History](./execution-history.md).
 
-<video src="/features/showcase/editor.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/editor.webm">▶ Watch Editor demo</a></p>
+<img src="/features/nav/editor-light.webp" alt="Workflow editor with an agent that has two tools, followed by a human approval step" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Canvas Collaboration](./canvas-collaboration.md)
 
@@ -791,8 +790,7 @@ The Workflows tab is the default dashboard view. A short animated tour introduce
 
 See also [Workflow Organization](./workflow-organization.md), [Download & Import](./download-import.md), and [Quick Drawer](./quick-drawer.md).
 
-<video src="/features/showcase/workflows.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/workflows.webm">▶ Watch Workflows demo</a></p>
+<img src="/features/nav/workflows-light.webp" alt="Workflows page with a prompt field, a folder and the list of workflows" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Board](../tabs/board-tab.md)
 
@@ -800,8 +798,7 @@ An agentic kanban board where cards are persistent jobs. Configure each column w
 
 See also [Workflows](../tabs/workflows-tab.md), [Execution History](./execution-history.md), and [Human-in-the-Loop](./human-in-the-loop.md).
 
-<video src="/features/showcase/board.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/board.webm">▶ Watch Board demo</a></p>
+<img src="/features/nav/board-light.webp" alt="Kanban board with cards in the columns New, In progress and Done" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Templates](../tabs/templates-tab.md)
 
@@ -809,8 +806,7 @@ The Templates tab lets you save and reuse workflow templates (full workflows) an
 
 See also [Workflows](../tabs/workflows-tab.md), [Teams](./teams.md), and [Canvas Features](./canvas-features.md).
 
-<video src="/features/showcase/templates.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/templates.webm">▶ Watch Templates demo</a></p>
+<img src="/features/nav/templates-light.webp" alt="Templates page with ready-made workflows and their tags" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Variables](../tabs/global-variables-tab.md)
 
@@ -818,8 +814,7 @@ The Variables tab manages the [Global Variable Store](./global-variables.md). Cr
 
 See also [Global Variables](./global-variables.md), [Variable](../nodes/variable-node.md), and [Expression DSL](./expression-dsl.md).
 
-<video src="/features/showcase/globalvariables.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/globalvariables.webm">▶ Watch Variables demo</a></p>
+<img src="/features/nav/globalvariables-light.webp" alt="Global Variables table with names, values, types and dates" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Chat](../tabs/chat-tab.md)
 
@@ -833,8 +828,7 @@ Responses stream with markdown, inline images, workflow preview cards, collapsib
 
 See also [AI Assistant](./ai-assistant.md), [Credentials](./credentials.md), and [Settings](./user-settings.md).
 
-<video src="/features/showcase/chat.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/chat.webm">▶ Watch Chat demo</a></p>
+<img src="/features/nav/chat-light.webp" alt="Chat page with a question and an answer that compares two offers in a table" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Credentials](../tabs/credentials-tab.md)
 
@@ -842,8 +836,7 @@ The Credentials tab manages API keys and secrets used by nodes. Add credentials 
 
 See also [Credentials](./credentials.md), [Credentials Sharing](./credentials-sharing.md), and [Third-Party Integrations](./integrations.md).
 
-<video src="/features/showcase/credentials.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/credentials.webm">▶ Watch Credentials demo</a></p>
+<img src="/features/nav/credentials-light.webp" alt="Credentials page with six credentials, two of them shared" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Vectorstores](../tabs/vectorstores-tab.md)
 
@@ -851,8 +844,7 @@ The Vectorstores tab manages vector stores used by [RAG](../nodes/rag-node.md) n
 
 See also [Qdrant RAG](../nodes/rag-node.md), [Credentials](./credentials.md), and [Teams](./teams.md).
 
-<video src="/features/showcase/vectorstores.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/vectorstores.webm">▶ Watch Vectorstores demo</a></p>
+<img src="/features/nav/vectorstores-light.webp" alt="Vector Stores page with four stores and their vector counts" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [MCP / A2A](../tabs/mcp-tab.md)
 
@@ -866,8 +858,7 @@ The MCP tab configures Model Context Protocol integration. Heym supports two mod
 
 See also [Agent Architecture](./agent-architecture.md), [Agent Node](../nodes/agent-node.md), and [SSE Streaming](./sse-streaming.md).
 
-<video src="/features/showcase/mcp.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/mcp.webm">▶ Watch MCP demo</a></p>
+<img src="/features/nav/mcp-light.webp" alt="MCP page with the endpoint URL, the API key and the Heym Agent switch" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Traces](../tabs/traces-tab.md)
 
@@ -875,8 +866,7 @@ The Traces tab shows [LLM](../nodes/llm-node.md) execution traces. A stats heade
 
 See also [Execution History](./execution-history.md), [Agent Node](../nodes/agent-node.md), and [LLM](../nodes/llm-node.md).
 
-<video src="/features/showcase/traces.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/traces.webm">▶ Watch Traces demo</a></p>
+<img src="/features/nav/traces-light.webp" alt="Traces page with calls, tokens and cost, and charts by model" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Alerts](../tabs/alerts-tab.md)
 
@@ -888,8 +878,7 @@ On the response step an alert can create and assign a new workflow to run when i
 
 See also [Analytics](../tabs/analytics-tab.md), [Traces](../tabs/traces-tab.md), and [Execution History](./execution-history.md).
 
-<video src="/features/showcase/alerts.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/alerts.webm">▶ Watch Alerts demo</a></p>
+<img src="/features/nav/alerts-light.webp" alt="Alerts page with four rules, one of them firing" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Analytics](../tabs/analytics-tab.md)
 
@@ -897,8 +886,7 @@ The Analytics tab shows execution metrics and trends. Summary stats include tota
 
 See also [Execution History](./execution-history.md), [Scheduled](../tabs/scheduled-tab.md), and [Evals](../tabs/evals-tab.md).
 
-<video src="/features/showcase/analytics.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/analytics.webm">▶ Watch Analytics demo</a></p>
+<img src="/features/nav/analytics-light.webp" alt="Analytics page with runs, success rate and latency, and charts over time" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Dashboard](../tabs/dashboard-tab.md)
 
@@ -906,8 +894,7 @@ The Dashboard tab is a Grafana-style space where you build grids of chart widget
 
 See also [Chart Output node](../nodes/chart-output-node.md), [Analytics](../tabs/analytics-tab.md), and [Execution History](./execution-history.md).
 
-<video src="/features/showcase/dashboard.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/dashboard.webm">▶ Watch Dashboard demo</a></p>
+<img src="/features/nav/dashboard-light.webp" alt="Sales dashboard with three number widgets, a bar chart and an area chart" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Evals](../tabs/evals-tab.md)
 
@@ -915,8 +902,7 @@ The Evals tab (at `/evals`) lets you create evaluation suites, add or generate t
 
 See also [Agent Node](../nodes/agent-node.md), [Traces](../tabs/traces-tab.md), and [Execution History](./execution-history.md).
 
-<video src="/features/showcase/evals.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/evals.webm">▶ Watch Evals demo</a></p>
+<img src="/features/nav/evals-light.webp" alt="Evals page with a system prompt and three test cases" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Teams](../tabs/teams-tab.md)
 
@@ -924,8 +910,7 @@ The Teams tab lets you create and manage teams. Create a team, add members by em
 
 See also [Teams](./teams.md), [Credentials Sharing](./credentials-sharing.md), and [Workflow Organization](./workflow-organization.md).
 
-<video src="/features/showcase/teams.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/teams.webm">▶ Watch Teams demo</a></p>
+<img src="/features/nav/teams-light.webp" alt="Teams page with four teams and their member counts" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Scheduled](../tabs/scheduled-tab.md)
 
@@ -933,8 +918,7 @@ The Scheduled tab shows all active [Cron](../nodes/cron-node.md) workflows on a 
 
 See also [Cron](../nodes/cron-node.md), [Analytics](../tabs/analytics-tab.md), and [Execution History](./execution-history.md).
 
-<video src="/features/showcase/scheduled.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/scheduled.webm">▶ Watch Scheduled demo</a></p>
+<img src="/features/nav/schedules-light.webp" alt="Weekly calendar with the scheduled runs of the workflows" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Logs](../tabs/logs-tab.md)
 
@@ -942,8 +926,7 @@ The Logs tab shows Docker container logs for the Heym stack (backend, frontend, 
 
 See also [Execution History](./execution-history.md), [Traces](../tabs/traces-tab.md), and [Canvas Features](./canvas-features.md).
 
-<video src="/features/showcase/logs.mp4" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/logs.mp4">▶ Watch Logs demo</a></p>
+<img src="/features/nav/logs-light.webp" alt="Logs page with the lines of the backend container" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [DataTable](../tabs/datatable-tab.md)
 
@@ -951,8 +934,7 @@ The DataTable tab lets you create and manage structured data tables within Heym.
 
 See also [DataTable node](../nodes/datatable-node.md), [Traces](../tabs/traces-tab.md), [Workflow Structure](./workflow-structure.md), and [Teams](./teams.md).
 
-<video src="/features/showcase/datatable.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/datatable.webm">▶ Watch DataTable demo</a></p>
+<img src="/features/nav/datatable-light.webp" alt="DataTable page with six tables, their row counts and dates" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ### [Drive](../tabs/drive-tab.md)
 
@@ -960,5 +942,4 @@ The Drive tab shows all files generated by skills across your workflows. It list
 
 See also [Drive](./drive.md), [File Generation](./file-generation.md), and [Drive node](../nodes/drive-node.md).
 
-<video src="/features/showcase/drive.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/drive.webm">▶ Watch Drive demo</a></p>
+<img src="/features/nav/drive-light.webp" alt="Drive page with six files, their types, sizes and sources" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">

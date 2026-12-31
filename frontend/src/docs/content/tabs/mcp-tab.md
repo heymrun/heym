@@ -6,8 +6,7 @@ Heym supports two modes: a **default server** that exposes all MCP-enabled workf
 
 Both modes can expose two kinds of tools: individual **workflows**, and the **Heym Agent**, the whole [Chat tab](./chat-tab.md) engine behind one `heym_chat` tool, which other agents can also reach over [A2A](../reference/a2a.md).
 
-<video src="/features/showcase/mcp.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/mcp.webm">▶ Watch MCP demo</a></p>
+<img src="/features/nav/mcp-light.webp" alt="MCP page with the endpoint URL, the API key and the Heym Agent switch" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Default MCP Server
 

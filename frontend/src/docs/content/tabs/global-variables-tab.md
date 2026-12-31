@@ -2,8 +2,7 @@
 
 The **Variables** tab manages the **Global Variable Store** – persistent key-value data shared across all your workflows.
 
-<video src="/features/showcase/globalvariables.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/globalvariables.webm">▶ Watch Variables demo</a></p>
+<img src="/features/nav/globalvariables-light.webp" alt="Global Variables table with names, values, types and dates" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Overview
 

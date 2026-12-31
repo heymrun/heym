@@ -6,8 +6,7 @@ Docker-backed logs are disabled by default in self-hosted deployments. To enable
 
 If registration is open, create the trusted admin account before enabling Docker logs or keep `ALLOW_REGISTER=false`; otherwise an unverified self-registration could claim an allow-listed email.
 
-<video src="/features/showcase/logs.mp4" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/logs.mp4">▶ Watch Logs demo</a></p>
+<img src="/features/nav/logs-light.webp" alt="Logs page with the lines of the backend container" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Container Selection
 

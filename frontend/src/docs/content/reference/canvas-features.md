@@ -2,8 +2,7 @@
 
 The workflow editor provides several features for debugging, testing, and organizing nodes: **Run to Node**, **AI on a Node**, **Data Pin**, **Execution Logs**, **Enable/Disable**, and **Extract to Sub-Workflow**.
 
-<video src="/features/showcase/editor.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/editor.webm">▶ Watch Editor demo</a></p>
+<img src="/features/nav/editor-light.webp" alt="Workflow editor with an agent that has two tools, followed by a human approval step" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Run to Node
 

@@ -4,8 +4,7 @@ The **Workflows** tab is the default dashboard view. It shows your workflow list
 
 Rest the pointer on a tab in the menu, or reach it with the **Tab** key, to see a picture of its page and what it is for. **Ctrl+click** (or **Cmd+click**) opens the page in a new browser tab.
 
-<video src="/features/showcase/workflows.webm" controls playsinline muted preload="metadata" style="width:100%;border-radius:12px;margin:16px 0"></video>
-<p class="github-video-link"><a href="../../../../public/features/showcase/workflows.webm">▶ Watch Workflows demo</a></p>
+<img src="/features/nav/workflows-light.webp" alt="Workflows page with a prompt field, a folder and the list of workflows" loading="lazy" style="width:100%;border-radius:12px;margin:16px 0">
 
 ## Welcome Tour
 

@@ -6,7 +6,7 @@ import { onDismissOverlays, pushOverlayState } from "@/composables/useOverlayBac
 
 interface Props {
   screenKey: string | null;
-  videoSrc: string | null;
+  previewSrc: string | null;
   content?: ShowcaseIntroContent | null;
   enabled?: boolean;
 }
@@ -25,7 +25,7 @@ const storageKey = computed(() => {
 });
 
 const canRender = computed(() => {
-  return props.enabled && Boolean(props.screenKey) && Boolean(props.videoSrc);
+  return props.enabled && Boolean(props.screenKey) && Boolean(props.previewSrc);
 });
 
 function hasSeen(): boolean {
@@ -72,7 +72,7 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 watch(
-  () => [props.screenKey, props.videoSrc, props.enabled] as const,
+  () => [props.screenKey, Boolean(props.previewSrc), props.enabled] as const,
   () => {
     maybeOpen();
   },
@@ -125,7 +125,7 @@ onUnmounted(() => {
               {{ content?.title ?? "Welcome to this screen" }}
             </p>
             <p class="mt-0.5 text-xs text-muted-foreground">
-              {{ content?.description ?? "Watch this quick overview before you continue." }}
+              {{ content?.description ?? "A quick look at this screen before you continue." }}
             </p>
           </div>
           <button
@@ -138,16 +138,14 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <video
-          v-if="videoSrc"
-          class="w-full overflow-hidden rounded-lg border border-border/60 bg-black/90"
-          :src="videoSrc"
-          autoplay
-          muted
-          playsinline
-          loop
-          controls
-        />
+        <img
+          v-if="previewSrc"
+          :src="previewSrc"
+          :alt="content?.title ?? 'Preview of this screen'"
+          width="768"
+          height="480"
+          class="block h-auto w-full rounded-lg border border-border/60"
+        >
         <p class="mt-2 text-[11px] text-muted-foreground">
           Press <kbd class="rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-semibold">Esc</kbd> to close
         </p>
