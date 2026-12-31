@@ -156,10 +156,16 @@ def decision_from_heym(
     return Decision(ACCEPT)
 
 
-def _name_value(by: DecidedBy) -> object:
+async def _name_of(db: AsyncSession, by: DecidedBy) -> str | None:
+    """The name to store with the answer.
+
+    Read before the claim and passed as a value: after an UPDATE that sets the name from a
+    subquery, the loaded request no longer knows it, and reading it would start a query
+    outside an await.
+    """
     if by.name or by.user_id is None:
         return by.name or None
-    return select(User.name).where(User.id == by.user_id).scalar_subquery()
+    return await db.scalar(select(User.name).where(User.id == by.user_id))
 
 
 async def store_decision(
@@ -181,7 +187,7 @@ async def store_decision(
         record={
             "answer": decision.answer,
             "decided_by_user_id": by.user_id,
-            "decided_by_name": _name_value(by),
+            "decided_by_name": await _name_of(db, by),
             "decided_in": place.kind,
             "decided_in_id": place.id[:MAX_PLACE_ID] or None,
         },
