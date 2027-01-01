@@ -318,7 +318,7 @@ properties and enter a JSON object. It is merged into every API request this nod
 
 ## Guardrails
 
-Enable **Guardrails** in the node properties to block unsafe user messages before the LLM call. See [Guardrails](../reference/guardrails.md) for the full reference.
+Enable **Guardrails** in the node properties to block unsafe messages before the LLM call and unsafe answers before they leave the node. See [Guardrails](../reference/guardrails.md) for the full reference.
 
 ## Related
 

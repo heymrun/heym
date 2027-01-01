@@ -98,6 +98,11 @@ from app.services.llm_trace import LLMTraceContext
 from app.services.model_router import ModelRouterConfigError, build_router_for_credential
 from app.services.node_execution import NodeExecutionContext, execute_node_handler
 from app.services.node_execution.extra_body import resolve_extra_body
+from app.services.node_execution.guardrails import (
+    GuardrailSetupError,
+    load_node_guardrail,
+    node_guardrails_config,
+)
 from app.services.node_execution.llm_batch_input import normalize_batch_user_messages
 from app.services.node_execution.pinned_output import replay_pinned_output
 from app.services.page_params import PAGE_CONTEXT_NAME, page_params_from_inputs
@@ -3510,84 +3515,13 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         from app.db.session import SessionLocal
         from app.services.encryption import decrypt_config
 
-        guardrail_texts = user_message if isinstance(user_message, list) else [user_message]
-
-        if guardrails_config and guardrails_config.get("enabled"):
-            from app.services.guardrails_service import (
-                GuardrailCategory,
-                GuardrailConfig,
-                GuardrailSeverity,
-                check_guardrails,
-            )
-
-            raw_categories = guardrails_config.get("categories") or []
-            parsed_categories: list[GuardrailCategory] = []
-            for cat in raw_categories:
-                try:
-                    parsed_categories.append(GuardrailCategory(cat))
-                except ValueError:
-                    pass
-            raw_severity = guardrails_config.get("severity", "medium")
-            try:
-                parsed_severity = GuardrailSeverity(raw_severity)
-            except ValueError:
-                parsed_severity = GuardrailSeverity.MEDIUM
-
-            guardrail_credential_id = (guardrails_config.get("credential_id") or "").strip()
-            guardrail_model = (guardrails_config.get("model") or "").strip()
-            if not guardrail_credential_id or not guardrail_model:
-                return {
-                    "text": "",
-                    "model": model,
-                    "error": (
-                        "Guardrails are enabled but credential and model are required. "
-                        "Please select a Guardrail Credential and Guardrail Model in the node."
-                    ),
-                }
-
-            try:
-                with SessionLocal() as db:
-                    guardrail_cred = self._get_accessible_credential(db, guardrail_credential_id)
-                    if not guardrail_cred:
-                        return {
-                            "text": "",
-                            "model": model,
-                            "error": "Guardrail credential not found or not accessible.",
-                        }
-                    guardrail_credential_type = guardrail_cred.type
-                    gcred_cfg = decrypt_config(guardrail_cred.encrypted_config)
-                    guardrail_api_key = gcred_cfg.get("api_key")
-                    guardrail_base_url = llm_base_url(guardrail_cred.type, gcred_cfg)
-                    if guardrail_base_url and guardrail_cred.type.value == "custom":
-                        guardrail_base_url = guardrail_base_url.rstrip("/")
-                        if not guardrail_base_url.endswith("/v1"):
-                            guardrail_base_url = guardrail_base_url + "/v1"
-            except Exception as e:
-                return {
-                    "text": "",
-                    "model": model,
-                    "error": f"Failed to load guardrail credential: {e}",
-                }
-
-            if guardrail_api_key:
-                cfg = GuardrailConfig(
-                    enabled=True,
-                    categories=parsed_categories,
-                    severity=parsed_severity,
-                )
-                guardrail_trace_context = self._build_llm_trace_context(
-                    guardrail_credential_id, node_id
-                )
-                for guardrail_text in guardrail_texts:
-                    check_guardrails(
-                        text=guardrail_text,
-                        config=cfg,
-                        credential_type=guardrail_credential_type.value,
-                        api_key=guardrail_api_key,
-                        base_url=guardrail_base_url,
-                        model=guardrail_model,
-                        trace_context=guardrail_trace_context,
-                    )
+        try:
+            guardrail = load_node_guardrail(self, guardrails_config, node_id)
+        except GuardrailSetupError as e:
+            return {"text": "", "model": model, "error": str(e)}
+        if guardrail is not None:
+            for message in user_message if isinstance(user_message, list) else [user_message]:
+                guardrail.check_message(message)
 
         response_format = None
         if json_output_enabled:
@@ -3712,24 +3646,27 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                                 trace_context=trace_context,
                             )
                         )
-                    out = dict(result)
-                    self._attach_latest_trace_id(out, trace_context)
-                    last_trace_id = self._latest_trace_id(trace_context) or last_trace_id
-                    if out.get("error") and attempt_idx < len(attempts) - 1:
-                        # Google image calls report a failed attempt in the result
-                        # instead of raising; the fallback gets its turn either way.
-                        last_error = ValueError(str(out["error"]))
-                        last_model = mod
-                        continue
-                    if attempt_idx > 0:
-                        out["fallbackUsed"] = True
-                        out["model"] = mod
-                    return out
                 except Exception as e:
                     last_error = e
                     last_model = mod
                     last_trace_id = self._latest_trace_id(trace_context) or last_trace_id
                     continue
+                out = dict(result)
+                self._attach_latest_trace_id(out, trace_context)
+                last_trace_id = self._latest_trace_id(trace_context) or last_trace_id
+                if out.get("error") and attempt_idx < len(attempts) - 1:
+                    # Google image calls report a failed attempt in the result
+                    # instead of raising; the fallback gets its turn either way.
+                    last_error = ValueError(str(out["error"]))
+                    last_model = mod
+                    continue
+                if attempt_idx > 0:
+                    out["fallbackUsed"] = True
+                    out["model"] = mod
+                # A picture without words of its own carries the prompt, which was checked.
+                if guardrail is not None and out.get("text") != user_message:
+                    guardrail.check_answer(out)
+                return out
 
             try:
                 if batch_mode_enabled:
@@ -3781,18 +3718,21 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
                             repair_json_output=json_output_enabled,
                         )
                     )
-                out = dict(result)
-                self._attach_latest_trace_id(out, trace_context)
-                last_trace_id = self._latest_trace_id(trace_context) or last_trace_id
-                if attempt_idx > 0:
-                    out["fallbackUsed"] = True
-                    out["model"] = mod
-                return out
             except Exception as e:
                 last_error = e
                 last_model = mod
                 last_trace_id = self._latest_trace_id(trace_context) or last_trace_id
                 continue
+            out = dict(result)
+            self._attach_latest_trace_id(out, trace_context)
+            if attempt_idx > 0:
+                out["fallbackUsed"] = True
+                out["model"] = mod
+            if guardrail is not None and batch_mode_enabled:
+                guardrail.check_batch_answers(out)
+            elif guardrail is not None:
+                guardrail.check_answer(out)
+            return out
 
         error_output = {
             "text": "",
@@ -3902,7 +3842,12 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
         start_ms = time.time() * 1000
         try:
             synthetic_inputs = {"input": {"text": prompt, "body": {"text": prompt}}}
-            result = self._execute_agent_node(target_node_id, synthetic_inputs, target_node_data)
+            result = self._execute_agent_node(
+                target_node_id,
+                synthetic_inputs,
+                target_node_data,
+                guardrails_config=node_guardrails_config(target_node_data),
+            )
             trace_id = self._pop_internal_trace_id(result)
             if result.get("_hitl_pending"):
                 return {
@@ -5232,81 +5177,12 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
             tool_loop_progress,
         )
 
-        if guardrails_config and guardrails_config.get("enabled"):
-            from app.services.guardrails_service import (
-                GuardrailCategory,
-                GuardrailConfig,
-                GuardrailSeverity,
-                check_guardrails,
-            )
-
-            raw_categories = guardrails_config.get("categories") or []
-            parsed_categories: list[GuardrailCategory] = []
-            for cat in raw_categories:
-                try:
-                    parsed_categories.append(GuardrailCategory(cat))
-                except ValueError:
-                    pass
-            raw_severity = guardrails_config.get("severity", "medium")
-            try:
-                parsed_severity = GuardrailSeverity(raw_severity)
-            except ValueError:
-                parsed_severity = GuardrailSeverity.MEDIUM
-
-            guardrail_credential_id = (guardrails_config.get("credential_id") or "").strip()
-            guardrail_model = (guardrails_config.get("model") or "").strip()
-            if not guardrail_credential_id or not guardrail_model:
-                return {
-                    "text": "",
-                    "model": model,
-                    "error": (
-                        "Guardrails are enabled but credential and model are required. "
-                        "Please select a Guardrail Credential and Guardrail Model in the node."
-                    ),
-                }
-
-            try:
-                with SessionLocal() as db:
-                    guardrail_cred = self._get_accessible_credential(db, guardrail_credential_id)
-                    if not guardrail_cred:
-                        return {
-                            "text": "",
-                            "model": model,
-                            "error": "Guardrail credential not found or not accessible.",
-                        }
-                    guardrail_credential_type = guardrail_cred.type
-                    gcred_cfg = decrypt_config(guardrail_cred.encrypted_config)
-                    guardrail_api_key = gcred_cfg.get("api_key")
-                    guardrail_base_url = llm_base_url(guardrail_cred.type, gcred_cfg)
-                    if guardrail_base_url and guardrail_cred.type.value == "custom":
-                        guardrail_base_url = guardrail_base_url.rstrip("/")
-                        if not guardrail_base_url.endswith("/v1"):
-                            guardrail_base_url = guardrail_base_url + "/v1"
-            except Exception as e:
-                return {
-                    "text": "",
-                    "model": model,
-                    "error": f"Failed to load guardrail credential: {e}",
-                }
-
-            if guardrail_api_key:
-                cfg = GuardrailConfig(
-                    enabled=True,
-                    categories=parsed_categories,
-                    severity=parsed_severity,
-                )
-                guardrail_trace_context = self._build_llm_trace_context(
-                    guardrail_credential_id, node_id
-                )
-                check_guardrails(
-                    text=user_message,
-                    config=cfg,
-                    credential_type=guardrail_credential_type.value,
-                    api_key=guardrail_api_key,
-                    base_url=guardrail_base_url,
-                    model=guardrail_model,
-                    trace_context=guardrail_trace_context,
-                )
+        try:
+            guardrail = load_node_guardrail(self, guardrails_config, node_id)
+        except GuardrailSetupError as e:
+            return {"text": "", "model": model, "error": str(e)}
+        if guardrail is not None:
+            guardrail.check_message(user_message)
 
         mcp_connections = node_data.get("mcpConnections") or []
         merged_tools: list[dict] = list(tools)
@@ -5774,6 +5650,10 @@ class WorkflowExecutor(WorkflowBranchRoutingMixin):
             result = dict(result)
             self._attach_latest_trace_id(result, trace_context)
             agent_last_trace_id = self._latest_trace_id(trace_context) or agent_last_trace_id
+            # Before the answer is held for a review or remembered. A question to a person is
+            # not an answer: the agent goes on after it, and its answer is checked then.
+            if guardrail is not None and "_hitl_pending" not in result:
+                guardrail.check_answer(result)
             if attempt_idx > 0:
                 result["fallbackUsed"] = True
                 result["model"] = mod

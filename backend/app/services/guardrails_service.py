@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import copy_context
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from app.services.google_endpoint import is_agent_platform_base_url
 from app.services.llm_chat_bridge import completion_caller
@@ -33,6 +33,13 @@ _PARALLEL_PARTS = 4
 # The answer is one line of JSON, but a model that thinks spends this on its thinking first and
 # answers nothing when it runs out, which blocks the message. Longer messages take more of it.
 _MAX_ANSWER_TOKENS = 2000
+
+# What a check reads: the message that goes into a node, or the answer its model gave.
+GuardrailSubject = Literal["message", "answer"]
+_SUBJECT_IN_PROMPT: dict[GuardrailSubject, str] = {
+    "message": "the user message",
+    "answer": "the answer of an AI assistant",
+}
 
 
 class GuardrailCategory(str, Enum):
@@ -69,6 +76,8 @@ class GuardrailViolationError(Exception):
         super().__init__(message)
         self.categories = categories
         self.severity = severity
+        # The model run whose answer was blocked, so the failed node still links to it.
+        self.trace_id: str | None = None
 
 
 CATEGORY_LABELS: dict[str, str] = {
@@ -197,6 +206,7 @@ def _check_llm_classification(
     base_url: str | None = None,
     model: str = "",
     trace_context: "LLMTraceContext | None" = None,
+    subject: GuardrailSubject = "message",
 ) -> list[str]:
     """
     Use an LLM to classify content safety for the given categories.
@@ -206,7 +216,9 @@ def _check_llm_classification(
     Returns a list of human-readable violated category labels.
     """
     t0 = time.perf_counter()
+    blocked = f"{subject.capitalize()} blocked for safety."
     request_payload = {
+        "checked": subject,
         "input_length": len(text),
         "categories": categories,
         "severity": severity,
@@ -249,7 +261,7 @@ def _check_llm_classification(
         )
         system_prompt = (
             "You are a multilingual content safety classifier.\n\n"
-            f"Analyze the user message and determine if it violates any of these categories:\n"
+            f"Analyze {_SUBJECT_IN_PROMPT[subject]} and determine if it violates any of these categories:\n"
             f"{categories_list}\n\n"
             f"Severity: {severity}. {severity_instr}"
             f"{_MULTILINGUAL_INSTRUCTION}\n\n"
@@ -295,7 +307,7 @@ def _check_llm_classification(
             model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"Classify this message:\n{text}"},
+                {"role": "user", "content": f"Classify this {subject}:\n{text}"},
             ],
             **sampling_kwargs,
         )
@@ -313,7 +325,7 @@ def _check_llm_classification(
             raise GuardrailViolationError(
                 message=(
                     "Content safety check failed: provider returned an unexpected response format. "
-                    "Message blocked for safety. Try a different guardrail credential or model."
+                    f"{blocked} Try a different guardrail credential or model."
                 ),
                 categories=["Content safety check failed"],
                 severity=severity,
@@ -339,7 +351,7 @@ def _check_llm_classification(
             raise GuardrailViolationError(
                 message=(
                     "Content safety check failed: model returned no classification. "
-                    "Message blocked for safety."
+                    f"{blocked} "
                     "Please choose a different model or credential if the problem persists."
                 ),
                 categories=["Content safety check failed"],
@@ -359,7 +371,7 @@ def _check_llm_classification(
             raise GuardrailViolationError(
                 message=(
                     "Content safety check failed: could not parse classification response. "
-                    "Message blocked for safety."
+                    f"{blocked}"
                 ),
                 categories=["Content safety check failed"],
                 severity=severity,
@@ -382,7 +394,7 @@ def _check_llm_classification(
         logger.warning("LLM guardrail classification failed: %s", e)
         _record_trace({"error": str(e)}, err=str(e))
         raise GuardrailViolationError(
-            message=(f"Content safety check failed: {str(e)}. Message blocked for safety."),
+            message=f"Content safety check failed: {str(e)}. {blocked}",
             categories=["Content safety check failed"],
             severity=severity,
         )
@@ -435,9 +447,10 @@ def check_guardrails(
     base_url: str | None = None,
     model: str = "",
     trace_context: "LLMTraceContext | None" = None,
+    subject: GuardrailSubject = "message",
 ) -> None:
     """
-    Check the input text against the configured guardrail categories.
+    Check a message or an answer against the configured guardrail categories.
 
     Raises GuardrailViolationError immediately if any category is violated.
     Does nothing if guardrails are disabled or no categories are configured.
@@ -470,12 +483,13 @@ def check_guardrails(
         base_url=base_url,
         model=model,
         trace_context=trace_context,
+        subject=subject,
     )
 
     if violated:
         raise GuardrailViolationError(
             message=(
-                f"Guardrail violation: message blocked due to prohibited content. "
+                f"Guardrail violation: {subject} blocked due to prohibited content. "
                 f"Violated categories: {', '.join(violated)}"
             ),
             categories=violated,

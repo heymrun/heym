@@ -1,6 +1,11 @@
 # Guardrails
 
-Guardrails let you block unsafe or unwanted user messages before they reach an [LLM](../nodes/llm-node.md) or [Agent](../nodes/agent-node.md) node. When a message matches a blocked category the node throws an error instead of executing, which you can catch with an [Error Handler](../nodes/error-handler-node.md) node.
+Guardrails keep unsafe or unwanted content out of an [LLM](../nodes/llm-node.md) or [Agent](../nodes/agent-node.md) node, and out of what it answers. The same categories are checked twice in a run:
+
+1. **The message**, before the model sees it. A blocked message never reaches the model.
+2. **The answer**, before it leaves the node. In an agent this is the final answer, after all tool calls.
+
+When either one matches a blocked category the node throws an error, which you can catch with an [Error Handler](../nodes/error-handler-node.md) node.
 
 ## Enabling Guardrails
 
@@ -14,7 +19,7 @@ The workflow cannot run until both Guardrail Credential and Guardrail Model are 
 
 ## Blocked Categories
 
-Select one or more categories to block. A message that matches any checked category is rejected.
+Select one or more categories to block. A message or an answer that matches any checked category is rejected.
 
 | Category | What it blocks |
 |---|---|
@@ -42,21 +47,20 @@ The **Sensitivity** setting controls how strictly violations are detected:
 
 ## How Detection Works
 
-Detection uses the **selected guardrail credential and model**:
-
-- **OpenAI credentials** — uses the [OpenAI Moderation API](https://platform.openai.com/docs/guides/moderation) (free, fast, no token usage) for the five categories it covers natively (Violence, Hate Speech, Sexual Content, Self-Harm, Harassment). Remaining categories are checked with an LLM classification call using the selected guardrail model.
-- **Google / custom credentials** — all categories are checked with an LLM classification call using the selected guardrail credential and model.
+Every check is an LLM classification call with the **selected guardrail credential and model**, whatever the type of the credential. A run normally makes two: one for the message and one for the answer. Both appear in [Traces](../tabs/traces-tab.md) as `guardrail_classification`, and `checked` says which of the two it was. A small, fast model keeps the extra time and cost low.
 
 When your main model uses a custom provider (e.g. Zhipu, Cerebras) that may return 404 or other API errors, select an **OpenAI or Google credential** for guardrails.
 
 ## Error Format
 
-When a guardrail is triggered the node raises an error with the message:
+When a guardrail is triggered the node raises an error that says what was blocked:
 
 ```
-Guardrail violation: message blocked due to prohibited content.
-Violated categories: Violence, Hate Speech
+Guardrail violation: message blocked due to prohibited content. Violated categories: Violence, Hate Speech
+Guardrail violation: answer blocked due to prohibited content. Violated categories: NSFW / Profanity
 ```
+
+The error never contains the blocked text.
 
 The node result's `output` also includes `guardrail_violated_categories` (array of violated category labels) so the Debug Panel and Execution History can display "Blocked by: X, Y" clearly.
 
@@ -70,14 +74,22 @@ Input → Agent (guardrails: Violence, Illegal Activity, severity: Medium)
           └── error handle  → Error Handler → Set("Sorry, that request was blocked.") → Output
 ```
 
+## Agents and Tools
+
+An agent's tool calls are not checked one by one. If a tool returns something a blocked category covers, for example a web page full of profanity, the agent still reads it. What counts is the answer: when the agent repeats the content, the answer is blocked and nothing after the node sees it.
+
+- A tool that has already run is not undone when the answer is blocked. To hold back an action such as sending an email, use [Human-in-the-Loop](./human-in-the-loop.md).
+- A **sub-agent** uses its own guardrails for the prompt it gets and the answer it gives. When they block, the orchestrator receives the error as the tool's result.
+- With human review on, the final answer is checked. What the agent asks a person to approve along the way is not, because that person reads it.
+
 ## Notes
 
-- **No retries**: Guardrail violations are intentional blocks and are never retried, even if the node has "Retry on failure" enabled.
+- **No retries**: Guardrail violations are intentional blocks and are never retried, even if the node has "Retry on failure" enabled. A blocked answer does not go to the fallback model either.
 - No database migration is required — guardrail settings are stored in the workflow's node JSON alongside other node data.
 - Guardrails check the resolved **user message** (after template expressions are evaluated) not the raw template.
-- The **whole message** is checked. A message of up to 20,000 characters is one classification request. A longer one is checked in overlapping parts, at most 16 requests, and one violated part blocks the message.
-- Guardrails check the message that goes into the node. They do not check what the agent's tools return or the text the agent writes into a tool.
+- The **whole text** is checked. A message or an answer of up to 20,000 characters is one classification request. A longer one is checked in overlapping parts, at most 16 requests, and one violated part blocks it.
+- In **batch mode** each answer is checked on its own. A blocked one becomes an item with `status: "error"` and no text, and the other answers stay.
+- A generated **image** is not checked, only the prompt and any text the model writes with it.
+- If a check itself fails, for example because the guardrail model cannot be reached, the message or answer is blocked.
 - Setting **no categories** while guardrails are enabled is equivalent to having them disabled — no check is performed.
-- At **Low** severity, LLM classification always runs (best multilingual coverage). OpenAI credentials additionally run the Moderation API.
-- At **Medium/High** severity, OpenAI credentials use the Moderation API for natively supported categories and LLM classification for the rest. Google/custom credentials always use LLM classification.
 - LLM classification is **language-agnostic** — it detects violations in Turkish, Arabic, Russian, Spanish, and other languages.

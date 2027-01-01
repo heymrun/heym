@@ -480,8 +480,9 @@ class TestWorkflowNodes(CallPathCase):
 
     def test_the_llm_node_and_its_guardrail(self) -> None:
         self.google.will_answer(
-            answer(signed_text('{"violated": false, "categories": []}')),
+            answer(signed_text('{"violated": []}')),
             answer(signed_text("Hi!")),
+            answer(signed_text('{"violated": []}')),
         )
 
         out = self._llm_node(
@@ -495,7 +496,7 @@ class TestWorkflowNodes(CallPathCase):
         )
 
         self.assertEqual(out["text"], "Hi!")
-        self.assert_reached_agent_platform(2)
+        self.assert_reached_agent_platform(3)
 
     def test_a_node_on_ai_studio_is_unchanged(self) -> None:
         self.credential.encrypted_config = {"api_key": KEY}

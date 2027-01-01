@@ -114,7 +114,7 @@ Tokens are signed with the same application secret (`SECRET_KEY`) and checked on
 
 ## Content Safety
 
-Use [Guardrails](./guardrails.md) on LLM and Agent nodes to block unsafe or policy-violating user messages before they reach the model. Guardrails support nine content categories (violence, hate speech, sexual content, etc.) with configurable sensitivity levels.
+Use [Guardrails](./guardrails.md) on LLM and Agent nodes to block unsafe or policy-violating messages before they reach the model, and answers before they leave the node. Guardrails support eleven content categories (violence, hate speech, sexual content, etc.) with configurable sensitivity levels.
 
 ## Python Tool Sandbox
 
