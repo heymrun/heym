@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+from app.services.agent_tool_values import is_agent_value
 from app.services.node_execution.base import NodeExecutionContext
 
 
@@ -42,7 +43,9 @@ def execute(ctx: NodeExecutionContext) -> object:
         output = {"result": result}
     else:
         message_template = node_data.get("message", "")
-        if message_template:
+        if message_template is not None and is_agent_value(ctx, "message"):
+            output = {"result": message_template}
+        elif message_template:
             if self._has_arithmetic(message_template):
                 result_value = self.resolve_arithmetic_expression(message_template, inputs, node_id)
             elif self._is_single_dollar_expression(message_template):

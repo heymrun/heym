@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 
+from app.services.agent_tool_values import is_agent_value
 from app.services.node_execution.base import NodeExecutionContext
 
 
@@ -18,7 +19,10 @@ def execute(ctx: NodeExecutionContext) -> object:
     var_type = node_data.get("variableType", "auto")
 
     vars_value: object = None
-    if self._has_arithmetic(var_value_template):
+    is_value = is_agent_value(ctx, "variableValue")
+    if is_value:
+        resolved_value = vars_value = var_value_template
+    elif self._has_arithmetic(var_value_template):
         resolved_value = self.resolve_arithmetic_expression(
             var_value_template, inputs, node_id, preserve_type=True
         )
@@ -32,7 +36,7 @@ def execute(ctx: NodeExecutionContext) -> object:
         )
         if vars_value is not None:
             resolved_value = vars_value
-    if vars_value is None:
+    if vars_value is None and not is_value:
         if self._is_single_dollar_expression(var_value_template):
             # Use raw=True to keep DotList/DotStr in vars, avoiding O(N²)
             # re-wrapping inside _build_context on each subsequent iteration.
