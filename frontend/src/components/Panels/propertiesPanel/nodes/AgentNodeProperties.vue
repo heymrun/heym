@@ -1270,7 +1270,8 @@ const {
           </div>
         </div>
         <p class="text-xs text-muted-foreground">
-          If the user message matches a blocked category, the agent will throw an error instead of running.
+          Checks the message before the agent runs, and its final answer after all tool calls.
+          If either matches a blocked category, the node throws an error.
         </p>
       </template>
     </div>

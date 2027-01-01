@@ -254,7 +254,8 @@ Heym has built-in [Guardrails](../reference/guardrails.md) on both [LLM](../node
 - **Node-level safety toggle** – Enable guardrails directly on the node that generates or processes user-facing content
 - **Broad policy coverage** – Block violence, hate speech, sexual content, NSFW/profanity, harassment, illegal activity, personal-data requests, and prompt injection attempts
 - **Multilingual detection** – Apply the same safety rules across Turkish, English, Arabic, Spanish, and other languages
-- **Workflow-native fallback** – When a message is blocked, the node throws a typed workflow error that you can route through an [Error Handler](../nodes/error-handler-node.md)
+- **Both ends covered** – The message is checked before the model sees it, and the final answer after all tool calls
+- **Workflow-native fallback** – When a message or an answer is blocked, the node throws a typed workflow error that you can route through an [Error Handler](../nodes/error-handler-node.md)
 
 Safety policy lives directly inside the LLM and Agent configuration and plugs straight into workflow branching and error handling.
 

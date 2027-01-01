@@ -1144,8 +1144,9 @@ Output: `$charCounter.text` (same as llm node).
 
 ### Guardrails (for llm and agent nodes)
 
-Guardrails block unsafe user messages **before** the LLM or Agent runs. When a violation is detected, the node throws an error immediately (no retries) with the message:
-`Guardrail violation: message blocked due to prohibited content. Violated categories: <list>`
+Guardrails check the user message **before** the LLM or Agent runs and the final answer **after** it, in an agent after all tool calls. Single tool calls are not checked. When a violation is detected, the node throws an error immediately (no retries) with the message:
+`Guardrail violation: message blocked due to prohibited content. Violated categories: <list>` (`answer blocked` when it was the answer)
+In batch mode a blocked answer becomes a `results` item with `status: "error"`; the node goes on.
 
 **Fields** (add to the `data` object of any `llm` or `agent` node):
 - `guardrailsEnabled`: `true` to enable

@@ -129,7 +129,7 @@ The workflow definition connects the build experience to execution. The runtime 
 
 - **Evals and analysis.** Run repeatable prompt evaluations across models, compare expected and actual outputs, and review historical results. The Workflow Analyzer uses execution context to create a shared, editable Markdown report on purpose, step behavior, and improvement areas.
 - **Human review.** Agent checkpoints pause execution for acceptance, edits, or refusal, then continue from a saved execution snapshot. A review branch can notify people through existing integrations.
-- **Security and access.** Configure input guardrails, encrypted credentials, team sharing, execution tokens, and workflow authentication. Sign in with JWT authentication or OIDC SSO through providers such as Keycloak, Okta, Entra ID, Auth0, and Google.
+- **Security and access.** Configure input and output guardrails, encrypted credentials, team sharing, execution tokens, and workflow authentication. Sign in with JWT authentication or OIDC SSO through providers such as Keycloak, Okta, Entra ID, Auth0, and Google.
 
 ### Expose: Put Systems to Work
 
@@ -530,7 +530,7 @@ A reviewer can **Accept**, **Edit & Continue**, or **Refuse**. Heym resumes from
 
 ### Guardrails and Access Controls
 
-Configure category-based and multilingual guardrails on LLM and Agent input messages. Checks run before the model call and route violations through the workflow's error-handling paths.
+Configure category-based and multilingual guardrails on LLM and Agent nodes. Checks run on the message before the model call and on the final answer after all tool calls, and route violations through the workflow's error-handling paths.
 
 Manage encrypted credentials and team sharing, use scoped execution tokens, configure workflow authentication and rate limits, and connect an OIDC identity provider for SSO. See [Guardrails](frontend/src/docs/content/reference/guardrails.md), [Teams](frontend/src/docs/content/reference/teams.md), [Credentials Sharing](frontend/src/docs/content/reference/credentials-sharing.md), [SSO](frontend/src/docs/content/reference/sso.md), and [Security](SECURITY.md).
 

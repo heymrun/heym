@@ -355,7 +355,7 @@ Same field and behavior as the [LLM node](./llm-node.md) extra body.
 
 ## Guardrails
 
-Enable **Guardrails** in the node properties to block unsafe user messages before the agent runs. See [Guardrails](../reference/guardrails.md) for the full reference.
+Enable **Guardrails** in the node properties to block unsafe messages before the agent runs and an unsafe final answer after its tool calls. Single tool calls are not checked. See [Guardrails](../reference/guardrails.md) for the full reference.
 
 ## Persistent memory (graph)
 

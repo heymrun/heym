@@ -764,7 +764,7 @@ See also [Credentials](./credentials.md), [Credentials Sharing](./credentials-sh
 
 ### [Guardrails](./guardrails.md)
 
-Guardrails block unsafe or unwanted user messages before they reach an [LLM](../nodes/llm-node.md) or [Agent Node](../nodes/agent-node.md). Enable them per node and select categories to block (e.g. violence, hate speech, sexual content, self-harm, harassment, illegal activity). Set sensitivity (low, medium, high). When triggered, the node throws an error you can catch with an [Error Handler](../nodes/error-handler-node.md). Detection uses the provider moderation API or LLM classification depending on credential type.
+Guardrails block unsafe or unwanted messages before they reach an [LLM](../nodes/llm-node.md) or [Agent Node](../nodes/agent-node.md), and check the final answer before it leaves the node. Enable them per node and select categories to block (e.g. violence, hate speech, sexual content, self-harm, harassment, illegal activity). Set sensitivity (low, medium, high). When triggered, the node throws an error you can catch with an [Error Handler](../nodes/error-handler-node.md). Detection is an LLM classification call with the credential and model you select.
 
 See also [Security](./security.md), [LLM](../nodes/llm-node.md), [Agent Node](../nodes/agent-node.md), and [Error Handler](../nodes/error-handler-node.md).
 

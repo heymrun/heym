@@ -6,6 +6,7 @@ from typing import Any
 
 from app.services.node_execution.base import NodeExecutionContext
 from app.services.node_execution.extra_body import resolve_extra_body
+from app.services.node_execution.guardrails import node_guardrails_config
 
 
 def execute(ctx: NodeExecutionContext) -> object:
@@ -86,19 +87,6 @@ def execute(ctx: NodeExecutionContext) -> object:
         if resolved_image_input:
             image_input = resolved_image_input
 
-    guardrails_enabled = bool(node_data.get("guardrailsEnabled", False))
-    guardrails_config = (
-        {
-            "enabled": True,
-            "categories": node_data.get("guardrailsCategories") or [],
-            "severity": node_data.get("guardrailsSeverity", "medium"),
-            "credential_id": node_data.get("guardrailCredentialId") or "",
-            "model": node_data.get("guardrailModel") or "",
-        }
-        if guardrails_enabled
-        else None
-    )
-
     fallback_credential_id = (node_data.get("fallbackCredentialId") or "").strip() or None
     fallback_model = (node_data.get("fallbackModel") or "").strip() or None
     extra_body = resolve_extra_body(self, node_data, inputs, node_id)
@@ -144,7 +132,7 @@ def execute(ctx: NodeExecutionContext) -> object:
         output_type=output_type,
         image_size=image_size,
         image_quality=image_quality,
-        guardrails_config=guardrails_config,
+        guardrails_config=node_guardrails_config(node_data),
         fallback_credential_id=fallback_credential_id,
         fallback_model=fallback_model,
         batch_mode_enabled=batch_mode_enabled,

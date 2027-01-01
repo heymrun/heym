@@ -6,6 +6,7 @@ from importlib import import_module
 
 from app.services.agent_tool_observability import outline_tool_calls
 from app.services.node_execution.base import NodeExecutionContext
+from app.services.node_execution.guardrails import node_guardrails_config
 from app.services.node_execution.review_people import (
     decider_metadata,
     named_people,
@@ -63,18 +64,6 @@ def execute(ctx: NodeExecutionContext) -> object:
     node_data = ctx.node_data
     node_label = ctx.node_label
 
-    agent_guardrails_enabled = bool(node_data.get("guardrailsEnabled", False))
-    agent_guardrails_config = (
-        {
-            "enabled": True,
-            "categories": node_data.get("guardrailsCategories") or [],
-            "severity": node_data.get("guardrailsSeverity", "medium"),
-            "credential_id": node_data.get("guardrailCredentialId") or "",
-            "model": node_data.get("guardrailModel") or "",
-        }
-        if agent_guardrails_enabled
-        else None
-    )
     agent_json_output_enabled = bool(node_data.get("jsonOutputEnabled", False))
     hitl_enabled = bool(node_data.get("hitlEnabled", False))
     if hitl_enabled and agent_json_output_enabled:
@@ -84,7 +73,7 @@ def execute(ctx: NodeExecutionContext) -> object:
     is_resuming = node_id in self.hitl_resume_context
     deciders = named_people(ctx, "hitlDeciders") if hitl_enabled and not is_resuming else []
     output = self._execute_agent_node(
-        node_id, inputs, node_data, guardrails_config=agent_guardrails_config
+        node_id, inputs, node_data, guardrails_config=node_guardrails_config(node_data)
     )
     generated_files = _collect_generated_files_from_output(output)
     if generated_files:

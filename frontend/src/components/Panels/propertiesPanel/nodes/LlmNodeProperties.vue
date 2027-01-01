@@ -710,7 +710,8 @@ const {
           </div>
         </div>
         <p class="text-xs text-muted-foreground">
-          If the user message matches a blocked category, the node will throw an error instead of running.
+          Checks the message before the model sees it, and the answer before it leaves the node.
+          If either matches a blocked category, the node throws an error.
         </p>
       </template>
     </div>
