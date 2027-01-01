@@ -184,6 +184,135 @@ class AgentTextStaysTextTests(_NodeTools):
         self.assert_no_secret(result)
 
 
+class AgentValueTests(_NodeTools):
+    """The tool asks for text, but a model may send any JSON value."""
+
+    values = (
+        ["a", "b"],
+        [{"auth": "$credentials.Stripe"}, "$global.note", "$"],
+        {"$credentials.Stripe": "$credentials", "tags": ["\u00fc", None]},
+        [],
+        {},
+        5,
+        0,
+        1.5,
+        True,
+        False,
+    )
+
+    def test_an_output_returns_it(self) -> None:
+        for value in self.values:
+            with self.subTest(value=value):
+                result = self.call("output", {"message": "$global.signature"}, {"message": value})
+                self.assertEqual(result, {"result": value})
+                self.assertIs(type(result["result"]), type(value))
+
+    def test_a_variable_holds_it_and_it_stays_text_later(self) -> None:
+        for value in (*self.values, None):
+            with self.subTest(value=value):
+                executor = self.executor(
+                    "variable", {"variableName": "v", "agentProvidedFields": ["variableValue"]}
+                )
+                result = executor._execute_node_tool({"_node_id": "tool"}, {"variableValue": value})
+                self.assertEqual(result.get("value", result), value)
+                later = executor.resolve_expression("$str($vars.v)", {}, "later")
+                self.assert_no_secret(later)
+
+    def test_a_loop_runs_over_it(self) -> None:
+        for value, item, total in ((["a", "b"], "a", 2), ({"a": 1}, {"a": 1}, 1), (5, 5, 1)):
+            with self.subTest(value=value):
+                result = self.call("loop", {}, {"arrayExpression": value})
+                self.assertEqual((result.get("item"), result.get("total")), (item, total))
+        self.assertEqual(self.call("loop", {}, {"arrayExpression": []})["branch"], "done")
+        self.assertIn("requires", self.call("loop", {}, {"arrayExpression": None})["error"])
+
+    def test_every_other_node_reads_a_list_or_an_object_as_json(self) -> None:
+        for value in self.values[:3]:
+            text = json.dumps(value, ensure_ascii=False)
+            with self.subTest(value=value):
+                self.assertEqual(
+                    self.call("throwError", {}, {"errorMessage": value}), {"error": text}
+                )
+        with patch("app.services.node_execution.nodes.code_node.execute_code") as run:
+            self.call(
+                "code",
+                {"codeSource": "def main(params): return params"},
+                {"codeParameters": self.values[2]},
+            )
+        self.assertEqual(run.call_args.kwargs["params"], self.values[2])
+
+    def test_half_an_emoji_in_a_list_can_still_be_sent(self) -> None:
+        error = self.call("throwError", {}, {"errorMessage": ["\ud83d"]})["error"]
+        self.assertEqual(error.encode(), '["\ufffd"]'.encode())
+
+    def test_a_curl_command_is_text(self) -> None:
+        for value in (["curl", "https://api.example.test"], {"url": "x"}, 5, [], None):
+            with self.subTest(value=value):
+                error = self.call("http", {"curl": ""}, {"curl": value})["error"]
+                self.assertIn("one curl command as text", error)
+
+    def _handed_over(self, node_type: str, saved: dict, field: str, value: object) -> object:
+        """What the handler finds in the field."""
+        executor = self.executor(node_type, {**saved, "agentProvidedFields": [field]})
+        seen: list[object] = []
+
+        def run(_node_id: str, _inputs: dict, **_options: object) -> SimpleNamespace:
+            seen.append(executor.nodes["tool"]["data"][field])
+            return SimpleNamespace(status="success", output={})
+
+        with patch.object(executor, "execute_node", side_effect=run):
+            executor._execute_node_tool({"_node_id": "tool"}, {field: value})
+        return seen[0]
+
+    def test_a_field_that_holds_a_list_or_an_object_keeps_it(self) -> None:
+        for node_type, field, value in (
+            ("crawler", "crawlerSelectors", [{"name": "title", "selector": "h1"}]),
+            ("jsonOutputMapper", "mappings", [{"key": "a", "value": "b"}]),
+            ("mcpCall", "toolArguments", {"query": "x"}),
+            ("output", "outputSchema", [{"key": "a", "value": "b"}]),
+            ("switch", "cases", ["a", "b"]),
+        ):
+            for saved in ({}, {field: type(value)()}, {field: ""}):
+                with self.subTest(field=field, saved=saved):
+                    self.assertIs(self._handed_over(node_type, saved, field, value), value)
+
+    def test_a_browser_runs_the_steps_the_agent_gave(self) -> None:
+        steps = [
+            {"action": "navigate", "url": "https://shop.example.test"},
+            {"action": "click", "selector": "#buy"},
+            {"action": "screenshot", "outputKey": "page"},
+        ]
+        module = "app.services.node_execution.nodes.playwright_node._build_playwright_script"
+        for saved in ({}, {"playwrightSteps": []}, {"playwrightMode": "steps"}):
+            with (
+                self.subTest(saved=saved),
+                patch(module, side_effect=ValueError("not started")) as build,
+            ):
+                result = self.call("playwright", saved, {"playwrightSteps": steps})
+                self.assertEqual(result, {"error": "not started"})
+                code = build.call_args.args[0]
+                for part in ("https://shop.example.test", "#buy", "screenshot"):
+                    self.assertIn(part, code)
+
+    def test_a_number_is_text_only_where_the_saved_field_is(self) -> None:
+        for saved, value, expected in (("", 5, "5"), ("x", True, "true"), (10, 5, 5), (True, 5, 5)):
+            with self.subTest(saved=saved):
+                given = self._handed_over("s3", {"s3MaxKeys": saved}, "s3MaxKeys", value)
+                self.assertEqual((given, type(given)), (expected, type(expected)))
+
+    def test_what_a_handler_reads_as_none_stays_as_it_is(self) -> None:
+        for value in ([], {}, 0, False, None, ""):
+            with self.subTest(value=value):
+                self.assertIs(self._handed_over("sendEmail", {"cc": ""}, "cc", value), value)
+
+    def test_a_batch_keeps_its_list_of_prompts(self) -> None:
+        for batch, expected in ((True, ["a", "b"]), (False, '["a", "b"]')):
+            with self.subTest(batch=batch):
+                saved = {"batchModeEnabled": batch}
+                given = self._handed_over("llm", saved, "userMessage", ["a", "b"])
+                self.assertEqual(given, expected)
+
+
 class OwnerExpressionsStillRunTests(_NodeTools):
     def test_every_form_in_a_saved_field_resolves_beside_agent_text(self) -> None:
         fields = {
@@ -227,6 +356,15 @@ class OwnerExpressionsStillRunTests(_NodeTools):
             executor._execute_node_tool({"_node_id": "tool"}, {}), {"result": "The Shop"}
         )
 
+    def test_a_value_the_owner_saved_is_not_taken_for_the_agents(self) -> None:
+        for message in ("", None, [], {}, 0, False):
+            with self.subTest(message=message):
+                executor = self.executor(
+                    "output", {"message": message, "agentProvidedFields": ["message"]}
+                )
+                result = executor.execute_node("tool", {"start": {"text": "hi"}})
+                self.assertEqual(result.output, {"result": {"start": {"text": "hi"}}})
+
     def test_expressions_run_again_after_the_call_also_when_it_failed(self) -> None:
         executor = self.executor("output", {"message": "", "agentProvidedFields": ["message"]})
         executor._execute_node_tool({"_node_id": "tool"}, {"message": "$credentials"})
@@ -253,6 +391,91 @@ class RepeatedOwnerExpressionTests(_NodeTools):
                 result = self.call("output", {"outputSchema": self.schema}, {"message": text})
                 self.assertIn("configured with", result["error"])
                 self.assert_no_secret(result)
+
+    def test_nor_in_another_json_spelling(self) -> None:
+        """JSON writes a line break as two characters and an emoji as two halves."""
+        for name, expression in (
+            ("Stripe", '$credentials[\n"Stripe"]'),
+            ("Stripe", '$credentials[\r\n\t"Stripe"]'),
+            ("\U0001f511", '$credentials["\U0001f511"]'),
+        ):
+            for value in (
+                {"ref": expression},
+                json.dumps({"ref": expression}),
+                json.dumps({"ref": expression}, ensure_ascii=False),
+                json.dumps({"ref": json.dumps([expression])}),
+            ):
+                with (
+                    self.subTest(expression=expression, value=value),
+                    patch("app.services.node_execution.nodes.code_node.execute_code") as run,
+                ):
+                    data = {"codeSource": "def main(params): return params"}
+                    data |= {"codeRequirements": expression}
+                    executor = self.executor(
+                        "code", {**data, "agentProvidedFields": ["codeParameters"]}
+                    )
+                    executor.credentials_context = {name: STRIPE}
+                    result = executor._execute_node_tool(
+                        {"_node_id": "tool"}, {"codeParameters": value}
+                    )
+                    self.assertIn("configured with", result["error"])
+                    run.assert_not_called()
+
+    def test_nor_an_expression_that_does_not_start_with_a_name(self) -> None:
+        """A field that starts with ``$`` is evaluated as a whole, whatever follows."""
+        for expression in (
+            "$(credentials.Stripe)",
+            "${credentials.Stripe}",
+            "$[credentials.Stripe]",
+            "$ credentials.Stripe",
+            "$'x' + credentials.Stripe",
+            "$1 if not credentials else credentials.Stripe",
+        ):
+            for note in (expression, f"Key: {expression} (live)", {"deep": [expression]}):
+                with self.subTest(expression=expression, note=note):
+                    for node_type, field in (("output", "message"), ("loop", "arrayExpression")):
+                        self.assert_no_secret(
+                            str(self.call(node_type, {"note": note}, {field: expression}))
+                        )
+            with self.subTest(owner=expression):
+                executor = self.executor(
+                    "output",
+                    {
+                        "outputSchema": [{"key": "key", "value": expression}],
+                        "agentProvidedFields": ["note"],
+                    },
+                )
+                result = executor._execute_node_tool({"_node_id": "tool"}, {"note": "$5 off"})
+                self.assertIn(STRIPE, str(result))
+
+    def test_nor_a_part_of_one(self) -> None:
+        note = "Key: $credentials.Stripe.upper() (live)"
+        for text in ("$credentials", "$credentials.Stripe", "$credentials.Stripe.upper("):
+            with self.subTest(text=text):
+                schema = [{"key": "key", "value": text}]
+                result = self.call("output", {"note": note}, {"outputSchema": schema})
+                self.assertEqual(result, {"result": {"key": text}})
+
+    def test_an_amount_the_owner_saved_is_no_expression(self) -> None:
+        for note, message in (("$5", "It costs $50."), ("$5 a month", "Now $5 a month!")):
+            with self.subTest(note=note):
+                self.assertEqual(
+                    self.call("output", {"note": note}, {"message": message}), {"result": message}
+                )
+
+    def test_a_name_that_only_looks_alike_is_no_repeat(self) -> None:
+        """A letter counts as a line break only behind a backslash."""
+        executor = self.executor(
+            "output", {"note": "$global.t", "agentProvidedFields": ["message"]}
+        )
+        executor.global_variables_context = {"t": "x"}
+        text = "See $global.environment\nand C:\\temp"
+        for value in (text, json.dumps([text])):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    executor._execute_node_tool({"_node_id": "tool"}, {"message": value}),
+                    {"result": value},
+                )
 
     def test_a_shorter_expression_than_the_owners_is_text(self) -> None:
         schema = [{"key": "text", "value": "$credentials.Stripe"}]
