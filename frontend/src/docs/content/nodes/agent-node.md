@@ -316,7 +316,7 @@ From the History dialog you can:
 - **AI Fine-tune** — open Skill Builder with that snapshot as the starting point
 - **Revert** — restore only this skill from a past version (other nodes stay as they are)
 
-History follows the same 7-day retention as workflow Edit History. Saving the workflow after skill edits creates new history entries.
+History follows the same 7-day retention as workflow Edit History; a workflow version with a [comment](../reference/edit-history.md#comments) is kept longer. Saving the workflow after skill edits creates new history entries.
 
 The Skills section also includes **AI Build**:
 

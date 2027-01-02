@@ -80,6 +80,7 @@ When it is on, `heym_chat` appears in `tools/list` alongside your workflow tools
 - Explain where workflows fail and why they are slow: the workflows that ran most, failed most and are slowest, and the node types with the most time, errors and calls, over the last 1, 3 or 6 hours, 24 hours, 7 or 30 days, or all time
 - Report what your LLM calls cost and used, with the numbers, time ranges and filters of the [Traces](./traces-tab.md) page (see [Chat › Asking About LLM Spend](./chat-tab.md#asking-about-llm-spend))
 - Report the run history of one workflow: how many times it ran, status counts, when it ran, and on request the inputs, outputs, and per-node errors of a single run
+- Report the [Edit History](../reference/edit-history.md) of one workflow: who changed it, when, how many times, and the comments users wrote on its versions
 - Report what is running right now: how many executions are active, their workflow names, how long each has been running, the node each is currently on, and a link to the live run
 - Read boards, columns, and card details directly with board tools, and create cards on request. See the [Board tab](./board-tab.md).
 - List your dashboards (Heym Work's pages) with the widgets on each, find which dashboard a workflow is on, rename a dashboard, add a new widget to a dashboard and build its workflow, put an existing workflow on a dashboard as a widget, rename or delete a widget, or tidy a dashboard's layout (see [Dashboard › From Chat and MCP](./dashboard-tab.md#from-chat-and-mcp))

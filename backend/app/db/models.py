@@ -540,6 +540,35 @@ class WorkflowVersion(Base):
     created_by: Mapped["User"] = relationship("User")
 
 
+class WorkflowEdit(Base):
+    """Who saved a version of a workflow, and the comment a user wrote on it.
+
+    Row N is the save that produced version N, while ``WorkflowVersion`` N is stored by the
+    save that replaced it. These rows stay as long as the workflow does; the graphs do not.
+    """
+
+    __tablename__ = "workflow_edits"
+    __table_args__ = (
+        Index("ix_workflow_edits_workflow_version", "workflow_id", "version_number", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workflow_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workflows.id", ondelete="CASCADE"), nullable=False
+    )
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Both are NULL for a version whose save was not recorded.
+    edited_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    comment_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    comment_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class Dashboard(Base):
     __tablename__ = "dashboards"
 

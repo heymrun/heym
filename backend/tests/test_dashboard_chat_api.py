@@ -918,7 +918,7 @@ Here is the workflow:
         db = MagicMock()
         max_version_result = MagicMock()
         max_version_result.scalar.return_value = 3
-        db.execute = AsyncMock(side_effect=[max_version_result])
+        db.execute = AsyncMock(return_value=max_version_result)
         db.flush = AsyncMock()
 
         with (
@@ -1138,7 +1138,7 @@ Here is the workflow:
         db = MagicMock()
         max_version_result = MagicMock()
         max_version_result.scalar.return_value = 1
-        db.execute = AsyncMock(side_effect=[max_version_result])
+        db.execute = AsyncMock(return_value=max_version_result)
         db.flush = AsyncMock()
 
         with (
@@ -1797,7 +1797,7 @@ class DashboardChatCredentialChoiceTests(unittest.IsolatedAsyncioTestCase):
         max_version_result = MagicMock()
         max_version_result.scalar.return_value = 1
         db = MagicMock()
-        db.execute = AsyncMock(side_effect=[max_version_result])
+        db.execute = AsyncMock(return_value=max_version_result)
         db.flush = AsyncMock()
 
         with (
@@ -2031,7 +2031,7 @@ class DashboardChatDataTableChoiceTests(unittest.IsolatedAsyncioTestCase):
         max_version_result = MagicMock()
         max_version_result.scalar.return_value = 1
         db = MagicMock()
-        db.execute = AsyncMock(side_effect=[max_version_result])
+        db.execute = AsyncMock(return_value=max_version_result)
         db.flush = AsyncMock()
 
         with (

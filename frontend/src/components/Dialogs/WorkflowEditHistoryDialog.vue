@@ -4,10 +4,8 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronRight,
-  Clock,
   Edit,
   Eye,
-  GitBranch,
   Loader2,
   Minus,
   Plus,
@@ -19,12 +17,14 @@ import axios from "axios";
 
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
-import { cn } from "@/lib/utils";
 import { workflowApi } from "@/services/api";
 import { useWorkflowStore } from "@/stores/workflow";
+import WorkflowEditCommentDetail from "@/components/Dialogs/WorkflowEditCommentDetail.vue";
+import WorkflowEditHistoryList from "@/components/Dialogs/WorkflowEditHistoryList.vue";
 import WorkflowVersionPreviewDialog from "@/components/Dialogs/WorkflowVersionPreviewDialog.vue";
 import type {
   NodeChange,
+  WorkflowEdit,
   WorkflowVersion,
   WorkflowVersionDiff,
 } from "@/types/workflow";
@@ -34,18 +34,6 @@ interface Props {
   workflowId: string;
 }
 
-interface VersionSnapshot {
-  nodes: WorkflowVersion["nodes"];
-  edges: WorkflowVersion["edges"];
-  auth_type: WorkflowVersion["auth_type"];
-  auth_header_key: WorkflowVersion["auth_header_key"];
-  auth_header_value: WorkflowVersion["auth_header_value"];
-  webhook_body_mode: WorkflowVersion["webhook_body_mode"];
-  cache_ttl_seconds: WorkflowVersion["cache_ttl_seconds"];
-  rate_limit_requests: WorkflowVersion["rate_limit_requests"];
-  rate_limit_window_seconds: WorkflowVersion["rate_limit_window_seconds"];
-}
-
 const props = defineProps<Props>();
 const emit = defineEmits<{
   (e: "close"): void;
@@ -53,10 +41,12 @@ const emit = defineEmits<{
 }>();
 
 const workflowStore = useWorkflowStore();
-const versions = ref<WorkflowVersion[]>([]);
-const versionsWithChanges = ref<WorkflowVersion[]>([]);
+const edits = ref<WorkflowEdit[]>([]);
+const totalEdits = ref(0);
+const hasMore = ref(false);
 const loading = ref(false);
-const selectedVersionId = ref<string | null>(null);
+const loadingMore = ref(false);
+const selectedNumber = ref<number | null>(null);
 const diff = ref<WorkflowVersionDiff | null>(null);
 const loadingDiff = ref(false);
 const expandedChanges = ref<Set<string>>(new Set());
@@ -64,17 +54,33 @@ const reverting = ref(false);
 const clearing = ref(false);
 const error = ref("");
 const previewOpen = ref(false);
+const loadingPreview = ref(false);
 const previewVersion = ref<WorkflowVersion | null>(null);
 const previewSelectedNode = ref<Record<string, unknown> | null>(null);
 
-function openPreview(version: WorkflowVersion): void {
-  previewVersion.value = version;
-  previewSelectedNode.value = null;
-  previewOpen.value = true;
+async function openPreview(versionId: string): Promise<void> {
+  loadingPreview.value = true;
+  error.value = "";
+  try {
+    previewVersion.value = await workflowApi.getVersion(props.workflowId, versionId);
+    previewSelectedNode.value = null;
+    previewOpen.value = true;
+  } catch (err: unknown) {
+    error.value = errorText(err, "Failed to load version");
+  } finally {
+    loadingPreview.value = false;
+  }
+}
+
+function errorText(err: unknown, fallback: string): string {
+  const detail: unknown = axios.isAxiosError(err) ? err.response?.data?.detail : null;
+  return typeof detail === "string" ? detail : fallback;
 }
 
 function handleDialogEscape(event: KeyboardEvent): void {
   if (event.key !== "Escape" || !props.open) return;
+  // Escape in a comment field leaves the field, not the dialog.
+  if (event.target instanceof Element && event.target.closest("[data-edit-history-comment]")) return;
   event.stopImmediatePropagation();
   event.preventDefault();
   if (previewOpen.value && previewSelectedNode.value) {
@@ -104,168 +110,109 @@ watch(
 onUnmounted(() => {
   delete document.body.dataset.heymOverlayEscapeTrap;
 });
-const checkingChanges = ref(false);
 
-const allVersions = computed(() => {
-  const current = workflowStore.currentWorkflow;
-  if (!current) return versionsWithChanges.value;
-
-  const currentVersion: WorkflowVersion = {
-    id: "current",
-    workflow_id: current.id,
-    version_number: (versions.value[0]?.version_number || 0) + 1,
-    name: current.name,
-    description: current.description,
-    nodes: current.nodes,
-    edges: current.edges,
-    auth_type: current.auth_type,
-    auth_header_key: current.auth_header_key,
-    auth_header_value: current.auth_header_value,
-    auth_header_value_set: current.auth_header_value_set,
-    webhook_body_mode: current.webhook_body_mode,
-    cache_ttl_seconds: current.cache_ttl_seconds,
-    rate_limit_requests: current.rate_limit_requests,
-    rate_limit_window_seconds: current.rate_limit_window_seconds,
-    created_by_id: current.owner_id,
-    created_at: current.updated_at,
-  };
-
-  return [currentVersion, ...versionsWithChanges.value];
-});
-
-function _areVersionsIdentical(v1: VersionSnapshot, v2: VersionSnapshot): boolean {
-  return (
-    JSON.stringify(v1.nodes) === JSON.stringify(v2.nodes) &&
-    JSON.stringify(v1.edges) === JSON.stringify(v2.edges) &&
-    v1.auth_type === v2.auth_type &&
-    v1.auth_header_key === v2.auth_header_key &&
-    v1.auth_header_value === v2.auth_header_value &&
-    v1.webhook_body_mode === v2.webhook_body_mode &&
-    v1.cache_ttl_seconds === v2.cache_ttl_seconds &&
-    v1.rate_limit_requests === v2.rate_limit_requests &&
-    v1.rate_limit_window_seconds === v2.rate_limit_window_seconds
-  );
-}
-
-function getCurrentVersionSnapshot(): VersionSnapshot | null {
-  const current = workflowStore.currentWorkflow;
-  if (!current) return null;
-
-  return {
-    nodes: current.nodes,
-    edges: current.edges,
-    auth_type: current.auth_type,
-    auth_header_key: current.auth_header_key,
-    auth_header_value: current.auth_header_value,
-    webhook_body_mode: current.webhook_body_mode,
-    cache_ttl_seconds: current.cache_ttl_seconds,
-    rate_limit_requests: current.rate_limit_requests,
-    rate_limit_window_seconds: current.rate_limit_window_seconds,
-  };
-}
-
-const selectedVersion = computed<WorkflowVersion | null>(() => {
-  if (!selectedVersionId.value) return allVersions.value[0] || null;
-  if (selectedVersionId.value === "current") return allVersions.value[0] || null;
-  return allVersions.value.find((v) => v.id === selectedVersionId.value) || null;
-});
-
-const isCurrentVersion = computed(() => selectedVersionId.value === "current");
+const selectedEdit = computed<WorkflowEdit | null>(
+  () => edits.value.find((edit) => edit.version_number === selectedNumber.value) ?? null,
+);
+const hasDifferences = computed(
+  () =>
+    !!diff.value &&
+    diff.value.node_changes.length + diff.value.edge_changes.length + diff.value.config_changes.length > 0,
+);
 
 watch(
   () => props.open,
   async (open) => {
     if (open) {
-      await loadVersions();
-      selectedVersionId.value = "current";
-      await loadDiff("current");
+      await loadEdits();
     } else {
-      versions.value = [];
-      versionsWithChanges.value = [];
-      selectedVersionId.value = null;
+      edits.value = [];
+      totalEdits.value = 0;
+      hasMore.value = false;
+      selectedNumber.value = null;
       diff.value = null;
       error.value = "";
       expandedChanges.value = new Set();
     }
-  }
+  },
 );
 
-watch(selectedVersionId, async (versionId) => {
-  if (versionId) {
-    await loadDiff(versionId);
+watch(selectedEdit, async (edit, previous) => {
+  // A saved comment replaces the entry without choosing another version.
+  if (edit?.version_number !== previous?.version_number) {
+    await loadDiff(edit);
   }
 });
 
-async function loadVersions(): Promise<void> {
+async function loadEdits(): Promise<void> {
   loading.value = true;
   error.value = "";
   try {
-    versions.value = await workflowApi.getVersions(props.workflowId);
-
-    checkingChanges.value = true;
-    const currentVersion = getCurrentVersionSnapshot();
-    const filteredVersions: WorkflowVersion[] = [];
-
-    for (let i = 0; i < versions.value.length; i++) {
-      const version = versions.value[i];
-
-      if (currentVersion && _areVersionsIdentical(version, currentVersion)) {
-        continue;
-      }
-
-      if (i > 0) {
-        const prevVersion = versions.value[i - 1];
-        if (_areVersionsIdentical(version, prevVersion)) {
-          continue;
-        }
-      }
-
-      filteredVersions.push(version);
-    }
-
-    versionsWithChanges.value = filteredVersions;
+    const history = await workflowApi.getEditHistory(props.workflowId);
+    edits.value = history.items;
+    totalEdits.value = history.total_edits;
+    hasMore.value = history.has_more;
+    selectedNumber.value = history.items[0]?.version_number ?? null;
   } catch (err: unknown) {
-    if (axios.isAxiosError(err)) {
-      error.value = err.response?.data?.detail || "Failed to load versions";
-    } else {
-      error.value = "Failed to load versions";
-    }
-    versionsWithChanges.value = versions.value;
+    error.value = errorText(err, "Failed to load versions");
   } finally {
     loading.value = false;
-    checkingChanges.value = false;
   }
 }
 
-async function loadDiff(versionId: string): Promise<void> {
+async function loadMore(): Promise<void> {
+  loadingMore.value = true;
+  error.value = "";
+  try {
+    const history = await workflowApi.getEditHistory(props.workflowId, edits.value.length);
+    // A save since the first page moves every row down by one.
+    const known = new Set(edits.value.map((edit) => edit.version_number));
+    edits.value = [
+      ...edits.value,
+      ...history.items.filter((edit) => !known.has(edit.version_number)),
+    ];
+    hasMore.value = history.has_more;
+  } catch (err: unknown) {
+    error.value = errorText(err, "Failed to load versions");
+  } finally {
+    loadingMore.value = false;
+  }
+}
+
+async function saveComment(versionNumber: number, comment: string): Promise<boolean> {
+  error.value = "";
+  try {
+    const saved = await workflowApi.saveEditComment(props.workflowId, versionNumber, comment);
+    edits.value = edits.value.map((edit) =>
+      edit.version_number === versionNumber ? saved : edit,
+    );
+    return true;
+  } catch (err: unknown) {
+    error.value = errorText(err, "Failed to save the comment");
+    return false;
+  }
+}
+
+async function loadDiff(edit: WorkflowEdit | null): Promise<void> {
+  diff.value = null;
+  loadingDiff.value = false;
+  if (!edit?.version_id) return;
   loadingDiff.value = true;
   try {
-    if (versionId === "current") {
-      diff.value = null;
-    } else {
-      diff.value = await workflowApi.getVersionDiff(props.workflowId, versionId);
-    }
+    const loaded = await workflowApi.getVersionDiff(props.workflowId, edit.version_id);
+    // Another version may have been chosen while this one loaded.
+    if (selectedNumber.value === edit.version_number) diff.value = loaded;
   } catch (err: unknown) {
-    if (axios.isAxiosError(err)) {
-      error.value = err.response?.data?.detail || "Failed to load diff";
-    } else {
-      error.value = "Failed to load diff";
-    }
+    error.value = errorText(err, "Failed to load diff");
   } finally {
-    loadingDiff.value = false;
+    if (selectedNumber.value === edit.version_number) loadingDiff.value = false;
   }
 }
 
-function formatTime(value: string): string {
-  return new Date(value).toLocaleString();
-}
-
-function formatVersionIndex(index: number): string {
-  return String(index + 1).padStart(2, "0");
-}
-
-function selectVersion(versionId: string): void {
-  selectedVersionId.value = versionId;
+function selectVersion(versionNumber: number): void {
+  // A click into the comment field of the chosen version must not fold its changes.
+  if (versionNumber === selectedNumber.value) return;
+  selectedNumber.value = versionNumber;
   expandedChanges.value = new Set();
 }
 
@@ -372,40 +319,28 @@ function filterChanges(changes: Array<{ field: string; old_value: unknown; new_v
 }
 
 async function revertToVersion(): Promise<void> {
-  if (!selectedVersion.value || isCurrentVersion.value) return;
-  if (!confirm(`Are you sure you want to revert to version ${selectedVersion.value.version_number}? This will replace the current workflow with this version.`)) {
+  const edit = selectedEdit.value;
+  if (!edit?.version_id) return;
+  if (!confirm(`Are you sure you want to revert to version ${edit.version_number}? This will replace the current workflow with this version.`)) {
     return;
   }
 
   reverting.value = true;
   error.value = "";
   try {
-    await workflowApi.revertToVersion(props.workflowId, selectedVersion.value.id);
+    await workflowApi.revertToVersion(props.workflowId, edit.version_id);
     await workflowStore.loadWorkflow(props.workflowId);
-    await loadVersions();
-    selectedVersionId.value = "current";
-    await loadDiff("current");
     emit("reverted");
     window.location.reload();
   } catch (err: unknown) {
-    if (axios.isAxiosError(err)) {
-      error.value = err.response?.data?.detail || "Failed to revert workflow";
-    } else {
-      error.value = "Failed to revert workflow";
-    }
+    error.value = errorText(err, "Failed to revert workflow");
   } finally {
     reverting.value = false;
   }
 }
 
-async function refreshVersionHistory(): Promise<void> {
-  await loadVersions();
-  selectedVersionId.value = "current";
-  await loadDiff("current");
-}
-
 async function clearVersionHistory(): Promise<void> {
-  if (!confirm("Are you sure you want to clear all version history? This action cannot be undone.")) {
+  if (!confirm("Are you sure you want to clear all past versions and their comments? The number of edits stays. This action cannot be undone.")) {
     return;
   }
 
@@ -413,15 +348,9 @@ async function clearVersionHistory(): Promise<void> {
   error.value = "";
   try {
     await workflowApi.clearVersions(props.workflowId);
-    await loadVersions();
-    selectedVersionId.value = "current";
-    await loadDiff("current");
+    await loadEdits();
   } catch (err: unknown) {
-    if (axios.isAxiosError(err)) {
-      error.value = err.response?.data?.detail || "Failed to clear version history";
-    } else {
-      error.value = "Failed to clear version history";
-    }
+    error.value = errorText(err, "Failed to clear version history");
   } finally {
     clearing.value = false;
   }
@@ -442,7 +371,7 @@ async function clearVersionHistory(): Promise<void> {
         variant="ghost"
         size="icon"
         :disabled="loading"
-        @click="refreshVersionHistory"
+        @click="loadEdits"
       >
         <RefreshCw
           class="w-4 h-4"
@@ -450,10 +379,12 @@ async function clearVersionHistory(): Promise<void> {
         />
       </Button>
       <Button
-        v-if="versionsWithChanges.length > 0"
+        v-if="edits.length > 1"
         variant="ghost"
         size="icon"
         class="text-destructive hover:text-destructive"
+        aria-label="Clear history"
+        title="Clear history"
         :loading="clearing"
         :disabled="clearing"
         @click="clearVersionHistory"
@@ -478,100 +409,40 @@ async function clearVersionHistory(): Promise<void> {
       </div>
 
       <div
-        v-else-if="checkingChanges"
-        class="flex items-center justify-center py-12"
-      >
-        <Loader2 class="w-5 h-5 animate-spin text-muted-foreground mr-2" />
-        <span class="text-sm text-muted-foreground">Checking for changes...</span>
-      </div>
-
-      <div
-        v-else-if="versions.length === 0"
-        class="text-center py-12 text-muted-foreground"
-      >
-        <GitBranch class="w-12 h-12 mx-auto mb-4 opacity-50" />
-        <p class="text-sm">
-          No edit history yet
-        </p>
-        <p class="text-xs mt-1">
-          Versions will be created when you save changes to your workflow
-        </p>
-      </div>
-
-      <div
-        v-else
+        v-else-if="edits.length > 0"
         class="grid grid-cols-1 lg:grid-cols-2 gap-6"
       >
-        <div class="space-y-4">
-          <div class="flex items-center justify-between">
-            <h3 class="text-sm font-semibold">
-              Versions
-            </h3>
-            <span class="text-xs text-muted-foreground">{{ allVersions.length }} version(s)</span>
-          </div>
+        <WorkflowEditHistoryList
+          :edits="edits"
+          :total-edits="totalEdits"
+          :selected-version="selectedNumber"
+          :last-saved-at="workflowStore.currentWorkflow?.updated_at ?? null"
+          :can-comment="!workflowStore.isReadOnly"
+          :has-more="hasMore"
+          :loading-more="loadingMore"
+          :save-comment="saveComment"
+          @select="selectVersion"
+          @load-more="loadMore"
+        />
 
-          <div class="space-y-2 max-h-[600px] overflow-y-auto pr-2">
-            <button
-              v-for="(version, versionIndex) in allVersions"
-              :key="version.id"
-              class="w-full text-left p-3 rounded-lg border transition-all duration-200 hover:border-primary/40 hover:bg-primary/5"
-              :class="cn(
-                selectedVersion?.id === version.id && 'border-primary/60 bg-primary/10 shadow-sm',
-                version.id === 'current' && 'border-emerald-500/30 bg-emerald-500/5'
-              )"
-              @click="selectVersion(version.id)"
-            >
-              <div class="flex items-start gap-3">
-                <div class="w-8 shrink-0 rounded-md border bg-muted/30 px-1.5 py-1 text-center text-[11px] font-semibold leading-none text-muted-foreground">
-                  {{ formatVersionIndex(versionIndex) }}
-                </div>
-                <div class="flex-1 min-w-0">
-                  <div class="flex items-center gap-2 mb-1">
-                    <GitBranch class="w-4 h-4 text-muted-foreground shrink-0" />
-                    <span class="text-sm font-semibold">
-                      {{ version.id === 'current' ? 'Current' : `Version ${version.version_number}` }}
-                    </span>
-                    <span
-                      v-if="version.id === 'current'"
-                      class="text-xs px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-medium"
-                    >
-                      Latest
-                    </span>
-                  </div>
-                  <div class="flex items-center gap-2 text-xs text-muted-foreground mb-2">
-                    <Clock class="w-3 h-3" />
-                    <span>{{ formatTime(version.created_at) }}</span>
-                  </div>
-                  <p
-                    v-if="version.name"
-                    class="text-xs text-muted-foreground truncate"
-                  >
-                    {{ version.name }}
-                  </p>
-                </div>
-                <div
-                  v-if="selectedVersion?.id === version.id"
-                  class="w-2 h-2 rounded-full bg-primary shrink-0 mt-1"
-                />
-              </div>
-            </button>
-          </div>
-        </div>
+        <div class="min-w-0 space-y-4">
+          <WorkflowEditCommentDetail :edit="selectedEdit" />
 
-        <div class="space-y-4">
           <div class="flex items-center justify-between">
             <h3 class="text-sm font-semibold">
               Changes
             </h3>
             <div
-              v-if="selectedVersion && !isCurrentVersion"
+              v-if="selectedEdit?.version_id"
               class="flex items-center gap-2"
             >
               <Button
                 variant="outline"
                 size="sm"
                 class="gap-2"
-                @click="openPreview(selectedVersion!)"
+                :loading="loadingPreview"
+                :disabled="loadingPreview"
+                @click="openPreview(selectedEdit.version_id)"
               >
                 <Eye class="w-4 h-4" />
                 Preview
@@ -598,11 +469,17 @@ async function clearVersionHistory(): Promise<void> {
           </div>
 
           <div
-            v-else-if="!diff || isCurrentVersion"
+            v-else-if="!hasDifferences"
             class="text-center py-12 text-muted-foreground text-sm"
           >
-            <p v-if="isCurrentVersion">
+            <p v-if="selectedEdit?.is_current">
               This is the current version
+            </p>
+            <p v-else-if="selectedEdit && !selectedEdit.version_id">
+              The content of this version is no longer stored. Versions without a comment are deleted after 7 days.
+            </p>
+            <p v-else-if="diff">
+              This version is the same as the current one
             </p>
             <p v-else>
               Select a version to view changes
@@ -610,7 +487,7 @@ async function clearVersionHistory(): Promise<void> {
           </div>
 
           <div
-            v-else
+            v-else-if="diff"
             class="space-y-3 max-h-[600px] overflow-y-auto pr-2"
           >
             <div

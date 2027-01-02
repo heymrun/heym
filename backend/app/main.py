@@ -87,6 +87,7 @@ from app.api import (
     voice,
     work_channel,
     work_integration_admin,
+    workflow_edits,
     workflows,
 )
 from app.api.deps import get_client_ip
@@ -406,6 +407,7 @@ app.include_router(
 )
 app.include_router(admin_users.router, prefix="/api/admin/users", tags=["User Admin"])
 app.include_router(workflows.router, prefix="/api/workflows", tags=["Workflows"])
+app.include_router(workflow_edits.router, prefix="/api/workflows", tags=["Edit History"])
 app.include_router(collab.router, prefix="/api/workflows", tags=["Canvas Collaboration"])
 app.include_router(agent_memory.router, prefix="/api/workflows", tags=["Agent Memory"])
 app.include_router(playwright.router, prefix="/api/playwright", tags=["Playwright"])
