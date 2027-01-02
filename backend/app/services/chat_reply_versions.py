@@ -41,6 +41,7 @@ READ_ONLY_CHAT_TOOLS = frozenset(
         "get_llm_usage",
         "get_recent_executions",
         "get_workflow_run_history",
+        "get_workflow_edit_history",
         "get_active_executions",
         "search_documentation",
         "get_global_variables",

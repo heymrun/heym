@@ -1644,6 +1644,33 @@ export interface WorkflowVersion {
   created_at: string;
 }
 
+export interface WorkflowEditPerson {
+  id: string;
+  name: string;
+}
+
+/** One version in Edit History, without its graph. */
+export interface WorkflowEdit {
+  version_number: number;
+  /** Set while the version's graph is stored, so it can be compared, previewed and restored. */
+  version_id: string | null;
+  is_current: boolean;
+  /** Null when the save behind this version was not recorded. */
+  edited_by: WorkflowEditPerson | null;
+  edited_at: string | null;
+  comment: string | null;
+  comment_by: WorkflowEditPerson | null;
+  comment_at: string | null;
+}
+
+export interface WorkflowEditHistory {
+  total_edits: number;
+  current_version: number;
+  has_unrecorded_edits: boolean;
+  has_more: boolean;
+  items: WorkflowEdit[];
+}
+
 export interface VersionChange {
   type: string;
   field: string;

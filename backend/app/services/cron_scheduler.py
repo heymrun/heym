@@ -15,7 +15,7 @@ from app.api.workflows import (
     get_credentials_context,
 )
 from app.config import settings
-from app.db.models import ExecutionHistory, PortalSession, Workflow, WorkflowVersion
+from app.db.models import ExecutionHistory, PortalSession, Workflow
 from app.db.session import async_session_maker
 from app.services import workflow_concurrency
 from app.services.alerts.cleanup import cleanup_old_alert_events
@@ -44,6 +44,7 @@ from app.services.node_analytics_rollup import roll_up_node_analytics
 from app.services.review_deadlines import run_review_deadlines
 from app.services.schedule_events import skips_repeated_wall_time
 from app.services.timezone_utils import get_configured_timezone
+from app.services.workflow_edits import delete_expired_versions
 from app.services.workflow_executor import (
     WorkflowCancelledError,
     WorkflowTimeoutError,
@@ -632,18 +633,10 @@ class CronScheduler:
             from datetime import timedelta
 
             cutoff_date = datetime.now(timezone.utc) - timedelta(days=7)
-            result = await db.execute(
-                select(WorkflowVersion).where(WorkflowVersion.created_at < cutoff_date)
-            )
-            old_versions = result.scalars().all()
-
-            deleted_count = 0
-            for version in old_versions:
-                await db.delete(version)
-                deleted_count += 1
+            deleted_count = await delete_expired_versions(db, cutoff_date)
+            await db.commit()
 
             if deleted_count > 0:
-                await db.commit()
                 logger.info(
                     "Workflow version cleanup completed: %d old versions deleted (older than 7 days)",
                     deleted_count,

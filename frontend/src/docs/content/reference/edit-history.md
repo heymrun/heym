@@ -10,12 +10,38 @@ Edit History tracks saved versions of a workflow. Use it to view changes over ti
 
 ## Versions
 
-A new version is created each time you **Save** the workflow. The list shows:
+A new version is created each time you **Save** the workflow. The list shows, newest first:
 
-- **Current** – The latest saved state (what you see on the canvas)
-- **Version N** – Past saves with timestamps
+- **Current** – The latest saved state
+- **Version N** – Past saves
 
-Versions with no changes compared to the previous one are hidden.
+Each version names the person who saved it and the time of that save. The header shows how many times the workflow was edited. That number only goes up: it also counts edits whose content is no longer stored.
+
+Edits made from [Chat](../tabs/chat-tab.md), over [MCP](../tabs/mcp-tab.md) or with a dashboard widget's **Fine-tune with AI** are listed like any other, under the name of the user who asked for them. When several people [edit the canvas together](./canvas-collaboration.md), the version carries the name of the person who pressed **Save**.
+
+**Editor not recorded** marks a version that was saved before Heym kept this information.
+
+## Comments
+
+Write a comment to remember what a version changed and why. Comments are optional.
+
+1. Click **Add a comment** under a version. **Current** takes one too, and it stays with that version after the next save.
+2. Write up to 2,000 characters and click **Save**.
+
+Click the pencil to change a comment. Save it empty to remove it.
+
+- Everyone with **Write** access can add and change comments. With **Read** access you can only read them.
+- Only people write comments, in this dialog. Chat and MCP never add one.
+
+## How Long Versions Are Kept
+
+| | Kept |
+|---|---|
+| Who saved, when, and the comment | As long as the workflow exists |
+| Content of a version with a comment | As long as it has the comment |
+| Content of a version without a comment | 7 days after the next save |
+
+A version marked **Content no longer stored** stays in the list, but it cannot be compared, previewed or restored.
 
 ## Diff View
 
@@ -48,11 +74,15 @@ Reverting is a save: the state it replaces is kept as the newest version, so you
 
 ## Clear History
 
-Click the trash icon in the dialog header to remove all version history. This action cannot be undone. The current workflow remains; only past versions are deleted.
+Click the trash icon in the dialog header to remove all past versions with their comments. Only the workflow's owner can do this, and it cannot be undone. The current workflow and its comment remain, and the number of edits goes on from where it was.
+
+## Ask in Chat
+
+Ask [Chat](../tabs/chat-tab.md), or `heym_chat` [over MCP](../tabs/mcp-tab.md), "who changed the invoice workflow last?" or "how many times was it edited?". The answer names the person and the date, quotes the comment and gives the number of edits. It works for every workflow you can open.
 
 ## When Versions Are Created
 
-Versions are created only when you **Save** (Ctrl/Cmd+S or the Save button). Unsaved changes are not stored in Edit History until you save.
+Versions are created only when you **Save** (Ctrl/Cmd+S or the Save button). Unsaved changes are not stored in Edit History until you save. Changing only the name or the description does not create a version.
 
 Agent skill edits are included in these snapshots. To browse or restore a single skill without reverting the entire workflow, use the **History** button on that skill card in the Agent node properties panel. See [Agent Node](../nodes/agent-node.md#skill-history).
 

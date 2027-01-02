@@ -130,6 +130,8 @@ class WorkflowUpdateWebSocketSyncTests(unittest.IsolatedAsyncioTestCase):
         db.execute = AsyncMock(
             side_effect=[
                 SimpleNamespace(scalar_one_or_none=lambda: widget),
+                # The newest stored version and the newest recorded edit.
+                SimpleNamespace(scalar=lambda: 0),
                 SimpleNamespace(scalar=lambda: 0),
                 # The canvas room's ``saved`` notification, queued before commit.
                 SimpleNamespace(),

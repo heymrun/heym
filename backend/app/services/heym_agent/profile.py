@@ -24,7 +24,9 @@ AGENT_CAPABILITIES = (
     "history of one "
     "workflow (how many times it ran, statuses, when, and the details of a single run), and "
     "which executions are running right now (with elapsed time, current node, and a link to "
-    "each live run); read and resolve human-in-the-loop reviews; manage kanban boards and "
+    "each live run); report the edit history of a "
+    "workflow (who changed it, when, how many times, and the comments users wrote on its "
+    "versions); read and resolve human-in-the-loop reviews; manage kanban boards and "
     "their columns; create, edit, assign, prioritize, schedule, move, reorder, comment on "
     "and delete tasks, and find them by assignee, column, priority, due date, label or "
     "review state; "
@@ -126,13 +128,14 @@ AGENT_SKILLS: tuple[AgentSkillInfo, ...] = (
         "observability",
         "Runs and analytics",
         "Report analytics, where workflows fail and why they are slow (by workflow and node "
-        "type), LLM calls, tokens and USD spend, recent executions, a workflow's run history "
-        "and the runs in progress.",
+        "type), LLM calls, tokens and USD spend, recent executions, a workflow's run history, "
+        "who edited a workflow and when, and the runs in progress.",
         ("analytics", "executions", "observability", "cost"),
         (
             "How many times did the lead scorer fail this week?",
             "How much did our LLM calls cost in the last 24 hours, by model?",
             "Why are my workflows slow today?",
+            "Who changed the invoice workflow last, and what did they write about it?",
         ),
     ),
     AgentSkillInfo(

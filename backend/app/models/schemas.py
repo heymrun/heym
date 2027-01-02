@@ -463,6 +463,40 @@ class RevertVersionRequest(BaseModel):
     confirm: bool = True
 
 
+class WorkflowEditPerson(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class WorkflowEditResponse(BaseModel):
+    """One version of a workflow in Edit History, without its graph."""
+
+    version_number: int
+    # Set while the version's graph is stored, so it can be compared, previewed and restored.
+    version_id: uuid.UUID | None = None
+    is_current: bool = False
+    # None when the save behind this version was not recorded.
+    edited_by: WorkflowEditPerson | None = None
+    edited_at: datetime | None = None
+    comment: str | None = None
+    comment_by: WorkflowEditPerson | None = None
+    comment_at: datetime | None = None
+
+
+class WorkflowEditHistoryResponse(BaseModel):
+    total_edits: int
+    current_version: int
+    has_unrecorded_edits: bool = False
+    has_more: bool = False
+    items: list[WorkflowEditResponse] = []
+
+
+class WorkflowEditCommentUpdate(BaseModel):
+    """A blank comment removes the one that is there."""
+
+    comment: str | None = Field(None, max_length=2000)
+
+
 class InputFieldSchema(BaseModel):
     key: str
     default_value: str | None = Field(None, serialization_alias="defaultValue")

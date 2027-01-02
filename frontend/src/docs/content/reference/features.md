@@ -662,7 +662,7 @@ After a live run — or after **Bring to Canvas** — a dismissible **Execution 
 
 ### [Edit History](./edit-history.md)
 
-Edit History tracks saved versions of a workflow (each Save creates a version). View the list, open a version to see a diff against the current workflow ([nodes](./workflow-structure.md), edges, config), and Revert to restore a past version. Unlike [Execution History](./execution-history.md), Edit History tracks structure changes, not runs.
+Edit History tracks saved versions of a workflow (each Save creates a version). The list names who saved each version and when, shows how many times the workflow was edited, and takes an optional comment on every version. Open a version to see a diff against the current workflow ([nodes](./workflow-structure.md), edges, config), and Revert to restore a past version. Unlike [Execution History](./execution-history.md), Edit History tracks structure changes, not runs. [Chat](../tabs/chat-tab.md) and `heym_chat` over [MCP](../tabs/mcp-tab.md) answer who changed a workflow last, what they wrote and how often it was edited.
 
 See also [Execution History](./execution-history.md), [Workflow Structure](./workflow-structure.md), and [Canvas Features](./canvas-features.md).
 

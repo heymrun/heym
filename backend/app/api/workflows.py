@@ -183,6 +183,7 @@ from app.services.workflow_access import (
     user_has_workflow_access,
     workflow_access_clause,
 )
+from app.services.workflow_edits import clear_past_versions
 from app.services.workflow_executor import (
     ExecutionResult,
     WorkflowCancelledError,
@@ -2859,14 +2860,7 @@ async def clear_workflow_versions(
             detail="Only the owner can clear version history",
         )
 
-    result = await db.execute(
-        select(WorkflowVersion).where(WorkflowVersion.workflow_id == workflow_id)
-    )
-    versions = result.scalars().all()
-
-    for version in versions:
-        await db.delete(version)
-
+    await clear_past_versions(db, workflow_id)
     await db.commit()
 
 

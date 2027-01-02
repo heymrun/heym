@@ -23,6 +23,7 @@ from app.api.ai_assistant import (
     _build_workflow_full_dsl,
 )
 from app.api.workflows import update_workflow
+from app.db.models import WorkflowVersion
 from app.models.dashboard_schemas import (
     MarkdownTaskToggleRequest,
     MarkdownTaskUpdateRequest,
@@ -431,7 +432,8 @@ class RecordDataSaveTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(workflow.nodes[0]["data"]["recordData"], self.STORED)
         self.assertEqual(workflow.nodes[0]["data"]["title"], "Calls")
-        add.assert_called_once()
+        stored = [call.args[0] for call in add.call_args_list]
+        self.assertEqual([type(row) for row in stored].count(WorkflowVersion), 1)
 
     async def test_a_canvas_save_cannot_write_its_own_value(self) -> None:
         workflow, add = await self._canvas_save(

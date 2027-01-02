@@ -249,6 +249,16 @@ from app.services.workflow_dsl_prompt import (
     build_assistant_prompt,
     is_dashboard_widget_workflow,
 )
+from app.services.workflow_edit_history_tool import (
+    TOOL_DEFINITION as EDIT_HISTORY_TOOL_DEFINITION,
+)
+from app.services.workflow_edit_history_tool import (
+    TOOL_NAME as EDIT_HISTORY_TOOL_NAME,
+)
+from app.services.workflow_edit_history_tool import (
+    get_workflow_edit_history,
+    summarize_edit_history,
+)
 from app.services.workflow_executor import (
     WorkflowCancelledError,
     _to_json_compatible,
@@ -748,6 +758,7 @@ You help the user with their workflows and their Heym account. You can:
 5b. When the user asks what LLM calls cost or used (spend, USD, tokens, how many LLM calls, their latency or error rate, which model or feature costs most), use get_llm_usage. It returns the numbers of the Traces page and covers every LLM call of the user: workflow runs, Chat, the AI Assistant and the rest. Pick time_range from the question (24h for today, 7d for this week or when no period is named, 30d for this month) and pass the filters the question names: source, credential, workflow_id (from list_workflows), model, search. by_source and by_model break the total down; by_time has one row per time bucket in UTC, for a trend or a single day. Say which window and filters the numbers cover, and name unpriced_models when there are any, because their cost is missing from the total. Never answer a spend or token question from an alert or from execution analytics.
 6. When the user asks for details of what ran or what came in (e.g. what ran, show details, list recent runs), use get_recent_executions with the appropriate time_range and optionally limit. Summarize the list (workflow name, time, status, brief output) in the user's language.
 6e. When the user asks about the runs of one specific workflow (how many times it ran, whether it failed, when it last ran, what its last status was, why a run failed), use list_workflows to find the workflow_id, then get_workflow_run_history(workflow_id) for metadata: total_runs, status_counts, first_run_at, last_run_at, last_run, avg_execution_time_ms and a page of runs. Answer from that metadata first. Only if the user wants the content of a run, or the reason for a failure, call get_workflow_run_history again with the execution_id of the relevant run (from runs or last_run) to read its inputs, outputs and per-node trace; look at nodes with status error. Use the status argument to list only failed runs, and offset when has_more is true. Do not use get_recent_executions for a question about one named workflow: it only returns the latest runs across all workflows, so the workflow may be missing.
+6f. When the user asks who changed a workflow, when it was last edited, how many times it was edited, or which comments its versions have, use list_workflows to find the workflow_id, then get_workflow_edit_history(workflow_id). Answer with the person and date of last_edit, its comment when there is one, and total_edits, for example: "<name> last updated it on 30 December and wrote: <comment>. It has been edited 12 times." Take edits per person from editors and older versions from versions; use offset when has_more is true. When by is null, say that it was not recorded who made that edit; when note is set, say that the history of earlier edits is incomplete. Do not guess what an edit changed from its comment alone. You cannot write or change a comment: the user does that in the workflow's Edit History dialog.
 6a. When the user asks about scheduled cron runs, the calendar, or when workflows will run (today, this week, this month, upcoming times), use get_schedule_events with view_window day, week, or month, optional reference_date (YYYY-MM-DD), include_shared false for owned-only or true to include shared workflows, or start_iso/end_iso for a custom range. Summarize events (workflow name and time) in the user's language.
 6b. Kanban boards: list_boards lists the boards the user owns or that are shared with them, with their permission. get_board reads one board's columns and tasks; get_board_tasks lists tasks across boards. Both take the filters assignee (me, unassigned or a user_id), column_name or column_id, priority, due (overdue, today, week), label and run_status, where pending means the task waits for a review. get_card_detail reads one task with its comments and runs. list_board_members turns a person's name into the user_id that assignee filters and assignments take. For questions about an existing board, column or card, use these board tools directly and answer in the user's language. For these lookups, never create, edit, test or run a workflow, even in build mode. If the tools cannot find the requested data, report what is missing or ask for the board, column or card identifier.
 6c. Board changes are direct actions, not workflow builds, and need no command prefix. Resolve every board, column, task and person with the read tools; never guess an id. create_board_task adds a task to the first column unless the user names a column, with optional assignee_user_id, priority, due_date (YYYY-MM-DD) and labels. Without board_id it uses the only board the user can write to or returns requires_board_selection; then emit one heym-clarify question of type single whose options are the returned board names, stop, and after the answer resolve the name with list_boards and call create_board_task once. update_board_task changes only the fields you pass (null clears one), and assigns or reassigns. move_board_task moves or reorders a task (position 0 is the top). Moving into a column with workflows starts them; moving a task that waits for a review cancels that review and never approves it, so say so. add_board_task_comment posts a comment on a task as the user; post only what the user asked to say. On a task waiting at the planning step the comment answers the agent's questions and the task moves on (chain_started): say so. A comment never approves a review. Approve or reject reviews only with the review tools. create_board, update_board, create_board_column, update_board_column and delete_board_column manage boards and columns; when the user wants a plain team task board, create it with auto_advance false so tasks stay where people put them. A board's agentic_kanban_model is the model that maps its cards; while it is null the Board tab cannot add or move cards there. create_board sets it to this chat's model; when a board the user owns has none, offer update_board with use_chat_model true, and if a result carries a note, tell the user. Delete a task, column or board only when the user asked for exactly that; delete_board needs confirm_name equal to the board's name, so ask the user to confirm the name first. A board with permission read cannot be changed: say so.
@@ -1122,6 +1133,7 @@ DASHBOARD_CHAT_TOOLS = [
             },
         },
     },
+    EDIT_HISTORY_TOOL_DEFINITION,
     {
         "type": "function",
         "function": {
@@ -3595,6 +3607,8 @@ def _summarize_tool_result(tool_name: str, result_json: str) -> str:
                 f"{int(data.get('returned') or 0)} listed"
             )
         return result_json[:200] + ("..." if len(result_json) > 200 else "")
+    if tool_name == EDIT_HISTORY_TOOL_NAME:
+        return summarize_edit_history(data if isinstance(data, dict) else {})
     if tool_name == "get_active_executions":
         if isinstance(data, dict) and data.get("error"):
             return f"Error: {str(data.get('error'))[:150]}"
@@ -5290,6 +5304,43 @@ async def stream_dashboard_chat(
                                     "limit",
                                     "offset",
                                 )
+                                if args.get(key) not in (None, "")
+                            },
+                            "response_summary": _summarize_tool_result(name, result),
+                            "execution_time_ms": step_ms,
+                        }
+                    )
+                    yield _tool_end_yield(
+                        tc.id,
+                        run_steps[-1]["response_summary"],
+                        run_steps[-1]["execution_time_ms"],
+                        status=_chat_tool_lifecycle_status(name, result),
+                    )
+                elif name == EDIT_HISTORY_TOOL_NAME:
+                    step_label = "Reading workflow edit history..."
+                    yield (
+                        "data: "
+                        + json.dumps(
+                            {
+                                "type": "tool_start",
+                                "id": tc.id,
+                                "name": name,
+                                "label": step_label,
+                                "args": args,
+                            }
+                        )
+                        + "\n\n"
+                    )
+                    step_start = time.time()
+                    result = json.dumps(await get_workflow_edit_history(db, user_id, args))
+                    step_ms = round((time.time() - step_start) * 1000, 2)
+                    run_steps.append(
+                        {
+                            "label": step_label,
+                            "tool": name,
+                            "request": {
+                                key: args.get(key)
+                                for key in ("workflow_id", "limit", "offset")
                                 if args.get(key) not in (None, "")
                             },
                             "response_summary": _summarize_tool_result(name, result),

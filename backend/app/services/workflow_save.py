@@ -1,10 +1,10 @@
 """Saving a workflow graph the way the editor does.
 
 A save that changes the graph stores what it replaced as the workflow's next version, so
-Edit History can restore it; every save then resyncs websocket triggers and publishes the
-platform event. A save of a dashboard widget's workflow also carries onto the widget. The
-editor's update endpoint and chat build mode both save through here. `audit()` stays with
-the callers in `app/api/`.
+Edit History can restore it, and records who saved (``workflow_edits``); every save then
+resyncs websocket triggers and publishes the platform event. A save of a dashboard widget's
+workflow also carries onto the widget. The editor's update endpoint and chat build mode both
+save through here. `audit()` stays with the callers in `app/api/`.
 """
 
 import copy
@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import DashboardWidget, Workflow, WorkflowVersion
@@ -24,6 +24,7 @@ from app.services.heym_event_service import (
     workflow_event_payload,
 )
 from app.services.widget_actions import WidgetActionGraph
+from app.services.workflow_edits import record_edit
 
 PublishEvent = Callable[..., Awaitable[Any]]
 
@@ -67,14 +68,10 @@ async def add_workflow_version(
     """Store what a save replaced as the workflow's next version and return its number.
 
     The version carries the workflow's current name and description with the replaced
-    graph and settings, as the editor has always stored it.
+    graph and settings, as the editor has always stored it. ``actor_id`` is recorded as the
+    person behind the version the save produces.
     """
-    result = await db.execute(
-        select(func.max(WorkflowVersion.version_number)).where(
-            WorkflowVersion.workflow_id == workflow.id
-        )
-    )
-    version_number = (result.scalar() or 0) + 1
+    version_number = await record_edit(db, workflow, actor_id)
     db.add(
         WorkflowVersion(
             workflow_id=workflow.id,

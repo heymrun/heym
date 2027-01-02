@@ -98,6 +98,8 @@ import type {
   WebhookBodyMode,
   Workflow,
   WorkflowListItem,
+  WorkflowEdit,
+  WorkflowEditHistory,
   WorkflowVersion,
   WorkflowVersionDiff,
   WorkflowShare,
@@ -1106,6 +1108,27 @@ export const workflowApi = {
   /** One run of any workflow the caller owns, or one of their own chat runs. */
   deleteHistoryEntry: async (entryId: string): Promise<void> => {
     await api.delete(`/workflows/history/all/${entryId}`);
+  },
+
+  /** Who saved each version, when, and its comment; newest first and without the graphs. */
+  getEditHistory: async (id: string, offset = 0): Promise<WorkflowEditHistory> => {
+    const response = await api.get<WorkflowEditHistory>(`/workflows/${id}/edits`, {
+      params: { offset },
+    });
+    return response.data;
+  },
+
+  /** An empty comment removes the one that is there. */
+  saveEditComment: async (
+    id: string,
+    versionNumber: number,
+    comment: string,
+  ): Promise<WorkflowEdit> => {
+    const response = await api.put<WorkflowEdit>(
+      `/workflows/${id}/edits/${versionNumber}/comment`,
+      { comment },
+    );
+    return response.data;
   },
 
   getVersions: async (id: string): Promise<WorkflowVersion[]> => {
