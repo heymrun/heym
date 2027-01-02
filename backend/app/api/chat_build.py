@@ -10,7 +10,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from threading import Event
 from typing import Any
 
@@ -35,6 +35,7 @@ from app.api.ai_assistant import (
 from app.api.chat_agent_memory import INSERT_AGENT_MEMORY_TOOL_SCHEMA, ChatAgentMemoryTool
 from app.api.chat_cleanup import ChatCleanupTools
 from app.api.chat_evals import ChatEvalTools
+from app.api.chat_run_once import ChatRunOnceTool, WorkflowRun
 from app.api.chat_team_share import report_workflow_share, share_new_workflow
 from app.api.workflows import extract_input_fields_from_workflow, get_workflow_for_user
 from app.db.models import Credential, Team, User, Workflow
@@ -62,6 +63,7 @@ from app.services.chat_cleanup import AskedReply, normalized_name
 from app.services.chat_eval_mode import eval_instructions
 from app.services.chat_image_input import image_input
 from app.services.chat_progress import ToolProgress
+from app.services.chat_run_once import Agreement
 from app.services.chat_skill_turn import (
     page_loader_problem,
     skill_save_problem,
@@ -92,11 +94,13 @@ from app.services.data_table_catalog import (
 from app.services.file_sandbox.manifest import FileAccessError, resolve_files
 from app.services.file_sandbox.workspace import FileWorkspace
 from app.services.generated_credentials import (
+    CredentialPassResult,
     apply_generated_credentials,
     parse_credential_choices,
     requires_credentials_payload,
 )
 from app.services.generated_data_tables import (
+    DataTablePassResult,
     apply_generated_data_tables,
     parse_data_table_choices,
     requires_data_table_payload,
@@ -372,6 +376,15 @@ def _resolve_sample_file(user_id: uuid.UUID, ref: str) -> uuid.UUID:
     return refs[0].id
 
 
+@dataclass(frozen=True)
+class CheckedNodes:
+    """Nodes that may be saved, with what was filled in on the way."""
+
+    nodes: list[dict[str, Any]]
+    credentials: CredentialPassResult
+    tables: DataTablePassResult
+
+
 class ChatBuildSession:
     """The build tools of one chat turn and what they have done."""
 
@@ -395,6 +408,8 @@ class ChatBuildSession:
         saved_workflow_ids: Sequence[str] = (),
         asked: AskedReply | None = None,
         offer_cleanup: bool = True,
+        agreement: Agreement | None = None,
+        may_offer_to_send: bool = True,
     ) -> None:
         self.db = db
         self.user = user
@@ -432,6 +447,22 @@ class ChatBuildSession:
                 offers=offer_cleanup,
             )
         )
+        # One-time jobs, which need no workflow that stays. A turn that changes a workflow, such
+        # as an AI edit, is about that workflow.
+        self.once = (
+            None
+            if request.skill_only or request.target_workflow_id is not None
+            else ChatRunOnceTool(
+                db=db,
+                user=user,
+                conversation_id=conversation_id,
+                check_nodes=self._check_new_nodes,
+                run_workflow=self._run_workflow,
+                agreement=agreement,
+                may_offer=may_offer_to_send,
+                asks=offer_cleanup,
+            )
+        )
         # Eval suites are part of every build turn; a skill-only turn writes skills only.
         self.evals = (
             None
@@ -458,12 +489,15 @@ class ChatBuildSession:
             self.progress = BuildProgress.from_state(journal.progress.build["progress"])
             if self.cleanup is not None:
                 self.cleanup.restore(journal.progress.build["proposals"])
+        if self.once is not None:
+            self.once.take_up((journal.progress.build or {}).get("once"), journal.progress)
         journal.build_state = self._state
 
     def _state(self) -> dict[str, Any]:
         return {
             "progress": self.progress.state(),
             "proposals": self.cleanup.state() if self.cleanup is not None else [],
+            "once": self.once.state.state() if self.once is not None else None,
         }
 
     def skill_names(self) -> list[str]:
@@ -554,7 +588,11 @@ class ChatBuildSession:
         skills = self.skill_names()
         use_block = skill_use_instructions(skills) if skills else ""
         cleanup = self.cleanup.instructions() if self.cleanup is not None else ""
-        return f"{instructions}\n{eval_instructions()}\n{cleanup}{skill_block}{use_block}{user_context}"
+        once = self.once.instructions() if self.once is not None else ""
+        return (
+            f"{instructions}\n{once}{eval_instructions()}\n{cleanup}{skill_block}{use_block}"
+            f"{user_context}"
+        )
 
     async def context_block(self) -> str:
         """What this conversation made and asked about, for the changing end of the prompt."""
@@ -563,10 +601,16 @@ class ChatBuildSession:
         return await self.cleanup.context_block(self.saved_workflow_ids)
 
     async def closing_question(self, reply_text: str) -> str:
-        """The cleanup question that ends the reply, when the turn proposed a deletion."""
-        if self.cleanup is None:
+        """The question that ends the reply: a proposed deletion, or the offer to send a result."""
+        question = ""
+        if self.cleanup is not None:
+            question = await self.cleanup.closing_question(reply_text)
+        if question or self.once is None:
+            return question
+        if self.cleanup is not None and await self.cleanup.messages_wait():
+            # A question pauses the queue, and an offer is not worth that.
             return ""
-        return await self.cleanup.closing_question(reply_text)
+        return self.once.closing_question(reply_text)
 
     def tools(self, base_tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The chat's own tools without the AI Builder, plus what build mode allows now."""
@@ -581,6 +625,8 @@ class ChatBuildSession:
             tools.append(INSERT_AGENT_MEMORY_TOOL_SCHEMA)
         if self.cleanup is not None:
             tools += self.cleanup.schemas()
+        if self.once is not None:
+            tools += self.once.schemas()
         if not self.progress.budget_spent:
             return tools + [
                 APPLY_SKILL_TOOL_SCHEMA,
@@ -602,6 +648,8 @@ class ChatBuildSession:
             return True
         if self.cleanup is not None and self.cleanup.handles(name):
             return True
+        if self.once is not None and self.once.handles(name):
+            return True
         if name == INSERT_AGENT_MEMORY_TOOL:
             return self.memory is not None
         return name in BUILD_TOOL_NAMES or name == APPLY_SKILL_TOOL
@@ -612,6 +660,8 @@ class ChatBuildSession:
             return self.evals.display_args(name, args)
         if self.cleanup is not None and self.cleanup.handles(name):
             return self.cleanup.display_args(name, args)
+        if self.once is not None and self.once.handles(name):
+            return self.once.display_args(name, args)
         if name == INSERT_AGENT_MEMORY_TOOL:
             return ChatAgentMemoryTool.display_args(args)
         if name == APPLY_SKILL_TOOL:
@@ -656,6 +706,8 @@ class ChatBuildSession:
             return self.evals.step_label(name)
         if self.cleanup is not None and self.cleanup.handles(name):
             return self.cleanup.step_label(name, args)
+        if self.once is not None and self.once.handles(name):
+            return self.once.step_label(name)
         if name == REQUEST_CREDENTIAL_FORM_TOOL:
             return "Opening the credential form..."
         if name == INSERT_AGENT_MEMORY_TOOL:
@@ -691,6 +743,8 @@ class ChatBuildSession:
                     runs_used=self.progress.runs_used, run_statuses=self.progress.run_statuses
                 )
             return outcome
+        if self.once is not None and self.once.handles(name):
+            return await self.once.call(name, args, progress=progress)
         if name == INSERT_AGENT_MEMORY_TOOL:
             return await self._insert_agent_memory(args)
         if name == SAVE_WORKFLOW_TOOL:
@@ -796,23 +850,21 @@ class ChatBuildSession:
             return tool_error("You have read-only access to this workflow")
         return workflow
 
-    async def _store(
+    async def _check_nodes(
         self,
         args: dict[str, Any],
-        config: dict[str, Any],
-        existing: Workflow | None,
+        written: list[dict[str, Any]],
+        previous_nodes: list[dict[str, Any]] | None,
         patched: WorkflowPatchResult | None = None,
-    ) -> BuildToolOutcome:
-        """Check and save the graph in `config`, then report it.
+    ) -> "CheckedNodes | BuildToolOutcome":
+        """Sanitize nodes the model wrote and fill in the credentials and data tables.
 
-        With `patched`, only the nodes the change blocks touched are checked; the others are
-        stored exactly as they were.
+        Returns the question to ask when one of them has to be chosen first.
         """
         catalog = await load_credential_catalog(self.db, self.user.id)
         table_catalog = await load_data_table_catalog(self.db, self.user.id)
-        previous_nodes = existing.nodes if existing is not None else None
         nodes = _sanitize_generated_workflow_nodes(
-            written_nodes(config["nodes"], patched),
+            written_nodes(written, patched),
             accessible_credential_ids=await load_accessible_credential_ids(self.db, self.user.id),
             selected_credential=self.selected_credential,
             selected_model=self.model,
@@ -845,7 +897,34 @@ class ChatBuildSession:
             )
         nodes = table_pass.nodes
         if patched is not None:
-            nodes = with_checked_nodes(config["nodes"], nodes)
+            nodes = with_checked_nodes(written, nodes)
+        return CheckedNodes(nodes, credential_pass, table_pass)
+
+    async def _check_new_nodes(
+        self, args: dict[str, Any], written: list[dict[str, Any]]
+    ) -> list[dict[str, Any]] | BuildToolOutcome:
+        """The checked nodes of a workflow that is not saved yet, for a one-time run."""
+        checked = await self._check_nodes(args, written, None)
+        return checked if isinstance(checked, BuildToolOutcome) else checked.nodes
+
+    async def _store(
+        self,
+        args: dict[str, Any],
+        config: dict[str, Any],
+        existing: Workflow | None,
+        patched: WorkflowPatchResult | None = None,
+    ) -> BuildToolOutcome:
+        """Check and save the graph in `config`, then report it.
+
+        With `patched`, only the nodes the change blocks touched are checked; the others are
+        stored exactly as they were.
+        """
+        checked = await self._check_nodes(
+            args, config["nodes"], existing.nodes if existing is not None else None, patched
+        )
+        if isinstance(checked, BuildToolOutcome):
+            return checked
+        nodes = checked.nodes
         edges = config["edges"]
 
         version_number: int | None = None
@@ -907,7 +986,7 @@ class ChatBuildSession:
         )
         self.progress.record_save(workflow.id)
 
-        extra = _saved_workflow_extra(credential_pass, self.builder_mode, table_pass) or {}
+        extra = _saved_workflow_extra(checked.credentials, self.builder_mode, checked.tables) or {}
         extra.update(report_workflow_share(self.user, workflow, team))
         # Edit History stores what a save replaced as version N; the saved state is N + 1.
         if existing is None:
@@ -1250,18 +1329,10 @@ class ChatBuildSession:
             self.progress.record_save(workflow.id)
         return inserted.outcome
 
-    async def _run_test(
-        self, args: dict[str, Any], progress: ToolProgress | None = None
-    ) -> BuildToolOutcome:
-        if self.progress.budget_spent:
-            return BuildToolOutcome(
-                result=json.dumps({"status": "refused", "error": BUDGET_SPENT_MESSAGE}),
-                summary=f"Stopped after {MAX_BUILD_TEST_RUNS} test runs",
-                status="error",
-            )
-        workflow = await self._target_workflow()
-        if workflow is None:
-            return tool_error("Save the workflow with save_workflow before testing it.")
+    async def _run_workflow(
+        self, workflow: Workflow, args: dict[str, Any], progress: ToolProgress | None
+    ) -> WorkflowRun | BuildToolOutcome:
+        """Run a stored workflow in this process with the inputs and the file a call names."""
         inputs = dict(args.get("inputs") or {}) if isinstance(args.get("inputs"), dict) else {}
         expect = str(args.get("expect") or "").strip()
         try:
@@ -1301,10 +1372,28 @@ class ChatBuildSession:
             result = json.loads(raw)
         except json.JSONDecodeError:
             result = {"status": "error", "error": "The run returned no readable result."}
+        return WorkflowRun(raw=raw, result=result, inputs=inputs, expect=expect)
+
+    async def _run_test(
+        self, args: dict[str, Any], progress: ToolProgress | None = None
+    ) -> BuildToolOutcome:
+        if self.progress.budget_spent:
+            return BuildToolOutcome(
+                result=json.dumps({"status": "refused", "error": BUDGET_SPENT_MESSAGE}),
+                summary=f"Stopped after {MAX_BUILD_TEST_RUNS} test runs",
+                status="error",
+            )
+        workflow = await self._target_workflow()
+        if workflow is None:
+            return tool_error("Save the workflow with save_workflow before testing it.")
+        run = await self._run_workflow(workflow, args, progress)
+        if isinstance(run, BuildToolOutcome):
+            return run
+        result = run.result
         if result.get("status") == "cancelled":
-            return BuildToolOutcome(result=raw, summary="Cancelled", status="cancelled")
+            return BuildToolOutcome(result=run.raw, summary="Cancelled", status="cancelled")
         attempt = self.progress.record_run(str(result.get("status") or "error"))
-        report = build_run_report(result, attempt=attempt, inputs=inputs, expect=expect)
+        report = build_run_report(result, attempt=attempt, inputs=run.inputs, expect=run.expect)
         report["test_runs_left"] = MAX_BUILD_TEST_RUNS - self.progress.runs_used
         if result.get("sample_file"):
             report["sample_file"] = result["sample_file"]

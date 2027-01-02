@@ -18,6 +18,7 @@ You can also start a conversation from the chat box on the [Workflows tab](./wor
 - **Workspace template context** – Shared workflow and node templates in your workspace are included as context, so Chat can answer questions about available templates
 - **Long-running agent** – Chat keeps working on the backend even if the browser closes, so you can come back from another device and continue the same conversation
 - **Workflow creation** – Ask Chat to create or change a workflow, and it saves the workflow, test-runs it with sample inputs, fixes what failed, and finishes when a run passes. See [Creating Workflows](#creating-workflows)
+- **One-time jobs** – Ask Chat to send an email, post a message or add a row once. It asks first, runs the job one time in a temporary workflow, and deletes that workflow. See [Doing Something Once](#doing-something-once)
 - **Cleaning up** – Chat changes the workflow or file it made before instead of adding another one, and deletes copies and test leftovers after you confirm. See [Cleaning Up Copies](#cleaning-up-copies)
 - **Workflow folders** – Ask Chat to create, rename or move a folder, put workflows in it, or delete it. See [Organizing Workflows in Folders](#organizing-workflows-in-folders)
 - **Kanban boards** – Ask naturally to add, assign, move, update or comment on a task, list your overdue tasks or what waits for a review, or create and arrange boards and columns. When you have multiple boards and do not name one, Chat presents a board picker before creating a card. See [Board › From Chat and MCP](./board-tab.md#from-chat-and-mcp)
@@ -101,6 +102,28 @@ Chat edits an existing workflow in parts. It sends only the fields, nodes and co
 In a new conversation Chat looks for a workflow of yours with the same name before it creates one. When that workflow does the same job, Chat updates it and tells you, and Edit History keeps the version before. When it is not clear, Chat asks. To get a second workflow anyway, ask for a separate one.
 
 This is best for requests where you want the work done as a reusable automation, not just a one-off answer.
+
+## Doing Something Once
+
+Not every job needs a workflow that stays. For "send this summary to #sales", "email the report to my manager" or "add this row to the sheet", Chat does the job once:
+
+1. **Ask:** Chat says what it will send or change, where and to whom. Then it asks whether to run it once in a temporary workflow or to build a workflow you can keep, which credential to use, and what is missing, such as the recipient. You can create a new credential right there. When your message already says it is for one time, Chat leaves the first question out.
+2. **Run:** After your answer Chat runs the job. The step row reads **Running once · attempt 1/5**.
+3. **Fix:** When a step fails, Chat fixes it and tries again, at most five times in a turn. A step that already worked, such as the first of two messages, is not run again.
+4. **Done:** When the job worked, Chat says what it did. It does not run it again, and another job needs a new answer from you.
+
+The temporary workflow is deleted after the run and never appears in your workflow list. The run stays in [All History](../reference/execution-history.md#one-time-runs).
+
+- When you added something during the conversation only for this job or for a test, such as a credential, a data table, a global variable or a file, Chat asks whether to delete it too. Pick what should go, or keep all of them. Chat can only delete what is yours and was added during this conversation.
+- When the job waits for a person, for example at an [Approval](../nodes/approval-node.md) step, its temporary workflow stays until the answer is in.
+- When a restart or **Stop** cuts a run off, Chat cannot know whether it was sent. It tells you and asks before it runs the job again.
+- The same goes for a step that failed without a clear answer, such as a mail server that stopped responding or an agent that stopped halfway. Chat tells you what may have been sent and asks before it tries again.
+- When the job uses a model, such as an Agent node that writes the text, its tokens and cost stay in [Traces](./traces-tab.md) after the temporary workflow is deleted.
+- A job that repeats, runs on a schedule or waits for an event is a workflow. See [Creating Workflows](#creating-workflows).
+
+### Sending a Result
+
+When Chat made something people send on, such as a PDF, a report or a spreadsheet, it offers once below the reply to send it, for example by email or to Slack. Choose a way and Chat asks for the account and the recipient, then sends it once. After a "no" Chat does not offer it again in that conversation.
 
 ## Organizing Workflows in Folders
 

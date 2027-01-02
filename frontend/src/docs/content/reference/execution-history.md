@@ -52,13 +52,17 @@ Click the **History** button (clock icon) to open the dialog.
 ### Behavior by context
 
 - **In Editor** (per-workflow history): Applies immediately to the open workflow and closes the dialog.
-- **From All History** (Dashboard/Evals): Navigates to the workflow editor, then applies the data when the editor loads. Only available for workflow runs—not for chat/assistant runs.
+- **From All History** (Dashboard/Evals): Navigates to the workflow editor, then applies the data when the editor loads. Only available for workflow runs, not for chat, assistant or one-time runs.
+
+### One-time runs
+
+A [one-time job in Chat](../tabs/chat-tab.md#doing-something-once) runs in a temporary workflow that is deleted afterwards. Its run stays in All History with the tag **One-time**, its inputs, its outputs and the result of every step. Only you see it. There is no workflow left to open, so it has no **Bring to Canvas**, **Ask AI** or timeline.
 
 ### Execution deep link
 
 Opening a workflow at `/workflows/{workflowId}/{executionId}` automatically brings that execution onto the canvas — the same as selecting the run and choosing **Bring to Canvas**. This makes a specific past run shareable as a URL. If the execution can't be found (wrong or deleted id), the editor falls back to loading the plain workflow.
 
-Ctrl/Cmd+click a run in either history list to open that deep link in a new browser tab. The current tab and the open dialog stay as they are. Chat and assistant runs have no workflow, so the shortcut only selects them, like a plain click.
+Ctrl/Cmd+click a run in either history list to open that deep link in a new browser tab. The current tab and the open dialog stay as they are. Chat, assistant and one-time runs have no workflow to open, so the shortcut only selects them, like a plain click.
 
 ### Canvas Re-run bar
 
@@ -181,7 +185,7 @@ When a workflow has **Encrypt run history** on, its runs show a lock icon and op
 Hover a run in either list and click the trash icon that appears to delete that run only. A confirmation asks first, and deleting cannot be undone.
 
 - Only the workflow owner can delete a workflow run, as with **Clear history**. Runs of a workflow shared with you show no trash icon.
-- In All History you can also delete your own chat and assistant runs.
+- In All History you can also delete your own chat, assistant and one-time runs.
 - An [encrypted run](./run-history-encryption.md) can be deleted without unlocking it.
 - Sub-workflow runs of that run are entries in their own workflows' histories and stay.
 - Each deletion is written to the [audit log](./audit.md) as `workflow.history_delete`, and a refused attempt as `outcome=denied`.

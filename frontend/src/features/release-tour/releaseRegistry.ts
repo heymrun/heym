@@ -18,6 +18,31 @@ import type { ReleaseEntry } from "@/features/release-tour/releaseTour.types";
  */
 export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
+    releaseId: "2026.44",
+    publishedAt: new Date("2027-01-02T12:00:00Z"),
+    headline: "One-time jobs in Chat",
+    releaseTour: {
+      label: "New in Heym",
+      introTitle: "New in this release",
+      introDescription: "Let Chat send an email or a Slack message for you, without a workflow that stays behind.",
+      sectionOrder: ["chat-one-time-jobs"],
+    },
+    sections: [{
+      id: "chat-one-time-jobs",
+      title: "Let Chat do something once",
+      blocks: [{
+        type: "prose",
+        markdown: "Some jobs need no workflow: send this to Slack, email the report, add this row. Chat now asks whether to do it **once in a temporary workflow**, and which account to use. It runs the job, fixes it when a step fails, and never repeats a step that already worked. Afterwards the temporary workflow is deleted, and Chat asks whether a credential, table, variable or file you added only for this should go too. When Chat made a PDF or a report, it offers once to send it. Each one-time run stays in the run history.",
+      }],
+      tour: {
+        description: "Ask Chat to send or save something once. It asks first, runs it one time and tidies up.",
+        useCases: ["Email a report Chat just made", "Post one message to a Slack channel", "Add a single row to a spreadsheet"],
+        tourVisual: "chat-one-time-jobs",
+        docTarget: { categoryId: "tabs", slug: "chat-tab", title: "Chat Tab" },
+      },
+    }],
+  },
+  {
     releaseId: "2026.43",
     publishedAt: new Date("2026-12-26T12:00:00Z"),
     headline: "Gemini in your own Google Cloud project",
@@ -45,12 +70,12 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
     releaseId: "2026.42",
     publishedAt: new Date("2026-12-07T12:00:00Z"),
-    headline: "Approval steps with change requests, files in the AI Assistant, a browser in Chat you can watch, and partial workflow edits with AI Fix",
+    headline: "Approval steps with change requests, files in the AI Assistant, and a browser in Chat you can watch",
     releaseTour: {
       label: "New in Heym",
       introTitle: "New in this release",
-      introDescription: "Ask a person before a workflow goes on, give the AI Assistant a file and have it build for what is in it, watch Chat work on a website, fix a failed run with one click, and change parts of a large workflow without rewriting it.",
-      sectionOrder: ["approval-step", "assistant-files", "chat-browse-web", "assistant-changes"],
+      introDescription: "Ask a person before a workflow goes on, give the AI Assistant a file and have it build for what is in it, and watch Chat work on a website.",
+      sectionOrder: ["approval-step", "assistant-files", "chat-browse-web"],
     },
     sections: [{
       id: "approval-step",
@@ -90,19 +115,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Take a screenshot of a pricing page", "Fill in a contact form and check it before it is sent", "Work on a website signed in, with a browser agent"],
         tourVisual: "chat-browse-web",
         docTarget: { categoryId: "reference", slug: "file-analysis", title: "File Analysis" },
-      },
-    }, {
-      id: "assistant-changes",
-      title: "Fix and edit only what needs to change",
-      blocks: [{
-        type: "prose",
-        markdown: "The AI Assistant, Chat and MCP `heym_chat` now edit an existing workflow in parts: they send only the fields, nodes and connections that change, often several at once, and leave everything else exactly as it was. A small change to a very large workflow takes seconds. In the execution log, a failed node has **AI Fix**, which opens the assistant in Agent mode with the error, and **Go to Node**, which centers and zooms the canvas on that node. The message boxes also grow further with a long or pasted text.",
-      }],
-      tour: {
-        description: "Let the assistant fix a failed node, and change a large workflow without writing it again.",
-        useCases: ["Fix a failed node from the execution log", "Change one rule in a very long prompt", "Find a failed node on a crowded canvas"],
-        tourVisual: "assistant-changes",
-        docTarget: { categoryId: "reference", slug: "ai-assistant", title: "AI Assistant" },
       },
     }],
   },

@@ -35,6 +35,7 @@ from app.services.chat_reply_versions import (
     taken_actions,
     with_markers,
 )
+from app.services.chat_run_once import OFFER_TO_SEND_TOOL
 from app.services.llm_trace import LLMTraceContext
 
 NOW = datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc)
@@ -88,7 +89,7 @@ class ToolClassificationTests(TestCase):
     def test_every_read_only_name_is_a_real_chat_tool(self) -> None:
         known = {tool["function"]["name"] for tool in ai_assistant.DASHBOARD_CHAT_TOOLS}
         known |= {LIST_FILES_TOOL, INSPECT_FILE_TOOL} | set(EVAL_TOOL_NAMES)
-        known |= {OFFER_BROWSER_TASK_TOOL}
+        known |= {OFFER_BROWSER_TASK_TOOL, OFFER_TO_SEND_TOOL}
 
         self.assertEqual(READ_ONLY_CHAT_TOOLS - known, set())
 

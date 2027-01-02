@@ -217,6 +217,9 @@ def build_mode_instructions(target_name: str | None, target_id: uuid.UUID | None
         "Rules:",
         "- A request for a bot is not yet a request for a workflow: when this prompt has a section "
         "on bots, follow it before you build or ask about the workflow.",
+        "- A request to do something once, such as sending one message or email, is not a request "
+        "for a workflow either: when this prompt has a section on one-time jobs, follow it and "
+        "save nothing.",
         "- Compare every run report with the user's request. Never finish after a failed or "
         "wrong run, unless that outcome is exactly what the user asked for.",
         "- To fix the workflow, change only what the report shows is wrong with patch_workflow.",

@@ -59,6 +59,7 @@ import { collectRunImageSrcs, getOutputImageSrcs } from "@/lib/executionImages";
 import { buildDisplayNodeResults, type DisplayNodeResult } from "@/lib/executionLog";
 import { isOpenInNewTab } from "@/lib/paletteNavigate";
 import { reviewHistoryOf } from "@/lib/reviewHistory";
+import { firstReviewUrl, getHitlReviewUrl } from "@/lib/reviewUrl";
 import { cn } from "@/lib/utils";
 import { type UnlockedRunCandidate, withUnlockedMatches } from "@/lib/unlockedRunSearch";
 import { workflowApi } from "@/services/api";
@@ -139,11 +140,9 @@ const isChatRun = computed<boolean>(() => {
   return runType === "dashboard_chat" || runType === "workflow_assistant";
 });
 
-/** Ask AI and the timeline apply to workflow runs only, not to chat or assistant runs. */
+/** Ask AI, the timeline and the canvas apply to runs of a workflow that stays. */
 const isWorkflowRun = computed<boolean>(
-  () =>
-    Boolean(selectedEntry.value?.workflow_id) &&
-    (selectedEntry.value?.run_type ?? "workflow") === "workflow",
+  () => Boolean(selectedEntry.value?.workflow_id) && hasCanvas(selectedEntry.value!),
 );
 const showTimeline = computed<boolean>(() => isWorkflowRun.value && nodeView.value === "timeline");
 const selectedWorkflowGraph = computed<Pick<Workflow, "nodes" | "edges"> | null>(() => {
@@ -573,15 +572,18 @@ function formatTime(value: string): string {
   return new Date(value).toLocaleString();
 }
 
-function isChatEntry(entry: AllExecutionHistoryEntryLight): boolean {
-  return entry.run_type === "dashboard_chat" || entry.run_type === "workflow_assistant";
+/**
+ * Workflow runs can be opened on their canvas. Chat and assistant runs have none, and the
+ * temporary workflow of a one-time run is deleted after the run.
+ */
+function hasCanvas(entry: Pick<AllExecutionHistoryEntry, "run_type">): boolean {
+  return (entry.run_type ?? "workflow") === "workflow";
 }
 
-/** Workflow runs can be opened on their canvas; chat and assistant runs cannot. */
 function entryTitle(entry: AllExecutionHistoryEntryLight): string {
-  return isChatEntry(entry)
-    ? "Click to select this run"
-    : "Double-click to bring this run to the canvas, Ctrl/Cmd+click to open it in a new tab";
+  return hasCanvas(entry)
+    ? "Double-click to bring this run to the canvas, Ctrl/Cmd+click to open it in a new tab"
+    : "Click to select this run";
 }
 
 async function selectEntry(entryId: string): Promise<void> {
@@ -592,15 +594,14 @@ async function selectEntry(entryId: string): Promise<void> {
 
 /**
  * Row click: Ctrl/Cmd+click opens the run's deep link in a new tab and leaves
- * the dialog alone; a plain click still selects the run. Chat and assistant
- * runs have no workflow, so they fall back to a plain select.
+ * the dialog alone; a plain click still selects the run. Runs without a
+ * canvas fall back to a plain select.
  *
  * `window.open` stays synchronous so the browser counts it as a user gesture;
  * awaiting `selectEntry` first would get it popup-blocked.
  */
 function handleEntryClick(event: MouseEvent, entry: AllExecutionHistoryEntryLight): void {
-  const runType = entry.run_type ?? "workflow";
-  const workflowId = runType === "workflow" ? entry.workflow_id : null;
+  const workflowId = hasCanvas(entry) ? entry.workflow_id : null;
   if (workflowId && event.detail === 1 && isOpenInNewTab(event)) {
     const href = router.resolve({
       name: "editor",
@@ -905,11 +906,6 @@ function getStepResponseSummary(output: Record<string, unknown>): string {
   return typeof s === "string" ? s : "";
 }
 
-function getHitlReviewUrl(output: unknown): string | null {
-  const reviewUrl = (output as { reviewUrl?: unknown } | undefined)?.reviewUrl;
-  return typeof reviewUrl === "string" ? reviewUrl : null;
-}
-
 function getHitlShareMarkdown(output: unknown): string | null {
   const shareMarkdown = (output as { shareMarkdown?: unknown } | undefined)?.shareMarkdown;
   return typeof shareMarkdown === "string" ? shareMarkdown : null;
@@ -944,11 +940,7 @@ async function copyToClipboard(content: unknown, field: string): Promise<void> {
 
 const pendingHitlUrl = computed<string | null>(() => {
   if (selectedEntry.value?.status !== "pending") return null;
-  for (const node of nodeResults.value) {
-    const url = getHitlReviewUrl(node.output);
-    if (url) return url;
-  }
-  return null;
+  return firstReviewUrl(nodeResults.value);
 });
 
 function openExternal(url: string): void {
@@ -964,7 +956,7 @@ async function openEntryOnCanvas(entryId: string): Promise<void> {
 function bringToCanvas(): void {
   // A locked encrypted run has no data to bring; it stays selected with its Unlock notice.
   if (runLocked.value) return;
-  if (!selectedEntry.value?.workflow_id) return;
+  if (!selectedEntry.value?.workflow_id || !hasCanvas(selectedEntry.value)) return;
   void router.push({
     name: "editor",
     params: {
@@ -1232,6 +1224,14 @@ function bringToCanvas(): void {
                   >
                     {{ entry.trigger_source }}
                   </span>
+                  <span
+                    v-if="entry.run_type === 'one_time_run'"
+                    class="px-1.5 py-0.5 text-[10px] font-semibold rounded uppercase shrink-0 bg-muted text-muted-foreground"
+                    title="Chat ran this once in a temporary workflow"
+                    data-testid="run-history-one-time-badge"
+                  >
+                    One-time
+                  </span>
                   <ExecutionHistoryStarterBadge
                     :user-id="entry.executed_by_user_id"
                     :name="entry.executed_by_user_name"
@@ -1365,7 +1365,7 @@ function bringToCanvas(): void {
                     <span class="text-xs">HITL Review</span>
                   </Button>
                   <Button
-                    v-if="!isChatRun"
+                    v-if="isWorkflowRun"
                     variant="ghost"
                     size="sm"
                     class="h-6 px-2 gap-1"

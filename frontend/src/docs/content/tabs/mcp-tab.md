@@ -73,6 +73,7 @@ The **Heym Capabilities** section turns the Chat tab engine into a single MCP to
 When it is on, `heym_chat` appears in `tools/list` alongside your workflow tools. An MCP client sends one natural-language message and the Heym engine takes it from there, with the same abilities the Chat tab has:
 
 - Build a workflow, test-run it with sample inputs, fix it, and finish when a run passes (see [Build mode](#build-mode))
+- Do something once, such as sending one email or Slack message, without a workflow that stays (see [One-time jobs](#one-time-jobs))
 - Inspect and run your existing workflows
 - Create, rename and move workflow folders, and put workflows in them (see [Chat › Organizing Workflows in Folders](./chat-tab.md#organizing-workflows-in-folders))
 - Delete workflows, workflow folders and Drive files you own, after you confirm (see [Cleaning up](#cleaning-up))
@@ -130,6 +131,12 @@ The page only opens for the Heym account that started the request, so a forwarde
 ### Browser agents
 
 Tell `heym_chat` that you want to start a browser agent, and the same form asks for the website's address and your session cookies, with pictures of how to copy them. Afterwards, name the agent in a message: "with Shop Bot, download last month's invoice". Chat works on that website signed in as you and saves the cookies again when the browser closes. Before a button acts in your account, the result asks you, unless your message already asks for that action; answer with the same `conversation_id`. See [Browser agents](../reference/file-analysis.md#browser-agents).
+
+### One-time jobs
+
+Ask `heym_chat` to send an email, post a message or add a row once. Nothing is sent in that call: the result says what would be sent and asks whether to run it once in a temporary workflow, and which credential to use. Reply with the answers and the same `conversation_id`. Heym runs the job, deletes the temporary workflow, and keeps the run in your history. See [Chat › Doing Something Once](./chat-tab.md#doing-something-once).
+
+Tasks sent over [A2A](../reference/a2a.md) and messages from the [Heym node](../nodes/heym-node.md) run the job right away when the message says what to do and with which account, because nobody is there to answer a question.
 
 ### Cleaning up
 

@@ -612,7 +612,7 @@ class ExecutionHistoryWithWorkflowResponse(BaseModel):
     id: uuid.UUID
     workflow_id: uuid.UUID | None
     workflow_name: str
-    run_type: str = "workflow"  # workflow | dashboard_chat | workflow_assistant
+    run_type: str = "workflow"  # workflow | dashboard_chat | workflow_assistant | one_time_run
     inputs: dict
     outputs: dict
     node_results: list[NodeResultSchema] = []
@@ -691,6 +691,9 @@ class ActiveExecutionItem(BaseModel):
     node_results: list[dict] = Field(default_factory=list)
     status: Literal["running", "pending", "queued"] = "running"
     pending_kind: Literal["hitl", "codex"] | None = None
+    # A one-time job of Chat that waits for a person: its workflow is temporary, so clients
+    # open the question instead of the canvas.
+    one_time: bool = False
     queue_position: int | None = None
     queue_size: int | None = None
 

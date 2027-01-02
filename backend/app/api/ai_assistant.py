@@ -218,6 +218,7 @@ from app.services.model_router import (
     load_option_credential,
 )
 from app.services.node_analytics_rollup import pending_on_first_write
+from app.services.one_time_run_record import TEMPORARY_WORKFLOW_KIND
 from app.services.openai_client import (
     create_google_client,
     create_guarded_openai_client,
@@ -1757,11 +1758,13 @@ async def get_workflows_for_user_with_inputs(
     result = await db.execute(
         select(Workflow)
         .where(
+            # The workflow of a one-time run belongs to that run alone.
+            Workflow.kind != TEMPORARY_WORKFLOW_KIND,
             or_(
                 Workflow.owner_id == user_id,
                 Workflow.id.in_(explicit_workflow_share_ids(user_id)),
                 Workflow.id.in_(team_shared_ids),
-            )
+            ),
         )
         .order_by(Workflow.updated_at.desc())
     )

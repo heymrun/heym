@@ -2,7 +2,7 @@ import asyncio
 import logging
 import uuid
 from concurrent.futures import CancelledError
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from croniter import croniter
 from sqlalchemy import select
@@ -43,6 +43,7 @@ from app.services.hitl_service import build_default_public_base_url, persist_pen
 from app.services.node_analytics_rollup import roll_up_node_analytics
 from app.services.review_deadlines import run_review_deadlines
 from app.services.schedule_events import skips_repeated_wall_time
+from app.services.temporary_workflows import clean_up_temporary_workflows
 from app.services.timezone_utils import get_configured_timezone
 from app.services.workflow_edits import delete_expired_versions
 from app.services.workflow_executor import (
@@ -54,6 +55,7 @@ from app.services.workflow_executor import (
 logger = logging.getLogger("cron_scheduler")
 
 EXECUTION_HISTORY_TOAST_RECLAIM_JOB = "execution_history_toast_reclaim"
+TEMPORARY_WORKFLOW_CLEANUP_INTERVAL = timedelta(minutes=10)
 
 
 class CronScheduler:
@@ -67,6 +69,7 @@ class CronScheduler:
         # Each run in flight holds a database connection on the leader, so cap them.
         self._parallel_runs = asyncio.Semaphore(max(1, settings.cron_max_parallel_runs))
         self._last_cleanup_date: str | None = None
+        self._next_temporary_workflow_cleanup = datetime.min.replace(tzinfo=timezone.utc)
         self._last_portal_session_cleanup_date: str | None = None
         self._last_workflow_version_cleanup_date: str | None = None
         self._last_refresh_token_cleanup_date: str | None = None
@@ -117,6 +120,7 @@ class CronScheduler:
                 await self._check_node_analytics_rollup()
                 await self._check_alert_event_cleanup()
                 await self._check_scheduled_deletion_cleanup()
+                await self._check_temporary_workflow_cleanup()
                 await self._check_portal_session_cleanup()
                 await self._check_workflow_version_cleanup()
                 await self._check_refresh_token_cleanup()
@@ -491,6 +495,17 @@ class CronScheduler:
                     self._last_cleanup_date = current_date
                 else:
                     logger.debug("Scheduled deletion cleanup already handled by another worker")
+
+    async def _check_temporary_workflow_cleanup(self) -> None:
+        """Delete what one-time runs of Chat left behind, such as after an answered review."""
+        now = datetime.now(timezone.utc)
+        if now < self._next_temporary_workflow_cleanup:
+            return
+        self._next_temporary_workflow_cleanup = now + TEMPORARY_WORKFLOW_CLEANUP_INTERVAL
+        async with async_session_maker() as db:
+            deleted = await clean_up_temporary_workflows(db, now=now)
+        if deleted:
+            logger.info("Deleted %d temporary workflows", deleted)
 
     async def _cleanup_scheduled_workflows(self) -> None:
         from app.services.workflow_lifecycle import (

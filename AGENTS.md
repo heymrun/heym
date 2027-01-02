@@ -121,6 +121,18 @@ A dashboard chat turn that carries `allow_build` (Heym's Chat tab, Heym Work's C
 - Every model request and test run in a build turn carries the conversation id as its OpenCode session (`ChatBuildSession.llm_session_id`); see the OpenCode section above.
 - Build turns also carry `insert_agent_memory` (`backend/app/api/chat_agent_memory.py`). It calls `insert_memory_text`, the same function as the memory dialog's AI insert route, and turns `persistentMemoryEnabled` on through `workflow_save` in the same commit. Text from the request is inserted directly. Without text, Heym asks for it: MCP clients that declared form elicitation get a free-text `elicitation/create` (`ask_form` in `mcp_elicitation.py`); everyone else gets `needs_text` and the model asks with a heym-clarify text question. Form mode never carries secrets.
 
+### One-time jobs in Chat
+`run_once` does a job that needs no workflow that stays, such as sending one message. Rules in `backend/app/services/chat_run_once.py`, the tool in `backend/app/api/chat_run_once.py`. The model writes a workflow, Heym saves it with the kind `temporary`, runs it and deletes it (`temporary_workflows.py`).
+
+- The user agrees first. `read_agreement` reads that from the stored replies and answers, never from the model: a question with the ids `run_once`, `run_once_account*`, `run_once_details*` or `send_result`, answered by the person whose turn it is, in an unbroken line up to their last message. A run that worked uses it up. A2A and Heym node turns have nobody to ask (`asks=False`).
+- Nothing happens twice. A run that worked closes the tool for the turn, a run that was cut off is asked about again, and a step that already acted is refused in later attempts and turns (`repeated_steps`, `earlier_attempts`). A step that failed after it may have acted, such as a timeout or an agent that stopped midway, needs a new yes (`unclear_steps`). Heym never retries an acting step by itself (`for_one_run`), and a step that failed into its error branch counts as failed (`marked_results`). `node_effects.py` says which steps act. Every node type has an entry there: `tests/test_node_effects.py` fails without one, and an unknown type counts as acting.
+- The temporary workflow always goes, also when the run failed. Its run stays as a `run_history` row with the run type `one_time_run` (`one_time_run_record.py`), written in the same savepoint as the deletion. A run that waits for a person keeps its workflow until the answer; `clean_up_temporary_workflows` takes what is left.
+- No list shows a temporary workflow, and no screen links to its canvas. A new query over workflows filters `kind`.
+- `delete_leftovers` is a delete tool like the others (`AskedReply`). `leftover_rows` lets it reach only what the user owns and what was added during this conversation. Do not widen that: it is the only way Chat deletes a credential.
+- `offer_to_send` only asks. `may_offer_to_send` keeps it away for the rest of the conversation after a no.
+- Heym Work's database role may not read `run_history.inputs`, so `run_history_rows` names a one-time run only with `name_one_time_runs`.
+- `tests/test_advisory_chat_run_once.py` guards all of it.
+
 ### Chat turns after a restart
 A running chat turn has a row in `dashboard_chat_turns`. When its process goes away, `chat_turn_recovery.py` hands the turn to a main instance, and `continue_turn` in `chats.py` goes on from the last step.
 

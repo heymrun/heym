@@ -9,6 +9,7 @@ import type { WaitingBrowser } from "@/types/chat";
 import type { ActiveExecutionItem } from "@/types/workflow";
 import ActiveWorkflowsDropdown from "@/components/Layout/ActiveWorkflowsDropdown.vue";
 import { useLiveActivity } from "@/composables/useLiveActivity";
+import { firstReviewUrl } from "@/lib/reviewUrl";
 
 const router = useRouter();
 const isDesktop = useMediaQuery("(min-width: 768px)");
@@ -64,6 +65,11 @@ const mixedFillStyle = computed(() => ({
 
 function openLiveWorkflow(workflow: ActiveExecutionItem): void {
   isOpen.value = false;
+  if (workflow.one_time) {
+    const reviewUrl = firstReviewUrl(workflow.node_results);
+    if (reviewUrl) window.open(reviewUrl, "_blank", "noopener");
+    return;
+  }
   if (workflow.status === "queued") {
     // Nothing is running yet, so there is no live run to attach to.
     void router.push({ name: "editor", params: { id: workflow.workflow_id } });

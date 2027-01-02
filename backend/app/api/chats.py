@@ -150,6 +150,7 @@ from app.services.chat_reply_versions import (
     taken_actions,
     with_markers,
 )
+from app.services.chat_run_once import may_offer_to_send, read_agreement
 from app.services.chat_skill_turn import conversation_skill_names
 from app.services.chat_title import (
     DEFAULT_CONVERSATION_TITLE,
@@ -867,6 +868,8 @@ async def _run_chat_turn(
                     ],
                     asked=_asked_before(all_messages),
                     offer_cleanup=turn.offer_cleanup,
+                    agreement=read_agreement(all_messages),
+                    may_offer_to_send=may_offer_to_send(all_messages),
                 )
                 build.follow(journal)
             files = ChatFileTools(

@@ -24,7 +24,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import JSONResponse, StreamingResponse
-from sqlalchemy import String, cast, func, or_, select, text, update
+from sqlalchemy import String, cast, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
@@ -150,6 +150,12 @@ from app.services.instance_admin import is_instance_admin
 from app.services.json_text_search import json_text_ilike
 from app.services.k8s_credentials.store import CredentialUnavailableError
 from app.services.node_analytics_rollup import pending_on_first_write
+from app.services.one_time_run_record import (
+    ONE_TIME_RUN,
+    TEMPORARY_WORKFLOW_KIND,
+    one_time_node_results,
+    one_time_run_name,
+)
 from app.services.pending_execution import needs_local_pending_persist
 from app.services.pending_review_cancel import cancel_pending_review_execution
 from app.services.queued_run_stream import queued_run_events
@@ -204,6 +210,7 @@ from app.services.workflow_lifecycle import (
     OWNER_DEACTIVATED_MARKER,
     close_expired_reviews,
     has_unfinished_workflow_executions,
+    release_analytics_snapshots,
     set_automatic_triggers_paused,
 )
 from app.services.workflow_run_scope import scope_workflow_run
@@ -1039,12 +1046,20 @@ async def list_workflows_with_inputs(
     ]
 
 
-def _run_history_display_name(run_type: str) -> str:
-    if run_type == "dashboard_chat":
+def _run_history_display_name(run: RunHistory) -> str:
+    if run.run_type == "dashboard_chat":
         return "Dashboard Chat"
-    if run_type == "workflow_assistant":
+    if run.run_type == "workflow_assistant":
         return "Workflow Assistant"
-    return run_type
+    if run.run_type == ONE_TIME_RUN:
+        return one_time_run_name(run.inputs)
+    return run.run_type
+
+
+def _execution_run_type(workflow: Workflow) -> str:
+    """A one-time run that waits for a review still has its temporary workflow."""
+    is_temporary = getattr(workflow, "kind", None) == TEMPORARY_WORKFLOW_KIND
+    return ONE_TIME_RUN if is_temporary else "workflow"
 
 
 def _run_steps_to_node_results(steps: list) -> list:
@@ -1152,7 +1167,7 @@ async def get_recent_executions_for_user(
         items.append(
             {
                 "workflow_name": workflow.name,
-                "run_type": "workflow",
+                "run_type": _execution_run_type(workflow),
                 "started_at": started.isoformat(),
                 "status": history.status,
                 "execution_time_ms": history.execution_time_ms or 0,
@@ -1166,7 +1181,7 @@ async def get_recent_executions_for_user(
             started = started.replace(tzinfo=timezone.utc)
         items.append(
             {
-                "workflow_name": _run_history_display_name(run.run_type),
+                "workflow_name": _run_history_display_name(run),
                 "run_type": run.run_type,
                 "started_at": started.isoformat(),
                 "status": run.status,
@@ -1203,7 +1218,7 @@ async def get_execution_history_entry(
             id=history.id,
             workflow_id=history.workflow_id,
             workflow_name=workflow.name,
-            run_type="workflow",
+            run_type=_execution_run_type(workflow),
             inputs=history.inputs,
             outputs=history.outputs,
             node_results=history.node_results or [],
@@ -1226,11 +1241,16 @@ async def get_execution_history_entry(
     )
     run = run_result.scalar_one_or_none()
     if run:
-        run_node_results = _run_steps_to_node_results(getattr(run, "steps", None) or [])
+        steps = getattr(run, "steps", None) or []
+        run_node_results = (
+            one_time_node_results(steps)
+            if run.run_type == ONE_TIME_RUN
+            else _run_steps_to_node_results(steps)
+        )
         return ExecutionHistoryWithWorkflowResponse(
             id=run.id,
             workflow_id=run.workflow_id,
-            workflow_name=_run_history_display_name(run.run_type),
+            workflow_name=_run_history_display_name(run),
             run_type=run.run_type,
             inputs=run.inputs,
             outputs=run.outputs,
@@ -1356,6 +1376,7 @@ async def list_all_execution_history(
         trigger_source=trigger_source,
         workflow_id=workflow_id,
         instance_id=instance_id,
+        name_one_time_runs=True,
     )
 
     count_result = await db.execute(select(func.count()).select_from(combined))
@@ -1365,12 +1386,18 @@ async def list_all_execution_history(
         select(combined).order_by(combined.c.started_at.desc()).limit(limit).offset(offset)
     )
     rows = items_result.all()
+    # A one-time run with a workflow is one whose temporary workflow still waits for a review.
+    executions = {
+        row.id
+        for row in rows
+        if row.run_type == "workflow" or (row.run_type == ONE_TIME_RUN and row.workflow_id)
+    }
     meta = await workflow_run_meta(
-        db, [row.id for row in rows if row.run_type == "workflow"], current_user.id
+        db, [row.id for row in rows if row.id in executions], current_user.id
     )
     items = []
     for row in rows:
-        if row.run_type == "workflow":
+        if row.id in executions:
             run_meta = meta.get(row.id)
             starter_id = run_meta.user_id if run_meta else None
             starter_name = run_meta.user_name if run_meta else None
@@ -2442,25 +2469,7 @@ async def delete_workflow(
     deleted_workflow_id = workflow.id
     deleted_kind = getattr(workflow, "kind", "workflow")
 
-    # Delete only the snapshots that would violate the unique constraint when
-    # workflow_id is set to NULL by the FK (i.e. a null-workflow row already
-    # exists for the same owner_id + bucket_start). The rest keep their row
-    # with workflow_id=NULL, preserving historical analytics data.
-    await db.execute(
-        text(
-            """
-            DELETE FROM workflow_analytics_snapshots wf
-            WHERE wf.workflow_id = :workflow_id
-              AND EXISTS (
-                  SELECT 1 FROM workflow_analytics_snapshots n
-                  WHERE n.workflow_id IS NULL
-                    AND n.owner_id IS NOT DISTINCT FROM wf.owner_id
-                    AND n.bucket_start = wf.bucket_start
-              )
-        """
-        ),
-        {"workflow_id": str(workflow_id)},
-    )
+    await release_analytics_snapshots(db, workflow_id)
     await db.delete(workflow)
     await db.commit()
 
