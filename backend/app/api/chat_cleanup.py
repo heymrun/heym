@@ -1,4 +1,4 @@
-"""`delete_workflows`, `delete_workflow_folders` and `delete_drive_files`: a chat turn's delete tools.
+"""`delete_workflows`, `delete_workflow_folders`, `delete_drive_files` and `delete_leftovers`.
 
 They are part of a build turn (`ChatBuildSession`), so the Chat tab, Heym Work, MCP `heym_chat`,
 A2A and the Heym node have them inside a turn, and MCP `tools/list` never shows them. Deletion
@@ -23,6 +23,14 @@ from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.chat_folders import delete_emptied_folder
+from app.api.chat_leftovers import (
+    LEFTOVER_NOT_FOUND,
+    LeftoverRow,
+    delete_leftover,
+    leftover_details,
+    leftover_name,
+    leftover_rows,
+)
 from app.api.files import delete_file_endpoint
 from app.api.workflows import delete_workflow
 from app.db.models import (
@@ -46,6 +54,7 @@ from app.services.chat_cleanup import (
     CLEANUP_TOOL_NAMES,
     DELETE_DRIVE_FILES_TOOL,
     DELETE_FOLDERS_TOOL,
+    DELETE_LEFTOVERS_TOOL,
     DELETE_WORKFLOWS_TOOL,
     ID_ARGUMENT,
     MAX_CLEANUP_ITEMS,
@@ -69,6 +78,8 @@ from app.services.workflow_lifecycle import (
 )
 from app.services.workflow_status import compute_trigger_status
 
+_Row = Workflow | LeftoverRow
+
 NOT_FOUND = "Not found, or it belongs to someone else. Only its owner can delete it."
 WIDGET_WORKFLOW = "It is a dashboard widget's workflow: use delete_dashboard_widget instead."
 TURN_TARGET = "This turn changes that workflow, so it cannot be deleted here."
@@ -87,6 +98,7 @@ _NOUNS = {
     DELETE_WORKFLOWS_TOOL: "workflows",
     DELETE_DRIVE_FILES_TOOL: "Drive files",
     DELETE_FOLDERS_TOOL: "folders",
+    DELETE_LEFTOVERS_TOOL: "leftovers",
 }
 _TRIGGER_TEXT = {
     "scheduled": "runs on a schedule",
@@ -148,6 +160,11 @@ CLEANUP_TOOL_SCHEMAS = [
         "workflow folders, with the folders and the user's own workflows inside,",
         "Folder ids, from list_workflow_folders.",
         note=" A folder without workflows that the user asked to delete goes right away.",
+    ),
+    _schema(
+        DELETE_LEFTOVERS_TOOL,
+        "credentials, data tables, global variables and files added during this conversation",
+        "Ids from the `leftovers` of run_once, or file ids from this chat.",
     ),
 ]
 
@@ -248,8 +265,9 @@ class ChatCleanupTools:
         if name == DELETE_FOLDERS_TOOL:
             return await self._call_folders(args, ids)
         rows = await self._rows(name, _uuids(ids))
-        refused = [{"id": i, "reason": NOT_FOUND} for i in ids if i not in rows]
-        allowed: dict[str, Workflow | GeneratedFile] = {}
+        unknown = LEFTOVER_NOT_FOUND if name == DELETE_LEFTOVERS_TOOL else NOT_FOUND
+        refused = [{"id": i, "reason": unknown} for i in ids if i not in rows]
+        allowed: dict[str, _Row] = {}
         for item_id, row in rows.items():
             reason = self._refusal(row)
             if reason is None:
@@ -269,19 +287,24 @@ class ChatCleanupTools:
                     if item_id not in agreed
                 ]
                 return await self._delete(name, agreed, refused)
-        items = (
-            await self._workflow_items(list(allowed.values()))
-            if name == DELETE_WORKFLOWS_TOOL
-            else await self._file_items(list(allowed.values()))
-        )
-        return self._propose(name, args, items, refused)
+        return self._propose(name, args, await self._items(name, list(allowed.values())), refused)
 
-    async def _rows(
-        self, name: str, ids: Sequence[uuid.UUID]
-    ) -> dict[str, Workflow | GeneratedFile]:
+    async def _items(self, name: str, rows: Sequence[_Row]) -> list[CleanupItem]:
+        if name == DELETE_WORKFLOWS_TOOL:
+            return await self._workflow_items(rows)
+        if name == DELETE_DRIVE_FILES_TOOL:
+            return await self._file_items(rows)
+        return [
+            CleanupItem(str(row.id), _name(row), await leftover_details(self.db, self.user, row))
+            for row in rows
+        ]
+
+    async def _rows(self, name: str, ids: Sequence[uuid.UUID]) -> dict[str, _Row]:
         """The user's own items among `ids`. Administrators get no more here than anyone."""
         if not ids:
             return {}
+        if name == DELETE_LEFTOVERS_TOOL:
+            return await leftover_rows(self.db, self.user, self.conversation_id, ids)
         model = Workflow if name == DELETE_WORKFLOWS_TOOL else GeneratedFile
         result = await self.db.execute(
             select(model).where(model.id.in_(ids), model.owner_id == self.user.id)
@@ -289,7 +312,7 @@ class ChatCleanupTools:
         found = {str(row.id): row for row in result.scalars().all()}
         return {str(i): found[str(i)] for i in ids if str(i) in found}
 
-    def _refusal(self, row: Workflow | GeneratedFile) -> str | None:
+    def _refusal(self, row: _Row) -> str | None:
         if not isinstance(row, Workflow):
             return None
         if row.kind == "dashboard_widget":
@@ -337,7 +360,7 @@ class ChatCleanupTools:
     async def _delete(
         self,
         name: str,
-        rows: dict[str, Workflow | GeneratedFile],
+        rows: dict[str, _Row],
         refused: list[dict[str, str]],
     ) -> BuildToolOutcome:
         """Delete each item on its own, so one refusal does not stop the others."""
@@ -350,6 +373,8 @@ class ChatCleanupTools:
                 if name == DELETE_WORKFLOWS_TOOL:
                     await delete_workflow(row_id, current_user=self.user, db=self.db)
                     self.deleted_workflow_ids.add(row_id)
+                elif name == DELETE_LEFTOVERS_TOOL:
+                    await delete_leftover(self.db, self.user, rows[item_id])
                 else:
                     await delete_file_endpoint(row_id, user=self.user, db=self.db)
             except HTTPException as exc:
@@ -637,11 +662,11 @@ class ChatCleanupTools:
         proposals = [proposal for proposal in self.proposals.values() if proposal.items]
         if not proposals or has_question(reply_text):
             return ""
-        if any(proposal.suggested for proposal in proposals) and await self._messages_wait():
+        if any(proposal.suggested for proposal in proposals) and await self.messages_wait():
             proposals = [proposal for proposal in proposals if not proposal.suggested]
         return question_block(proposals)
 
-    async def _messages_wait(self) -> bool:
+    async def messages_wait(self) -> bool:
         if self.conversation_id is None:
             return False
         result = await self.db.execute(
@@ -758,5 +783,5 @@ def _deletion_outcome(
     )
 
 
-def _name(row: Workflow | GeneratedFile) -> str:
-    return row.name if isinstance(row, Workflow) else row.filename
+def _name(row: _Row) -> str:
+    return row.name if isinstance(row, Workflow) else leftover_name(row)

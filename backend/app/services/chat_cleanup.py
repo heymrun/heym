@@ -28,18 +28,21 @@ from app.services.heym_chat_node import split_clarify_questions
 DELETE_WORKFLOWS_TOOL = "delete_workflows"
 DELETE_DRIVE_FILES_TOOL = "delete_drive_files"
 DELETE_FOLDERS_TOOL = "delete_workflow_folders"
+DELETE_LEFTOVERS_TOOL = "delete_leftovers"
 CLEANUP_TOOL_NAMES = frozenset(
-    {DELETE_WORKFLOWS_TOOL, DELETE_DRIVE_FILES_TOOL, DELETE_FOLDERS_TOOL}
+    {DELETE_WORKFLOWS_TOOL, DELETE_DRIVE_FILES_TOOL, DELETE_FOLDERS_TOOL, DELETE_LEFTOVERS_TOOL}
 )
 ID_ARGUMENT = {
     DELETE_WORKFLOWS_TOOL: "workflow_ids",
     DELETE_DRIVE_FILES_TOOL: "file_ids",
     DELETE_FOLDERS_TOOL: "folder_ids",
+    DELETE_LEFTOVERS_TOOL: "item_ids",
 }
 QUESTION_ID = {
     DELETE_WORKFLOWS_TOOL: "cleanup_workflows",
     DELETE_DRIVE_FILES_TOOL: "cleanup_files",
     DELETE_FOLDERS_TOOL: "cleanup_folders",
+    DELETE_LEFTOVERS_TOOL: "cleanup_leftovers",
 }
 _DEFAULT_QUESTION = {
     DELETE_WORKFLOWS_TOOL: "Which of these workflows should be deleted? This cannot be undone.",
@@ -47,6 +50,9 @@ _DEFAULT_QUESTION = {
     DELETE_FOLDERS_TOOL: (
         "Which of these folders should be deleted, with the workflows inside? "
         "This cannot be undone."
+    ),
+    DELETE_LEFTOVERS_TOOL: (
+        "The one-time job is done. Which of these should be deleted too? This cannot be undone."
     ),
 }
 
@@ -235,6 +241,8 @@ Never use delete_workflows to empty a folder.
 - Afterwards say in one sentence what was deleted and what was not, with the reason the result \
 gives, and keep working with the version that stays.
 - A dashboard widget goes through delete_dashboard_widget, never through delete_workflows.
+- delete_leftovers deletes credentials, data tables, global variables and files that were added \
+during this conversation for a one-time job or a test, and nothing older.
 """
 
 _OFFER_RULES = """\

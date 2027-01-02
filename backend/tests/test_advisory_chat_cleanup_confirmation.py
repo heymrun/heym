@@ -322,12 +322,12 @@ class ChatCleanupTests(unittest.IsolatedAsyncioTestCase):
         await turn.call("delete_workflows", args)
         self.assertEqual(await turn.closing_question("Hm.\n```heym-clarify\n{}\n```"), "")
         self.assertIn("heym-clarify", await turn.closing_question("Done."))
-        with patch.object(turn.cleanup, "_messages_wait", return_value=True):
+        with patch.object(turn.cleanup, "messages_wait", return_value=True):
             self.assertEqual(await turn.closing_question("Done."), "")
             # A deletion the user asked for is still confirmed.
             await turn.call("delete_workflows", {**args, "suggested": False})
             self.assertIn("heym-clarify", await turn.closing_question("Done."))
-        self.assertFalse(await turn.cleanup._messages_wait())
+        self.assertFalse(await turn.cleanup.messages_wait())
 
     async def test_a2a_and_node_turns_never_offer_but_still_delete_on_request(self) -> None:
         turn = self._turn(offer=False)

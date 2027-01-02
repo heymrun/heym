@@ -1658,6 +1658,7 @@ async def list_persisted_active_executions_for_user(
         STATUS_QUEUED,
         STATUS_WAITING_FOR_MAIN,
     )
+    from app.services.one_time_run_record import TEMPORARY_WORKFLOW_KIND
     from app.services.workflow_access import workflow_access_clause
 
     # Keep queued runs visible during the handoff interval
@@ -1678,6 +1679,7 @@ async def list_persisted_active_executions_for_user(
                 ActiveWorkflowExecution.cancel_requested_at.is_not(None),
             ),
             workflow_access_clause(user_id),
+            Workflow.kind != TEMPORARY_WORKFLOW_KIND,
         )
         .order_by(WorkflowRunQueue.enqueued_at.desc())
     )
@@ -1716,6 +1718,7 @@ async def list_persisted_active_executions_for_user(
             ),
             ActiveWorkflowExecution.cancel_requested_at.is_(None),
             workflow_access_clause(user_id),
+            Workflow.kind != TEMPORARY_WORKFLOW_KIND,
         )
         .order_by(ActiveWorkflowExecution.started_at.desc())
     )
@@ -1752,6 +1755,8 @@ class PendingReviewExecutionRecord:
     inputs: dict = field(default_factory=dict)
     node_results: list[dict[str, Any]] = field(default_factory=list)
     pending_kind: Literal["hitl", "codex"] = "hitl"
+    # A one-time job of Chat, whose workflow is temporary.
+    one_time: bool = False
 
 
 async def list_pending_review_executions_for_user(
@@ -1767,6 +1772,7 @@ async def list_pending_review_executions_for_user(
         HITLRequest,
         Workflow,
     )
+    from app.services.one_time_run_record import TEMPORARY_WORKFLOW_KIND
     from app.services.workflow_access import workflow_access_clause
 
     now = _utcnow()
@@ -1781,6 +1787,7 @@ async def list_pending_review_executions_for_user(
             ExecutionHistory.inputs.label("inputs"),
             ExecutionHistory.node_results.label("node_results"),
             literal("hitl").label("pending_kind"),
+            (Workflow.kind == TEMPORARY_WORKFLOW_KIND).label("one_time"),
         )
         .join(ExecutionHistory, ExecutionHistory.id == HITLRequest.execution_history_id)
         .join(Workflow, Workflow.id == HITLRequest.workflow_id)
@@ -1799,6 +1806,7 @@ async def list_pending_review_executions_for_user(
             ExecutionHistory.inputs.label("inputs"),
             ExecutionHistory.node_results.label("node_results"),
             literal("codex").label("pending_kind"),
+            (Workflow.kind == TEMPORARY_WORKFLOW_KIND).label("one_time"),
         )
         .join(
             ExecutionHistory,
@@ -1831,6 +1839,7 @@ async def list_pending_review_executions_for_user(
                 inputs=dict(row.inputs or {}),
                 node_results=list(row.node_results or []),
                 pending_kind=kind,
+                one_time=bool(row.one_time),
             )
         )
     records.sort(key=lambda item: item.started_at, reverse=True)

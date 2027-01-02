@@ -8,12 +8,18 @@ read-only database role.
 
 import uuid
 
-from sqlalchemy import String, case, cast, literal, null, or_, select, union_all
+from sqlalchemy import String, case, cast, func, literal, null, or_, select, union_all
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 from sqlalchemy.sql import ColumnElement, Select, Subquery
 
 from app.db.models import ExecutionHistory, RunHistory, Workflow
 from app.services.json_text_search import json_text_ilike
+from app.services.one_time_run_record import (
+    NAME_KEY,
+    ONE_TIME_RUN,
+    ONE_TIME_RUN_NAME,
+    TEMPORARY_WORKFLOW_KIND,
+)
 from app.services.workflow_access import workflow_access_clause
 
 # A recovery that could not re-run a run after a restart stores "failed". To a reader that
@@ -72,17 +78,23 @@ def run_history_rows(
     workflow_id: str | None = None,
     instance_id: str | None = None,
     is_admin: bool | None = None,
+    name_one_time_runs: bool = False,
 ) -> Subquery:
     """The filtered run list as a subquery; the caller counts, orders and pages it.
 
-    ``is_admin`` works as in ``workflow_access_clause``.
+    ``is_admin`` works as in ``workflow_access_clause``. ``name_one_time_runs`` reads the name
+    of a one-time run from its inputs; it is off by default, because Heym Work's database role
+    may not read that column.
     """
     exec_subq = (
         select(
             ExecutionHistory.id,
             ExecutionHistory.workflow_id,
             Workflow.name.label("workflow_name"),
-            literal("workflow").label("run_type"),
+            # A one-time run that waits for a review still has its temporary workflow.
+            case((Workflow.kind == TEMPORARY_WORKFLOW_KIND, ONE_TIME_RUN), else_="workflow").label(
+                "run_type"
+            ),
             ExecutionHistory.started_at,
             ExecutionHistory.status,
             ExecutionHistory.execution_time_ms,
@@ -120,9 +132,13 @@ def run_history_rows(
     if workflow_id or filters_to_workflow_runs(instance_id):
         return exec_subq.subquery()
 
+    one_time_name: ColumnElement = literal(ONE_TIME_RUN_NAME)
+    if name_one_time_runs:
+        one_time_name = func.coalesce(RunHistory.inputs[NAME_KEY].as_string(), ONE_TIME_RUN_NAME)
     run_display_name = case(
         (RunHistory.run_type == "dashboard_chat", "Dashboard Chat"),
         (RunHistory.run_type == "workflow_assistant", "Workflow Assistant"),
+        (RunHistory.run_type == ONE_TIME_RUN, one_time_name),
         else_=RunHistory.run_type,
     )
     run_subq = select(

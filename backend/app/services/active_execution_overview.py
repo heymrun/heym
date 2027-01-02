@@ -25,6 +25,7 @@ from app.services.execution_cancellation import (
     list_pending_review_executions_for_user,
     list_persisted_active_executions_for_user,
 )
+from app.services.one_time_run_record import TEMPORARY_WORKFLOW_KIND
 from app.services.workflow_access import workflow_access_clause
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,9 @@ async def collect_active_executions_for_user(
     Stitches together three independent reads. Any one of them can fail on its own, and
     a partial list is far more useful to callers than a 500: degrade section by section
     instead of failing the whole request.
+
+    A one-time job of Chat is listed only while it waits for a person: until then the chat turn
+    that runs it shows it, with its steps and Stop.
     """
 
     async def _read(section: str, coroutine: Any) -> Any:
@@ -84,6 +88,7 @@ async def collect_active_executions_for_user(
                 select(Workflow).where(
                     Workflow.id.in_(workflow_ids),
                     workflow_access_clause(user_id),
+                    Workflow.kind != TEMPORARY_WORKFLOW_KIND,
                 )
             ),
         )
@@ -127,6 +132,7 @@ async def collect_active_executions_for_user(
             node_results=record.node_results,
             status="pending",
             pending_kind=record.pending_kind,
+            one_time=record.one_time,
         )
 
     held_runs = (

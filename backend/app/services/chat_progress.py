@@ -25,6 +25,7 @@ _DRAFTING_MESSAGES = {
     "edit_workflow": "Planning the workflow changes",
     "patch_workflow": "Writing the workflow changes",
     "run_workflow_test": "Preparing a test run",
+    "run_once": "Preparing the one-time run",
     "execute_workflow": "Preparing the run",
     "save_prompt_suite": "Writing the eval suite",
     "save_agent_suite": "Writing the eval suite",

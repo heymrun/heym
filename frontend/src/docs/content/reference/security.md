@@ -51,7 +51,7 @@ Deactivation ends the person's access, not their workflows, because a team may s
 
 ## Data Retention
 
-Execution history and LLM traces older than `HEYM_DATA_RETENTION_DAYS` (default `90`) are deleted once a day. A run still waiting on a human review is kept. Set `0` to keep everything. Alert events have their own fixed 90-day window. The weekly execution-history maintenance then returns the freed disk space.
+Execution history and LLM traces older than `HEYM_DATA_RETENTION_DAYS` (default `90`) are deleted once a day, including the one-time runs of Chat. A run still waiting on a human review is kept. Set `0` to keep everything. Alert events have their own fixed 90-day window. The weekly execution-history maintenance then returns the freed disk space.
 
 ## Rate Limiting
 

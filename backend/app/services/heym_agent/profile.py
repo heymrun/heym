@@ -15,7 +15,8 @@ AGENT_CAPABILITIES = (
     "workflows in them (deleting a folder with workflows inside is confirmed first); build a new "
     "workflow or change one it built earlier in "
     "the conversation, test-run it with sample inputs (at most 5 test runs per message) and "
-    "fix it until a run passes; create, edit and run prompt and agent eval suites, including "
+    "fix it until a run passes; do a one-time job, such as sending one email or Slack message, in "
+    "a temporary workflow that is deleted afterwards; create, edit and run prompt and agent eval suites, including "
     "an agent's baseline; insert knowledge into an agent's persistent memory graph, turning "
     "the memory on when it is off and asking for the text when the request has none; report "
     "analytics, where workflows fail and why they are slow (by "
@@ -108,6 +109,13 @@ AGENT_SKILLS: tuple[AgentSkillInfo, ...] = (
         "Build or change a workflow, test-run it and fix it until a run passes.",
         ("build", "workflows", "testing"),
         ("Build a workflow that posts new Google Sheets rows to Slack.",),
+    ),
+    AgentSkillInfo(
+        "one-time-jobs",
+        "One-time jobs",
+        "Send an email or a message, or add a record, once: run a temporary workflow and delete it.",
+        ("one-time", "email", "messaging"),
+        ("Post this summary to #sales in Slack.",),
     ),
     AgentSkillInfo(
         "evals",

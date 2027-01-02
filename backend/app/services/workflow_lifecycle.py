@@ -4,7 +4,7 @@ import copy
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, union_all
+from sqlalchemy import func, select, text, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import CompoundSelect
 
@@ -119,6 +119,30 @@ async def close_expired_reviews(db: AsyncSession, workflow_id: UUID) -> int:
         ):
             closed += 1
     return closed
+
+
+async def release_analytics_snapshots(db: AsyncSession, workflow_id: UUID) -> None:
+    """Make way for deleting the workflow, which sets ``workflow_id`` to NULL on its snapshots.
+
+    Deletes only the snapshots that would then violate the unique constraint, because a row
+    without a workflow already exists for the same owner_id + bucket_start. The rest stay with
+    workflow_id=NULL, preserving historical analytics data.
+    """
+    await db.execute(
+        text(
+            """
+            DELETE FROM workflow_analytics_snapshots wf
+            WHERE wf.workflow_id = :workflow_id
+              AND EXISTS (
+                  SELECT 1 FROM workflow_analytics_snapshots n
+                  WHERE n.workflow_id IS NULL
+                    AND n.owner_id IS NOT DISTINCT FROM wf.owner_id
+                    AND n.bucket_start = wf.bucket_start
+              )
+        """
+        ),
+        {"workflow_id": str(workflow_id)},
+    )
 
 
 async def has_unfinished_workflow_executions(db: AsyncSession, workflow_id: UUID) -> bool:

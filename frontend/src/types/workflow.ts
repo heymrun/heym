@@ -1383,11 +1383,14 @@ export interface ExecutionHistoryEntry {
   executed_by_instance_name?: string | null;
 }
 
+/** `one_time_run`: Chat ran it once in a temporary workflow, which is deleted afterwards. */
+export type HistoryRunType = "workflow" | "dashboard_chat" | "workflow_assistant" | "one_time_run";
+
 export interface AllExecutionHistoryEntry {
   id: string;
   workflow_id: string | null;
   workflow_name: string;
-  run_type?: "workflow" | "dashboard_chat" | "workflow_assistant";
+  run_type?: HistoryRunType;
   inputs: Record<string, unknown>;
   outputs: Record<string, unknown>;
   node_results: NodeResult[];
@@ -1408,7 +1411,7 @@ export interface AllExecutionHistoryEntryLight {
   id: string;
   workflow_id: string | null;
   workflow_name: string;
-  run_type: "workflow" | "dashboard_chat" | "workflow_assistant";
+  run_type: HistoryRunType;
   started_at: string;
   status: string;
   execution_time_ms: number;
@@ -1454,6 +1457,8 @@ export interface ActiveExecutionItem {
   /** running = live worker; pending = waiting on HITL / Codex review; queued = waiting for a concurrency slot */
   status?: "running" | "pending" | "queued";
   pending_kind?: "hitl" | "codex" | null;
+  /** A one-time job of Chat that waits for a person; its temporary workflow has no canvas. */
+  one_time?: boolean;
   queue_position?: number | null;
   queue_size?: number | null;
 }

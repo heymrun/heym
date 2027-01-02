@@ -23,6 +23,7 @@ from app.db.session import async_session_maker
 from app.services.approval_step import NODE_TYPE as APPROVAL_STEP
 from app.services.approval_step import answered_output, is_approval_step
 from app.services.hitl_widget_filter import HitlWidgetFilter, ReviewSource, review_steps
+from app.services.one_time_run_record import TEMPORARY_WORKFLOW_KIND
 from app.services.review_deciders import (
     decidable_clause,
     ensure_may_decide,
@@ -564,6 +565,7 @@ def _review_source_candidates(user_id: uuid.UUID) -> tuple:
     return (
         review_access_clause(user_id),
         Workflow.kind != "dashboard_widget",
+        Workflow.kind != TEMPORARY_WORKFLOW_KIND,
         or_(
             cast(Workflow.nodes, Text).like('%"hitlEnabled"%'),
             cast(Workflow.nodes, Text).like('%"slackOperation"%'),

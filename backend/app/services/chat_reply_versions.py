@@ -75,11 +75,16 @@ READ_ONLY_CHAT_TOOLS = frozenset(
         "list_llm_models",
         # Only asks the user; the browser starts with their next message.
         "offer_browser_task",
+        # Only asks whether to send a result.
+        "offer_to_send",
     }
 )
 
 # A new picture beside the old one, nothing changed: regenerating a reply asks for exactly that.
 REPEATABLE_CHAT_TOOLS = frozenset({"generate_image"})
+
+# Their first call only asks; the step is then pending.
+_ASKING_TOOLS = CLEANUP_TOOL_NAMES | {"run_once"}
 
 REGENERATE_WHILE_RUNNING = "Wait for the reply to finish, or stop it, before regenerating it."
 SWITCH_WHILE_RUNNING = "Wait for the reply to finish, or stop it, before switching versions."
@@ -116,8 +121,8 @@ def is_action_tool(name: str) -> bool:
 
 def _took_action(call: Mapping[str, Any]) -> bool:
     name = str(call.get("name") or "")
-    if name in CLEANUP_TOOL_NAMES and call.get("status") == PENDING:
-        # It only asked the user; nothing was deleted.
+    if name in _ASKING_TOOLS and call.get("status") == PENDING:
+        # It only asked the user; nothing was deleted or run.
         return False
     return _is_locked(name) and call.get("response_summary") != NOT_RUN_AGAIN
 

@@ -30,6 +30,7 @@ def _active_record(**kwargs):
         "inputs": {},
         "running_node_ids": [],
         "node_results": [],
+        "one_time": False,
     }
     defaults.update(kwargs)
     return SimpleNamespace(**defaults)

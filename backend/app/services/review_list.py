@@ -27,6 +27,7 @@ from app.db.models import BoardCardRun, ExecutionHistory, GeneratedFile, HITLReq
 from app.services.chat_browser.approval import OpenQuestion, open_questions
 from app.services.drive_file_access import drive_file_access_rows
 from app.services.hitl_widget_filter import HitlWidgetFilter
+from app.services.one_time_run_record import TEMPORARY_WORKFLOW_KIND
 from app.services.review_deciders import (
     decidable_clause,
     deciders_of,
@@ -256,6 +257,8 @@ def _query(reader_id: uuid.UUID) -> Select:
             *_COLUMNS,
             ExecutionHistory.trigger_source,
             workflow_access_clause(reader_id).label("can_open"),
+            # Its workflow goes after the answer: nobody opens it, and it never starts again.
+            (Workflow.kind == TEMPORARY_WORKFLOW_KIND).label("is_one_time"),
             is_named_clause(reader_id).label("is_named"),
             # The card gave up on its run when nobody answered; it is started from the card.
             exists()
@@ -298,7 +301,7 @@ async def _listed(
             ListedReview(
                 id=row.id,
                 status=status,
-                workflow_id=row.workflow_id if row.can_open else None,
+                workflow_id=row.workflow_id if row.can_open and not row.is_one_time else None,
                 execution_history_id=row.execution_history_id if row.can_open else None,
                 workflow_name=row.workflow_name,
                 step_id=row.agent_node_id,
@@ -311,7 +314,12 @@ async def _listed(
                 asked_at=row.asked_at,
                 expires_at=row.expires_at,
                 can_decide=status == WAITING and request.is_readers,
-                can_ask_again=status == EXPIRED and row.can_open and not row.is_board_run,
+                can_ask_again=(
+                    status == EXPIRED
+                    and row.can_open
+                    and not row.is_board_run
+                    and not row.is_one_time
+                ),
                 deciders=[person.name for person in people.get(row.id, [])],
                 asked_in=places[row.id],
                 answered=_answered(

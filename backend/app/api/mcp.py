@@ -107,6 +107,7 @@ from app.services.mcp_progress import (
 )
 from app.services.mcp_session import mcp_session_store, mcp_sse_channels
 from app.services.oauth_tokens import hash_oauth_token
+from app.services.one_time_run_record import TEMPORARY_WORKFLOW_KIND
 from app.services.pending_execution import (
     needs_local_pending_persist,
     persist_pending_execution,
@@ -739,6 +740,7 @@ async def get_user_mcp_workflows(db: AsyncSession, user_id: uuid.UUID) -> list[W
             Workflow.mcp_enabled.is_(True),
             Workflow.owner_id == user_id,
             Workflow.kind != "dashboard_widget",
+            Workflow.kind != TEMPORARY_WORKFLOW_KIND,
         )
         .order_by(Workflow.name.asc())
     )
@@ -751,6 +753,7 @@ async def get_user_mcp_workflows(db: AsyncSession, user_id: uuid.UUID) -> list[W
             WorkflowShare.user_id == user_id,
             WorkflowShare.mcp_enabled.is_(True),
             Workflow.kind != "dashboard_widget",
+            Workflow.kind != TEMPORARY_WORKFLOW_KIND,
             # Re-verify current access rather than gate on is_explicit_share: the toggle
             # can be stored on a folder-only row too, and a user who still reaches the
             # workflow through a team share keeps the MCP tool they enabled, exactly as
@@ -783,6 +786,7 @@ async def get_all_user_workflows(db: AsyncSession, user_id: uuid.UUID) -> list[W
         select(Workflow)
         .where(
             Workflow.kind != "dashboard_widget",
+            Workflow.kind != TEMPORARY_WORKFLOW_KIND,
             or_(
                 Workflow.owner_id == user_id,
                 and_(
@@ -1199,6 +1203,7 @@ async def toggle_workflow_mcp(
     result = await db.execute(
         select(Workflow).where(
             Workflow.id == workflow_id,
+            Workflow.kind != TEMPORARY_WORKFLOW_KIND,
             workflow_access_clause(current_user.id),
         )
     )
