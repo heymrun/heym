@@ -66,11 +66,16 @@ class FormField:
 
 @dataclass(frozen=True)
 class SendRequest:
-    """A filled-in form that waits for approval."""
+    """A filled-in form that waits for approval.
+
+    With ``tool`` it is a tool of the website itself: ``button`` is its name, and ``fields`` is what is
+    passed to it.
+    """
 
     url: str
     button: str
     fields: tuple[FormField, ...] = ()
+    tool: bool = False
 
 
 @dataclass(frozen=True)
@@ -329,6 +334,7 @@ def _open_question(path: Path, user_id: uuid.UUID, now: datetime) -> OpenQuestio
                 url=str(stored["url"]),
                 button=str(stored["button"]),
                 fields=tuple(FormField(**field) for field in stored["fields"]),
+                tool=stored.get("tool") is True,
             )
         else:
             request = InputRequest(url=str(stored["url"]), message=str(stored["message"]))

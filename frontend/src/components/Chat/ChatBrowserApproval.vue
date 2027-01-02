@@ -8,9 +8,9 @@ import { questionSite } from "@/lib/chatBrowser";
 import { responseDetail } from "@/lib/responseDetail";
 
 /**
- * The form a paused browser is about to send, and what its user decides about it. The browser stays
- * on the page meanwhile, so an approval sends this form and a change is made in it. A question for the
- * user's own input is `ChatBrowserInput`.
+ * What a paused browser is about to do, and what its user decides about it: send a form, press a button
+ * in an account, or use a tool the website offers. The browser stays on the page meanwhile, so an
+ * approval does exactly this. A question for the user's own input is `ChatBrowserInput`.
  */
 interface Props {
   runId: string;
@@ -30,19 +30,59 @@ const noteField = ref<HTMLTextAreaElement | null>(null);
 const noteId = useId();
 
 const site = computed((): string => questionSite(props.question));
-/** A button in the user's account, such as Delete or Buy: it holds no form to show. */
-const pressing = computed(() => props.question.fields.length === 0 && props.question.button !== "");
+/** How each kind of step is asked about. */
+const WORDS = {
+  form: {
+    ask: (_button: string): string => "Send this",
+    place: "to",
+    label: "Approve the form before it is sent",
+    fields: "What will be sent",
+    again: "it is sent",
+    nothing: "Nothing was sent.",
+    approve: "Approve and send",
+    decline: "Don't send",
+    icon: Send,
+  },
+  // In the user's account, such as Delete or Buy: it holds no form to show.
+  button: {
+    ask: (button: string): string => `Press “${button}”`,
+    place: "on",
+    label: "Approve the button before it is pressed",
+    fields: "",
+    again: "the button is pressed",
+    nothing: "The button was not pressed.",
+    approve: "Approve",
+    decline: "Don't press",
+    icon: Check,
+  },
+  tool: {
+    ask: (button: string): string => `Use “${button}”`,
+    place: "on",
+    label: "Approve the website's tool before it is used",
+    fields: "What the tool gets",
+    again: "the tool is used",
+    nothing: "The tool was not used.",
+    approve: "Approve",
+    decline: "Don't use it",
+    icon: Check,
+  },
+};
+const kind = computed((): keyof typeof WORDS => {
+  if (props.question.tool) return "tool";
+  return props.question.fields.length === 0 && props.question.button !== "" ? "button" : "form";
+});
+const words = computed(() => WORDS[kind.value]);
 const title = computed((): string => {
-  const place = site.value ? ` ${pressing.value ? "on" : "to"} ${site.value}` : "";
-  return pressing.value ? `Press “${props.question.button}”${place}?` : `Send this${place}?`;
+  const place = site.value ? ` ${words.value.place} ${site.value}` : "";
+  return `${words.value.ask(props.question.button)}${place}?`;
 });
 const settled = computed(() => {
-  const nothing = pressing.value ? "The button was not pressed." : "Nothing was sent.";
+  const nothing = words.value.nothing;
   switch (props.question.status) {
     case "approved":
       return { icon: Check, text: props.question.auto ? "Approved automatically" : "Approved" };
     case "changed":
-      return { icon: PenLine, text: `Changes requested. You will be asked again before ${pressing.value ? "the button is pressed" : "it is sent"}.` };
+      return { icon: PenLine, text: `Changes requested. You will be asked again before ${words.value.again}.` };
     case "declined":
       return { icon: X, text: `Not approved. ${nothing}` };
     case "expired":
@@ -116,7 +156,7 @@ const outlineClass = "border border-border bg-card text-foreground hover:bg-acce
   <section
     v-else
     class="flex flex-col gap-3 px-3 py-3 text-xs text-foreground"
-    :aria-label="pressing ? 'Approve the button before it is pressed' : 'Approve the form before it is sent'"
+    :aria-label="words.label"
     data-testid="chat-browser-approval"
   >
     <div role="status">
@@ -133,7 +173,7 @@ const outlineClass = "border border-border bg-card text-foreground hover:bg-acce
       v-if="question.fields.length > 0"
       class="grid max-h-72 grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-4 divide-y divide-border overflow-y-auto rounded-md border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       tabindex="0"
-      aria-label="What will be sent"
+      :aria-label="words.fields"
     >
       <div
         v-for="(field, index) in question.fields"
@@ -149,7 +189,13 @@ const outlineClass = "border border-border bg-card text-foreground hover:bg-acce
       </div>
     </dl>
     <p
-      v-if="question.button && !pressing"
+      v-if="kind === 'tool'"
+      class="text-muted-foreground"
+    >
+      This is a tool the website itself offers to AI agents. It can change something there.
+    </p>
+    <p
+      v-else-if="kind === 'form' && question.button"
       class="text-muted-foreground"
     >
       If you approve, the browser presses <span class="font-medium text-foreground">“{{ question.button }}”</span>.
@@ -214,11 +260,11 @@ const outlineClass = "border border-border bg-card text-foreground hover:bg-acce
             class="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
           />
           <component
-            :is="pressing ? Check : Send"
+            :is="words.icon"
             v-else
             class="h-3.5 w-3.5"
           />
-          {{ pressing ? "Approve" : "Approve and send" }}
+          {{ words.approve }}
         </button>
         <button
           type="button"
@@ -234,7 +280,7 @@ const outlineClass = "border border-border bg-card text-foreground hover:bg-acce
           :disabled="sending !== null"
           @click="answer('declined')"
         >
-          {{ pressing ? "Don't press" : "Don't send" }}
+          {{ words.decline }}
         </button>
       </div>
       <p

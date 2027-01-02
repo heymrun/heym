@@ -22,7 +22,7 @@ from app.services.playwright_code_generator import (
 )
 
 # In import order: each may import the ones before it.
-SANDBOX_MODULES = ("egress", "page_scripts", "driver")
+SANDBOX_MODULES = ("egress", "page_scripts", "page_find", "site_tools", "driver")
 _PACKAGE = "heym_browser"
 
 # Reads the script from the first line of stdin and leaves the rest of stdin to it.

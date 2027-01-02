@@ -330,7 +330,9 @@ def _by_question(
         else:
             fields = [BrowserFormField.model_validate(field) for field in request.fields]
             forms.append(
-                WaitingBrowserForm(**_about(browser), button=request.button, fields=fields)
+                WaitingBrowserForm(
+                    **_about(browser), button=request.button, fields=fields, tool=request.tool
+                )
             )
     return forms, inputs
 

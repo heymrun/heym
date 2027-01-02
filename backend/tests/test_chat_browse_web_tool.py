@@ -457,6 +457,16 @@ class ApprovalTests(_Rooted, IsolatedAsyncioTestCase):
         )
         self.assertNotIn("15:00", json.dumps(logged, default=str))
 
+    async def test_a_tool_of_the_website_is_asked_about_as_one(self) -> None:
+        for request, expected in (
+            (self.REQUEST, None),
+            (SendRequest("https://shop.example/", "Create cart", tool=True), True),
+        ):
+            self.REQUEST = request
+            decision, events = await self._ask(self._decide)
+            self.assertEqual(decision.kind, "approved")
+            self.assertEqual([event.get("tool") for event in events], [expected, expected])
+
     async def test_a_secret_goes_from_the_route_to_the_run_and_into_nothing_else(self) -> None:
         self.REQUEST = InputRequest(
             "https://shop.example/login",

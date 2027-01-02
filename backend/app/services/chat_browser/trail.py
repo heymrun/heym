@@ -26,6 +26,7 @@ class _Page:
     lines: set[str] = field(default_factory=set)
     texts: list[str] = field(default_factory=list)
     parts_read: set[int] = field(default_factory=set)
+    searched: set[str] = field(default_factory=set)
     # The stretch of the page that was on screen, in pixels.
     seen: tuple[int, int] | None = None
 
@@ -67,6 +68,7 @@ class Trail:
         if page is not None:
             page.seen = None
             page.parts_read.clear()
+            page.searched.clear()
 
     def read(self, part: int) -> bool:
         """Take in that a part of the text was read; whether it was the first time."""
@@ -75,6 +77,16 @@ class Trail:
             return True
         first = part not in page.parts_read
         page.parts_read.add(part)
+        return first
+
+    def searched(self, text: str) -> bool:
+        """Take in that the page was searched for a text; whether it was the first time."""
+        page = self._pages.get(self._at)
+        if page is None:
+            return True
+        words = " ".join(text.casefold().split())
+        first = words not in page.searched
+        page.searched.add(words)
         return first
 
     def look(self, view: dict[str, Any]) -> bool:

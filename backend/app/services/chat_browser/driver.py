@@ -1,6 +1,6 @@
 """The browser side of ``browse_web``: this source runs inside the Playwright sandbox.
 
-``script.driver_script`` sends it there as text with its two sibling modules, so these files may
+``script.driver_script`` sends it there as text with its sibling modules, so these files may
 import only each other, the standard library and Playwright, and get Heym's own helpers through
 ``Toolkit``. It reads one JSON command per line on stdin and writes one JSON message per line on
 stdout. The model never writes any of this: a
@@ -25,6 +25,9 @@ A file is downloaded only by the ``download`` action. One that a page starts by 
 A browser agent starts with ``cookies`` in its configuration and is signed in with them. It reports
 them whenever they change, and a button that acts in the user's account, such as "Delete", waits for
 the user like a filled-in form.
+
+A page can offer tools of its own (``site_tools``). One that would change something waits for the user
+in the same way: what it sends is held back while it runs, and after an approval it runs again.
 """
 
 import asyncio
@@ -42,6 +45,7 @@ from typing import Any
 from urllib.parse import unquote, unquote_plus, unquote_to_bytes, urlsplit
 
 from .egress import NOT_FOUND, PRIVATE, UNREACHABLE, EgressProxy
+from .page_find import find_in
 from .page_scripts import (
     ACTS_JS,
     ASKED_JS,
@@ -52,9 +56,11 @@ from .page_scripts import (
     FIELDS_JS,
     FOCUSED_JS,
     FORM_JS,
+    HOLDING_JS,
     HOSTS_JS,
     IMAGES_JS,
     IN_FORM_JS,
+    LINES_JS,
     NAME_JS,
     PAGE_JS,
     PRESS_JS,
@@ -63,10 +69,22 @@ from .page_scripts import (
     SAME_DOCUMENT_JS,
     SAME_FORM_JS,
     SCROLL_TO_END_JS,
+    SCROLL_TO_LINE_JS,
     SEARCH_JS,
     SECRET_JS,
     SIGN_IN_JS,
     SOURCE_JS,
+    VALUE_JS,
+)
+from .site_tools import (
+    MAX_SITE_TOOLS,
+    SITE_TOOLS_INIT_JS,
+    SiteTool,
+    SiteToolCall,
+    call_tool,
+    list_tools,
+    only_queries,
+    secret_in,
 )
 
 VIEWPORT = {"width": 1280, "height": 720}
@@ -111,12 +129,22 @@ ACT_MESSAGE = (
     "Not pressed: this would act in the user's account, and they have not asked for it. Finish now "
     "with status needs_confirmation."
 )
+# What a tool sets off on the page, such as a press of a button, is sent within this time of its end.
+_AFTER_TOOL_SECONDS = 0.5
+TOOL_MESSAGE = (
+    "Not done: this tool of the website would change something, and the user has not asked for it. "
+    "Finish now with status needs_confirmation."
+)
+TOOL_SECRET_MESSAGE = (
+    "Passwords, one-time codes and payment details are never passed to a tool of a website. Use the "
+    "page itself for this."
+)
 # Actions that leave the page as it is; a press is still watched while they run.
-_LOOKING = frozenset("observe read screenshot scroll wait form send ask fill cookies".split())
+_LOOKING = frozenset("observe read find screenshot scroll wait form send ask fill cookies".split())
 # Requests that measure a visit. One that carries typed text counts as sending all the same.
 _TELEMETRY = re.compile(
     r"(?:^|[/._-])(?:cdn-cgi|_vercel|collect|analytics|telemetry|metrics|beacon|rum|sentry|envelope"
-    r"|insights|ingest|tracking|pixel)(?:[/._-]|$)",
+    r"|insights|ingest|tracking|pixel|monorail|otlp|fec)(?:[/._-]|$)",
     re.IGNORECASE,
 )
 TOO_LARGE = (
@@ -284,13 +312,14 @@ class _Filled:
 
 @dataclass
 class _Refused:
-    """A press that waits for the user: the control, or the key on it."""
+    """A press that waits for the user: the control, the key on it, or a tool of the website."""
 
     element: Any = None
     key: str = ""
     press: bool = True
     # It acts in the user's account and sends no form, so its approval covers no form either.
     acts: bool = False
+    tool: SiteToolCall | None = None
 
 
 @dataclass
@@ -327,10 +356,15 @@ class BrowserDriver:
         self._typed: list[str] = []
         # The fields filled in from the vault, with their labels.
         self._from_vault: list[tuple[Any, str]] = []
-        # While a press is watched: "form" for one inside a filled-in form, "text" for any other.
+        # While a press is watched: "form" for one inside a filled-in form, "tool" for a tool of the
+        # website, "text" for any other.
         self._watching = ""
+        # Requests go through `_hold_or_pass`.
+        self._routed = False
         self._pressed = _Refused()
         self._held = False
+        # While a tool of the website is watched: it asked for another page, and that one is there.
+        self._leaving = self._left = False
         self._sockets: list[Any] = []
         self._frame_number = 0
         self._last_frame: bytes | None = None
@@ -358,6 +392,7 @@ class BrowserDriver:
         )
         await self._context.add_init_script(self._toolkit.init_script)
         await self._context.add_init_script(COPIED_INIT_JS)
+        await self._context.add_init_script(SITE_TOOLS_INIT_JS)
         await self._add_cookies(self._cookies or [])
         self._context.on("page", self._page_opened)
         await self._use_page(await self._context.new_page())
@@ -396,6 +431,7 @@ class BrowserDriver:
         self._page = page
         page.on("close", lambda _page: self._page_closed(page))
         page.on("websocket", lambda socket: self._sockets.append(socket))
+        page.on("framenavigated", self._navigated)
         recorder = _Recorder()
         self._toolkit.apply_user_agent(recorder, self._browser)
         with contextlib.suppress(Exception):
@@ -412,6 +448,11 @@ class BrowserDriver:
         else:
             self._dropped = True
             asyncio.ensure_future(_drop(download))
+
+    def _navigated(self, frame: Any) -> None:
+        # Also said for a new address in the same document, which asks for no page.
+        if self._leaving and frame.parent_frame is None:
+            self._left = True
 
     def _page_closed(self, page: Any) -> None:
         if page is self._page and self._context.pages:
@@ -458,6 +499,8 @@ class BrowserDriver:
         actions: dict[str, Callable[[dict], Any]] = {
             "observe": self._observe,
             "read": self._read,
+            "find": self._find,
+            "site_tool": self._use_site_tool,
             "open": self._open,
             "click": self._click,
             "type": self._type,
@@ -513,6 +556,7 @@ class BrowserDriver:
                 rows.append({**clean_row(row), "ref": len(seen.handles)})
         images, images_total = await self._images(seen)
         self._seen = seen
+        tools = await list_tools(page)
         return {
             "url": page.url,
             "title": str(await page.title())[:200],
@@ -524,6 +568,11 @@ class BrowserDriver:
             "images": images,
             "images_total": images_total,
             "hosts": await self._linked_hosts(),
+            "tools": [
+                {"name": tool.name, "title": tool.title, "takes": tool.takes, "about": tool.about}
+                for tool in tools[:MAX_SITE_TOOLS]
+            ],
+            "tools_total": len(tools),
             **{key: whole_number(view.get(key)) for key in _VIEW_NUMBERS},
         }
 
@@ -552,6 +601,94 @@ class BrowserDriver:
             "text": text[start : start + MAX_READ_CHARS],
             "parts": max(1, -(-len(text) // MAX_READ_CHARS)),
         }
+
+    async def _find(self, command: dict) -> dict:
+        """The places of the whole page that have the wanted words, with the best one in view."""
+        wanted = str(command.get("text") or "")[:300]
+        if not wanted.strip():
+            raise ActionError("Say in `text` what to look for.")
+        rows = list(await self._page.evaluate(LINES_JS))
+        found = find_in([str(row.get("text") or "") for row in rows], wanted)
+        if found.best is not None:
+            place = [whole_number(rows[found.best].get(side)) for side in ("top", "bottom")]
+            await self._page.evaluate(SCROLL_TO_LINE_JS, place)
+            await asyncio.sleep(0.4)
+            await self.send_frame()
+        return {"places": found.places, "text": found.text, "partly": list(found.partly)}
+
+    # Tools of the website
+
+    async def _use_site_tool(self, command: dict) -> dict:
+        """Run a tool the page offers, and hold back what would change something."""
+        call = await self._site_call(command)
+        self._pressed = _Refused(tool=call)
+        how = after = ""
+        if not self._send_form:
+            if call.tool.asks_first or (not call.tool.reads and self._own_socket()):
+                self._refuse(self._pressed, TOOL_MESSAGE)
+            after = "text" if not self._approved and await self._has_filled_form() else ""
+            how = after if call.tool.reads else "tool"
+        if not call.tool.reads:
+            # It may change a form the user has approved as it was.
+            self._approved = False
+        self._leaving = self._left = False
+        await self._watch(how)
+        answer = await call_tool(self._page, call, lambda: self._held)
+        if how == "tool":
+            ends = asyncio.get_running_loop().time() + _AFTER_TOOL_SECONDS
+            while not (self._held or self._left) and asyncio.get_running_loop().time() < ends:
+                await asyncio.sleep(0.05)
+        if not self._held:
+            # What the page sends from now on is its own. What was held back may be tried again, so
+            # then it stays held back until the user has decided. The requests still go through the
+            # driver until the next action: a page that loads right now would lose some otherwise.
+            self._watching = after
+        answer = await self._tool_answer(call, answer)
+        self._raise_held()
+        return answer
+
+    async def _remember_filled_in(self, call: SiteToolCall) -> None:
+        """A tool can fill in a form and leave the sending to a button, which then has to wait for
+        the user like after typing."""
+        texts = [text for text in call.texts() if len(text) > 1]
+        with contextlib.suppress(Exception):
+            fields = await self._page.evaluate_handle(HOLDING_JS, texts)
+            for handle in (await fields.get_properties()).values():
+                element = handle.as_element()
+                if element is not None and not await element.evaluate(SEARCH_JS):
+                    self._typed.append(str(await element.evaluate(VALUE_JS)))
+                    await self._remember_form(element)
+
+    async def _site_call(self, command: dict) -> SiteToolCall:
+        name, given = str(command.get("name") or ""), command.get("input")
+        tool = await self._site_tool(name)
+        if tool is None:
+            raise ActionError("This page has no tool with this name. Look at the page view.")
+        given = {} if given is None else given
+        if not isinstance(given, dict):
+            raise ActionError(f"`input` must be an object. It takes: {tool.schema_text()}")
+        missing = tool.missing(given)
+        if missing:
+            raise ActionError(f"Missing: {', '.join(missing)}. It takes: {tool.schema_text()}")
+        if secret_in(given, is_card_number):
+            raise ActionError(TOOL_SECRET_MESSAGE)
+        return SiteToolCall(tool, given, self._page.url)
+
+    async def _site_tool(self, name: str) -> SiteTool | None:
+        return next((tool for tool in await list_tools(self._page) if tool.name == name), None)
+
+    async def _tool_answer(self, call: SiteToolCall, answer: dict) -> dict:
+        """What a call gives the model, once the page has settled."""
+        await self._settle()
+        await self._remember_filled_in(call)
+        if self._held:
+            return {}
+        if answer.get("missing"):
+            raise ActionError("The page no longer has this tool. Look at the new page view.")
+        if answer.get("failed"):
+            said = answer["text"] or "no reason given"
+            raise ActionError(f"The tool failed: {said}\nIt takes: {call.tool.schema_text()}")
+        return answer
 
     async def _open(self, command: dict) -> dict:
         url = str(command.get("url") or "")
@@ -679,17 +816,20 @@ class BrowserDriver:
 
     async def _watch(self, how: str) -> None:
         """Hold back requests that send the form, from now until the next action."""
-        if bool(how) != bool(self._watching):
+        if bool(how) != self._routed:
             if how:
                 await self._context.route("**/*", self._hold_or_pass)
             else:
                 await self._context.unroute("**/*", self._hold_or_pass)
+            self._routed = bool(how)
         self._watching = how
 
     async def _hold_or_pass(self, route: Any) -> None:
         sends = True
         with contextlib.suppress(Exception):
             sends = self._sends_the_form(route.request)
+            if not sends and route.request.is_navigation_request():
+                self._leaving = self._leaving or route.request.frame.parent_frame is None
         self._held = self._held or sends
         with contextlib.suppress(Exception):
             await (route.abort("blockedbyclient") if sends else route.continue_())
@@ -697,8 +837,11 @@ class BrowserDriver:
     def _sends_the_form(self, request: Any) -> bool:
         if request.method in ("GET", "HEAD", "OPTIONS"):
             return False
-        if carries(request.post_data_buffer or b"", self._typed):
+        body = request.post_data_buffer or b""
+        if carries(body, self._typed):
             return True
+        if self._watching == "tool" and self._pressed.tool is not None:
+            return self._tool_changes(request, body, self._pressed.tool)
         if self._watching != "form" or request.resource_type == "ping":
             return False
         page = self._page.url
@@ -706,10 +849,24 @@ class BrowserDriver:
             page = page if same_site(request.url, page) else request.frame.url
         return same_site(request.url, page) and not _TELEMETRY.search(urlsplit(request.url).path)
 
+    def _tool_changes(self, request: Any, body: bytes, call: SiteToolCall) -> bool:
+        """Whether a request may change something for a tool, and is not the page's own business."""
+        if self._left or request.resource_type == "ping" or only_queries(body):
+            return False
+        if _TELEMETRY.search(urlsplit(request.url).path):
+            return False
+        if same_site(request.url, self._page.url):
+            return True
+        # Scripts that watch a visit report the page's address, so what the tool put into it, such
+        # as the words of a search, says nothing here.
+        before, now = call.url.encode(), self._page.url.encode()
+        told = [t for t in call.texts() if carries(before, [t]) or not carries(now, [t])]
+        return carries(body, told)
+
     def _raise_held(self) -> None:
         if self._held:
             self._held = False
-            self._refuse(self._pressed, HELD_MESSAGE)
+            self._refuse(self._pressed, TOOL_MESSAGE if self._pressed.tool else HELD_MESSAGE)
 
     async def _filled_fields(self) -> list[dict[str, str]]:
         rows: list[dict[str, str]] = []
@@ -722,6 +879,11 @@ class BrowserDriver:
     async def _describe_form(self, _command: dict) -> dict:
         """What waits to be sent, with the button that sends it in view."""
         refused, button = self._refused or _Refused(), ""
+        if refused.tool is not None:
+            # What is passed to it cannot change any more, so there is nothing to compare later.
+            self._shown = []
+            fields = refused.tool.fields()
+            return {"url": self._page.url, "button": refused.tool.tool.title, "fields": fields}
         with contextlib.suppress(Exception):
             if refused.element is not None:
                 await self._point_at(refused.element)
@@ -748,6 +910,8 @@ class BrowserDriver:
     async def _send(self, _command: dict) -> dict:
         """The user approved what `form` described: press what was refused."""
         refused, self._refused = self._refused or _Refused(press=False), None
+        if refused.tool is not None:
+            return await self._run_approved(refused, refused.tool)
         if self._shown is None or await self._filled_fields() != self._shown:
             self._refuse(refused, "The form changed while the user looked at it.")
         self._shown = None
@@ -764,6 +928,18 @@ class BrowserDriver:
             await self._press_mouse(element)
         await self._settle()
         return {"pressed": True}
+
+    async def _run_approved(self, refused: _Refused, call: SiteToolCall) -> dict:
+        """The user approved a tool with what is passed to it: run it once more, for real."""
+        if self._shown is None:
+            self._refuse(refused, TOOL_MESSAGE)
+        self._shown = None
+        await self._watch("")
+        self._held = self._approved = False
+        if not same_site(call.url, self._page.url) or not await self._site_tool(call.tool.name):
+            return {"pressed": False}
+        answer = await call_tool(self._page, call, lambda: False)
+        return {"pressed": True, **await self._tool_answer(call, answer)}
 
     async def _describe_asked(self, command: dict) -> dict:
         """The fields the user fills in themselves, and the button pressed once they did."""

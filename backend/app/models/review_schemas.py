@@ -168,12 +168,14 @@ class WaitingBrowserItem(WaitingBrowserBase):
 class WaitingBrowserForm(WaitingBrowserBase):
     """A filled-in website form a browser of the reader waits with.
 
+    With `tool` it is a tool of the website itself: `button` is its name, `fields` what is passed to it.
     It is answered through the chat it runs in: `POST /api/chats/{conversation_id}/browser/
     {run_id}/decision`.
     """
 
     button: str
     fields: list[BrowserFormField]
+    tool: bool = False
 
 
 class WaitingBrowserInput(WaitingBrowserBase):
