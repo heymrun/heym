@@ -344,7 +344,8 @@ async function selectAction(action: ShowcaseAction): Promise<void> {
 
   if (action.kind === "docs" && action.docTarget) {
     closeShowcase();
-    await router.push(getDocPath(action.docTarget.categoryId, action.docTarget.slug));
+    const { categoryId, slug, section } = action.docTarget;
+    await router.push(getDocPath(categoryId, slug, section));
   }
 }
 

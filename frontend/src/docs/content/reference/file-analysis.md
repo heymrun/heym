@@ -118,10 +118,10 @@ You can watch it. While the step runs, Heym shows the browser under it with a ne
 
 What you ask for is rarely in the first view of a page. Besides scrolling and following links, the browser has two shorter ways, and the model that works in it decides at each step whether to take one. There is nothing to switch on.
 
-- **Tools of the website**: some websites offer tools for AI agents, such as a product search or an order lookup, through the WebMCP standard. The browser sees the tools of the page it is on and can call one instead of clicking through the page. The step then reads, for example, *Using the website's tool "Search catalog"*.
+- **Tools of the website**: some websites offer tools for AI agents, such as a product search or an order lookup, through the WebMCP standard. The browser sees the tools of the page it is on and can call one instead of clicking through the page. On [heym.run](https://heym.run), for example, it can ask for an overview of Heym or open the right page. The step then reads *Using the website's tool "Get Heym overview"*.
 - **Search in the page**: it can look for words in the whole text of a long page and goes straight to the best place. This works on every website.
 
-A tool that only reads something or opens a page runs at once. One that would change something, such as filling a cart or cancelling an order, waits for [your approval](#approving-a-form). Passwords, codes and card details are never passed to a tool.
+A tool that only reads something or opens a page runs at once. One that would change something, such as making a booking or cancelling an order, waits for [your approval](#approving-a-form). Passwords, codes and card details are never passed to a tool.
 
 #### Approving a form
 

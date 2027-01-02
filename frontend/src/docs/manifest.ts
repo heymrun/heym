@@ -189,8 +189,8 @@ export const DOCS_MANIFEST: Record<string, DocCategory> = {
   },
 };
 
-export function getDocPath(categoryId: string, slug: string): string {
-  return `/docs/${categoryId}/${slug}`;
+export function getDocPath(categoryId: string, slug: string, section?: string): string {
+  return `/docs/${categoryId}/${slug}${section ? `#${section}` : ""}`;
 }
 
 export function getPrevNextDoc(

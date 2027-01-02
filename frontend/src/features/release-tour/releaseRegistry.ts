@@ -45,13 +45,13 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
       title: "Chat uses the tools of a website",
       blocks: [{
         type: "prose",
-        markdown: "Some websites offer tools for AI agents, such as a product search, through the WebMCP standard. When Chat works on such a website, its browser sees these tools and decides at each step whether one of them is quicker than clicking through the page. On every other website it can now search the whole text of a long page and go straight to the right place. A tool that only reads runs at once. One that would change something, such as filling a cart, waits for you: you see its name and what it gets, and approve it, ask for a change, or decline.",
+        markdown: "Some websites, [heym.run](https://heym.run) among them, offer tools for AI agents through the WebMCP standard: a search, a summary, or a way to open the right page. When Chat works on such a website, its browser sees these tools and decides at each step whether one of them is quicker than clicking through the page. On every other website it can now search the whole text of a long page and go straight to the right place. A tool that only reads runs at once. One that would change something, such as making a booking, waits for you: you see its name and what it gets, and approve it, ask for a change, or decline.",
       }],
       tour: {
         description: "On websites that offer tools for AI agents, Chat finds things without clicking through every page.",
-        useCases: ["Search the catalog of a shop in one step", "Find the return policy on a long page", "Check what goes into a cart before it is created"],
+        useCases: ["Ask heym.run what Heym is and open its docs", "Find the opening hours on a long page", "Approve a booking before a website's tool makes it"],
         tourVisual: "chat-site-tools",
-        docTarget: { categoryId: "reference", slug: "file-analysis", title: "File Analysis" },
+        docTarget: { categoryId: "reference", slug: "file-analysis", section: "using-a-website", title: "Using a website" },
       },
     }],
   },

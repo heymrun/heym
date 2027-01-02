@@ -41,6 +41,8 @@ export type DashboardShowcaseTab =
 export interface ShowcaseDocTarget {
   categoryId: string;
   slug: string;
+  /** The id of a heading in the article, to open it there. */
+  section?: string;
   title?: string;
 }
 

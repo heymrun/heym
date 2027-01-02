@@ -102,7 +102,7 @@ function openDocs(): void {
   if (!target) return;
 
   complete();
-  void router.push(getDocPath(target.categoryId, target.slug));
+  void router.push(getDocPath(target.categoryId, target.slug, target.section));
 }
 
 /** Clicking anywhere else dismisses the panel. It has no backdrop to catch the click. */
