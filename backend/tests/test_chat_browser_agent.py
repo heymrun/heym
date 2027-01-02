@@ -10,7 +10,13 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from app.services.chat_browser import agent
-from app.services.chat_browser.agent import BrowseResult, BrowseRun, describe_page, step_text
+from app.services.chat_browser.agent import (
+    MAX_SITE_TOOLS,
+    BrowseResult,
+    BrowseRun,
+    describe_page,
+    step_text,
+)
 from app.services.chat_browser.approval import (
     AskedField,
     Decision,
@@ -1187,14 +1193,30 @@ class SiteToolTests(_Loop):
         told = requests[1]["messages"][-1]["content"]
         self.assertIn("The tool answered:\n<page>\nLamp  20 EUR (https://shop.example/lamp)", told)
         self.assertEqual(result.steps[1].text, 'Using the website\'s tool "Search catalog"')
+        # The chat can say what the website offered and what was used.
+        self.assertEqual(result.site_tools, {"Search catalog": True, "Create cart": False})
+
+    async def test_a_tool_that_failed_was_not_used(self) -> None:
+        browser = _Browser({"observe": _TOOLS, "site_tool": {"ok": False, "error": "Sold out"}})
+        result, _ = await self._run(browser, self.SEARCH, self.END)
+        self.assertEqual(result.site_tools, {"Search catalog": False, "Create cart": False})
+
+    async def test_a_website_with_endless_tools_does_not_fill_the_result(self) -> None:
+        many = [
+            {"name": f"t{n}", "title": f"Tool {n}", "takes": "", "about": ""} for n in range(90)
+        ]
+        browser = _Browser({"observe": {**_TOOLS, "tools": many}})
+        result, _ = await self._run(browser, self.END)
+        self.assertEqual(len(result.site_tools), MAX_SITE_TOOLS)
 
     async def test_only_a_page_with_tools_offers_the_call(self) -> None:
         browser = _Browser()
-        _result, requests = await self._run(browser, self.SEARCH, self.END)
+        result, requests = await self._run(browser, self.SEARCH, self.END)
         self.assertNotIn("site_tool", self._offered(requests[0]))
         self.assertNotIn("Tools of this website:", requests[0]["messages"][1]["content"])
         self.assertIn("no tool named site_tool", requests[1]["messages"][-1]["content"])
         self.assertEqual([name for name, _ in browser.actions], ["open"])
+        self.assertEqual(result.site_tools, {})
 
     async def test_an_agents_website_is_not_named_by_its_tools(self) -> None:
         said = {"ok": True, "text": '{"url": "https://www.shop.example/lamp"}'}
@@ -1270,6 +1292,7 @@ class SiteToolTests(_Loop):
     async def test_an_approved_tool_runs_and_its_answer_is_told(self) -> None:
         result, requests = await self._decide(self.CART, self.END, answers=["approved"])
         self.assertEqual(result.status, "done")
+        self.assertEqual(result.site_tools, {"Search catalog": False, "Create cart": True})
         fields = (FormField("id", "a7"),)
         self.assertEqual(self.asked, [SendRequest(_VIEW["url"], "Create cart", fields, tool=True)])
         told = requests[1]["messages"][-1]["content"]
@@ -1292,6 +1315,7 @@ class SiteToolTests(_Loop):
         result, _ = await self._decide(self.CART, answers=["declined"])
         self.assertEqual(result.status, "not_sent")
         self.assertIn('"Create cart" is not used', result.answer)
+        self.assertFalse(any(result.site_tools.values()))
         self.assertNotIn("send", [name for name, _ in self.browser.actions])
         failed = {"ok": False, "error": "The tool failed: Sold out"}
         _result, requests = await self._decide(

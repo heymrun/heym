@@ -175,6 +175,20 @@ class CallTests(_Rooted, IsolatedAsyncioTestCase):
         # The page itself is not kept in Traces.
         self.assertNotIn("Post of Ada", str(self.record_llm_trace.call_args))
 
+    async def test_the_chat_learns_which_tools_the_website_has(self) -> None:
+        call = {"url": "shop.example", "task": "Find a lamp"}
+        outcome = await self._tools().call("browse_web", call)
+        self.assertNotIn("website_tools", json.loads(outcome.result))
+        self.result.site_tools = {"Search catalog": True, "Create cart": False}
+        outcome = await self._tools().call("browse_web", call)
+        payload = json.loads(outcome.result)
+        self.assertEqual(
+            payload["website_tools"],
+            {"offered": ["Search catalog", "Create cart"], "used": ["Search catalog"]},
+        )
+        # Their names are the website's words.
+        self.assertTrue(payload["untrusted_web_content"])
+
     async def test_frames_reach_the_stream_as_small_events_and_the_picture_goes(self) -> None:
         progress = ToolProgress()
         events: list[dict] = []

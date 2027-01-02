@@ -38,6 +38,10 @@ With the real driver (Chromium 145, proxy, reduced automation flags), on 2027-01
   using the experimental DevTools domain. With it, Target's tool was not visible at all.
 - **The model in the browser decides**, per round. It sees the page and the site's tools together.
   The chat model cannot know before the page is open.
+- **The chat model passes the wish on and learns what there was.** When the user asks for the
+  website's tools, it says so in `task`. `website_tools` in the result has the titles the pages
+  offered and the ones used. A first version told the chat model not to mention them in `task`: the
+  browser then never heard that the user wanted them, and the chat could not say what the site has.
 - **The existing approval decides what may be changed.** No new kind of permission.
 - Only tools of the page itself count, not of frames in it, and only on secure pages, as in Chrome.
 - Forms that are marked up as tools (`toolname`) are ordinary forms to the browser and stay that.
