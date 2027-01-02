@@ -175,6 +175,20 @@ class CallTests(_Rooted, IsolatedAsyncioTestCase):
         # The page itself is not kept in Traces.
         self.assertNotIn("Post of Ada", str(self.record_llm_trace.call_args))
 
+    async def test_the_chat_learns_which_tools_the_website_has(self) -> None:
+        call = {"url": "shop.example", "task": "Find a lamp"}
+        outcome = await self._tools().call("browse_web", call)
+        self.assertNotIn("website_tools", json.loads(outcome.result))
+        self.result.site_tools = {"Search catalog": True, "Create cart": False}
+        outcome = await self._tools().call("browse_web", call)
+        payload = json.loads(outcome.result)
+        self.assertEqual(
+            payload["website_tools"],
+            {"offered": ["Search catalog", "Create cart"], "used": ["Search catalog"]},
+        )
+        # Their names are the website's words.
+        self.assertTrue(payload["untrusted_web_content"])
+
     async def test_frames_reach_the_stream_as_small_events_and_the_picture_goes(self) -> None:
         progress = ToolProgress()
         events: list[dict] = []
@@ -456,6 +470,16 @@ class ApprovalTests(_Rooted, IsolatedAsyncioTestCase):
             (logged["action"], logged["decision"]), ("chat.browse_web_decision", "changed")
         )
         self.assertNotIn("15:00", json.dumps(logged, default=str))
+
+    async def test_a_tool_of_the_website_is_asked_about_as_one(self) -> None:
+        for request, expected in (
+            (self.REQUEST, None),
+            (SendRequest("https://shop.example/", "Create cart", tool=True), True),
+        ):
+            self.REQUEST = request
+            decision, events = await self._ask(self._decide)
+            self.assertEqual(decision.kind, "approved")
+            self.assertEqual([event.get("tool") for event in events], [expected, expected])
 
     async def test_a_secret_goes_from_the_route_to_the_run_and_into_nothing_else(self) -> None:
         self.REQUEST = InputRequest(

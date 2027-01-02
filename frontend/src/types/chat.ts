@@ -76,6 +76,8 @@ export interface BrowserQuestion {
   status: 'waiting' | 'approved' | 'changed' | 'declined' | 'filled' | 'expired'
   /** Approved by auto-approve, not by a click. */
   auto: boolean
+  /** A tool the website offers to agents waits: `button` is its name, `fields` what it gets. */
+  tool?: boolean
 }
 
 /** The user's answer; `note` says what to change, `values` is what they typed for each input. */

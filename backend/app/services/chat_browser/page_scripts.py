@@ -144,6 +144,17 @@ SCROLL_TO_END_JS = (
 }"""
 )
 
+# Brings a line of the page, given by its place on the screen, into view unless it is there already.
+SCROLL_TO_LINE_JS = (
+    r"""([top, bottom]) => {
+  if (top >= 0 && bottom <= innerHeight) return;
+  const area = ("""
+    + SCROLLER_JS
+    + r""")();
+  if (area) area.scrollTop += top - innerHeight / 3;
+}"""
+)
+
 # The text of a page line by line as it is laid out, with the place of each line. A link that is a line
 # of its own, or belongs to an entry of a list, is followed by its address, so that a title or a date
 # and where it leads stay together. Menus and footers go without.
@@ -505,6 +516,19 @@ FIELDS_JS = (
 
 NAME_JS = r"""(el) => String(el.getAttribute('aria-label')
   || (el.tagName === 'INPUT' ? el.value : '') || el.innerText || el.getAttribute('title') || '')"""
+
+# The fields that hold one of these texts, such as what a tool of the website was given.
+VALUE_JS = "(el) => String(el.value === undefined ? el.innerText : el.value).trim()"
+HOLDING_JS = (
+    """(texts) => {
+  const valueOf = """
+    + VALUE_JS
+    + """;
+  return Array.from(document.querySelectorAll('input:not([type=hidden]),textarea,select,'
+    + '[contenteditable=""],[contenteditable=true]')).filter((el) => texts.includes(valueOf(el)))
+    .slice(0, 10);
+}"""
+)
 
 FORM_JS = "(el) => el.form || el.closest('form')"
 IN_FORM_JS = "(el) => Boolean(el.form || el.closest('form'))"

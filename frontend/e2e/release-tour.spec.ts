@@ -52,6 +52,23 @@ test("opens every shipped feature from the launcher", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("a feature's docs link opens the section about it", async ({ page }) => {
+  const slide = RELEASE_CATALOG.slides.find((item) => item.docTarget?.section);
+  test.skip(!slide, "no shipped feature links to a section");
+  const { title, section } = slide!.docTarget!;
+  await prepareAuthenticatedPage(page);
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "New in Heym — open the release tour" }).click();
+  const tour = page.getByRole("dialog", { name: /New in Heym/ });
+  await tour.getByRole("button", { name: "Start tour" }).click();
+  await tour.getByRole("button", { name: `Go to ${slide!.title}`, exact: true }).click();
+  await tour.getByRole("button", { name: title, exact: true }).click();
+
+  await expect(page).toHaveURL(new RegExp(`#${section}$`));
+  await expect(page.locator(`#${section}`)).toBeInViewport();
+});
+
 for (const path of ["/", "/chats", "/docs", "/evals"]) {
   test(`keeps the header launcher in place while searching on ${path}`, async ({ page }) => {
     await prepareAuthenticatedPage(page);

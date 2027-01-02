@@ -357,6 +357,28 @@ test("a button in a browser agent's account is asked about by its name", async (
   await expect(view.getByText("Not approved. The button was not pressed.")).toBeVisible();
 });
 
+test("a tool of the website is asked about with its name and what it gets", async ({ page }, testInfo) => {
+  const chat = await openRunningChat(page);
+  const view = page.getByTestId("chat-browser-view");
+  const tool = (status: string): StreamEvent => ({
+    ...question(FIRST, chat.userId, status),
+    button: "Create cart", fields: [{ name: "item", value: "Wool Runner" }, { name: "quantity", value: "1" }], tool: true,
+  });
+  await expect.poll(async () => {
+    await push(page, [started, frame(1), step(2, "Using the website's tool \"Create cart\"", "done"), tool("waiting")]);
+    return view.count();
+  }).toBe(1);
+  const card = view.getByRole("region", { name: "Approve the website's tool before it is used" });
+  await expect(card.getByRole("heading", { name: "Use “Create cart” on example.com?" })).toBeVisible();
+  await expect(card.getByLabel("What the tool gets")).toContainText("Wool Runner");
+  await expect(card.getByText(/press|send/i)).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("site-tool.png") });
+  await card.getByRole("button", { name: "Don't use it" }).click();
+  await expect.poll(() => chat.decisions).toEqual([{ question_id: FIRST, decision: "declined", note: "" }]);
+  await push(page, [tool("declined")]);
+  await expect(view.getByText("Not approved. The tool was not used.")).toBeVisible();
+});
+
 test("a password goes from the form to the browser, and is gone from the page after that", async ({ page }, testInfo) => {
   const chat = await openRunningChat(page);
   const view = page.getByTestId("chat-browser-view");

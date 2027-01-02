@@ -20,12 +20,12 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
     releaseId: "2026.44",
     publishedAt: new Date("2027-01-02T12:00:00Z"),
-    headline: "One-time jobs in Chat",
+    headline: "One-time jobs in Chat, and websites with tools of their own",
     releaseTour: {
       label: "New in Heym",
       introTitle: "New in this release",
-      introDescription: "Let Chat send an email or a Slack message for you, without a workflow that stays behind.",
-      sectionOrder: ["chat-one-time-jobs"],
+      introDescription: "Let Chat send an email or a Slack message for you without a workflow that stays behind, and find things on a website faster.",
+      sectionOrder: ["chat-one-time-jobs", "chat-site-tools"],
     },
     sections: [{
       id: "chat-one-time-jobs",
@@ -39,6 +39,19 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Email a report Chat just made", "Post one message to a Slack channel", "Add a single row to a spreadsheet"],
         tourVisual: "chat-one-time-jobs",
         docTarget: { categoryId: "tabs", slug: "chat-tab", title: "Chat Tab" },
+      },
+    }, {
+      id: "chat-site-tools",
+      title: "Chat uses the tools of a website",
+      blocks: [{
+        type: "prose",
+        markdown: "Some websites, [heym.run](https://heym.run) among them, offer tools for AI agents through the WebMCP standard: a search, a summary, or a way to open the right page. When Chat works on such a website, its browser sees these tools and decides at each step whether one of them is quicker than clicking through the page. On every other website it can now search the whole text of a long page and go straight to the right place. A tool that only reads runs at once. One that would change something, such as making a booking, waits for you: you see its name and what it gets, and approve it, ask for a change, or decline.",
+      }],
+      tour: {
+        description: "On websites that offer tools for AI agents, Chat finds things without clicking through every page.",
+        useCases: ["Ask heym.run what Heym is and open its docs", "Find the opening hours on a long page", "Approve a booking before a website's tool makes it"],
+        tourVisual: "chat-site-tools",
+        docTarget: { categoryId: "reference", slug: "file-analysis", section: "using-a-website", title: "Using a website" },
       },
     }],
   },
@@ -70,12 +83,12 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
   {
     releaseId: "2026.42",
     publishedAt: new Date("2026-12-07T12:00:00Z"),
-    headline: "Approval steps with change requests, files in the AI Assistant, and a browser in Chat you can watch",
+    headline: "Approval steps with change requests, and files in the AI Assistant",
     releaseTour: {
       label: "New in Heym",
       introTitle: "New in this release",
-      introDescription: "Ask a person before a workflow goes on, give the AI Assistant a file and have it build for what is in it, and watch Chat work on a website.",
-      sectionOrder: ["approval-step", "assistant-files", "chat-browse-web"],
+      introDescription: "Ask a person before a workflow goes on, and give the AI Assistant a file and have it build for what is in it.",
+      sectionOrder: ["approval-step", "assistant-files"],
     },
     sections: [{
       id: "approval-step",
@@ -102,19 +115,6 @@ export const RELEASE_REGISTRY: ReleaseEntry[] = [
         useCases: ["Build a workflow from a sample invoice", "Map the columns of a spreadsheet to a data table", "Ask what an error screenshot says"],
         tourVisual: "assistant-files",
         docTarget: { categoryId: "reference", slug: "ai-assistant", title: "AI Assistant" },
-      },
-    }, {
-      id: "chat-browse-web",
-      title: "Watch Chat use a website",
-      blocks: [{
-        type: "prose",
-        markdown: "Ask Chat to do something on a public website: open a page, scroll, search, filter, fill in a form, take a screenshot, or download an image or a file. While it works, the browser shows under the step with a pointer, so you see where it clicks, and one button shows it full screen. Screenshots and downloads are saved to Drive and appear in the reply, without a workflow. Before a form is sent, the browser pauses and shows you what it filled in: approve it, ask for a change, or decline. For a website where you have an account, set up a browser agent: Chat shows how to copy your session cookies, keeps them away from every AI model, and from then on `@name` works there signed in as you. When a page asks for a password or a code, you type it into a form in Heym: it goes straight into the page, and no AI model sees it.",
-      }],
-      tour: {
-        description: "Give Chat a task on a public website and watch it work, with a pointer that shows every click.",
-        useCases: ["Take a screenshot of a pricing page", "Fill in a contact form and check it before it is sent", "Work on a website signed in, with a browser agent"],
-        tourVisual: "chat-browse-web",
-        docTarget: { categoryId: "reference", slug: "file-analysis", title: "File Analysis" },
       },
     }],
   },

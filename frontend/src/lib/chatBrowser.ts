@@ -40,6 +40,7 @@ function parseQuestion(raw: Record<string, unknown>): BrowserQuestion | null {
     inputs: rows(raw.inputs).map((input) => ({ name: text(input?.name), secret: text(input?.secret) })),
     status,
     auto: raw.auto === true,
+    ...(raw.tool === true && { tool: true }),
   };
 }
 

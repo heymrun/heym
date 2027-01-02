@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -448,10 +449,16 @@ class BrowserFormTests(ApprovalListCase):
         )
         self.assertEqual((form.url, form.button), (FORM.url, "Submit"))
         self.assertEqual([(f.name, f.value) for f in form.fields], [("Reference", "42")])
+        self.assertFalse(form.tool)
         self.assertEqual((await self.counted(self.user_id)).total, 1)
         for user_id in (self.colleague_id, self.stranger_id):
             self.assertEqual((await self.listed(user_id)).browser_forms, [])
             self.assertEqual((await self.counted(user_id)).total, 0)
+
+    async def test_a_tool_of_a_website_is_named_as_one(self) -> None:
+        Question(self.chat_id, uuid.uuid4(), self.user_id).open(replace(FORM, tool=True), 60)
+        (form,) = (await self.listed(self.user_id)).browser_forms
+        self.assertEqual((form.tool, form.button), (True, "Submit"))
 
     async def test_it_stands_only_in_the_whole_list_of_what_waits(self) -> None:
         self.question(self.chat_id)

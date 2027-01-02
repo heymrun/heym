@@ -2,8 +2,8 @@ import type { Component } from "vue";
 
 import ApprovalStepTourVisual from "@/features/release-tour/components/visuals/ApprovalStepTourVisual.vue";
 import AssistantFilesTourVisual from "@/features/release-tour/components/visuals/AssistantFilesTourVisual.vue";
-import ChatBrowseWebTourVisual from "@/features/release-tour/components/visuals/ChatBrowseWebTourVisual.vue";
 import ChatOneTimeJobsTourVisual from "@/features/release-tour/components/visuals/ChatOneTimeJobsTourVisual.vue";
+import ChatSiteToolsTourVisual from "@/features/release-tour/components/visuals/ChatSiteToolsTourVisual.vue";
 import FallbackTourVisual from "@/features/release-tour/components/visuals/FallbackTourVisual.vue";
 import GoogleAgentPlatformTourVisual from "@/features/release-tour/components/visuals/GoogleAgentPlatformTourVisual.vue";
 
@@ -11,8 +11,8 @@ import GoogleAgentPlatformTourVisual from "@/features/release-tour/components/vi
 export const TOUR_VISUALS: Record<string, Component> = {
   "approval-step": ApprovalStepTourVisual,
   "assistant-files": AssistantFilesTourVisual,
-  "chat-browse-web": ChatBrowseWebTourVisual,
   "chat-one-time-jobs": ChatOneTimeJobsTourVisual,
+  "chat-site-tools": ChatSiteToolsTourVisual,
   "google-agent-platform": GoogleAgentPlatformTourVisual,
 };
 

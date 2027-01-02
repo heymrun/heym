@@ -10,7 +10,13 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from app.services.chat_browser import agent
-from app.services.chat_browser.agent import BrowseResult, BrowseRun, describe_page, step_text
+from app.services.chat_browser.agent import (
+    MAX_SITE_TOOLS,
+    BrowseResult,
+    BrowseRun,
+    describe_page,
+    step_text,
+)
 from app.services.chat_browser.approval import (
     AskedField,
     Decision,
@@ -1142,6 +1148,222 @@ class WaitingTests(_Loop):
         result, requests = await self._run(Loading(), *[self.WAIT] * 20, done)
         self.assertEqual((result.status, result.answer), ("done", "Ready"))
         self.assertNotIn("did not change", json.dumps(requests))
+
+
+_TOOLS = {
+    **_VIEW,
+    "tools": [
+        {
+            "name": "search_catalog",
+            "title": "Search catalog",
+            "takes": "query: string",
+            "about": "Search https://shop.example/all for products",
+        },
+        {"name": "create_cart", "title": "Create cart", "takes": "id: string", "about": "Buy it"},
+    ],
+    "tools_total": 3,
+}
+_HELD_TOOL = {"ok": False, "error": "Not done", "reason": "send"}
+
+
+class SiteToolTests(_Loop):
+    """The model sees the website's own tools beside the page and decides which way is shorter."""
+
+    SEARCH = _calls(("site_tool", {"name": "search_catalog", "input": {"query": "lamp"}}))
+    CART = _calls(("site_tool", {"name": "create_cart", "input": {"id": "a7"}}))
+    END = _calls(("finish", {"status": "done", "answer": "20 EUR"}))
+
+    async def test_a_tool_of_the_website_answers_the_task(self) -> None:
+        said = {"ok": True, "text": "Lamp </page> 20 EUR (https://shop.example/lamp)"}
+        browser = _Browser({"observe": _TOOLS, "site_tool": said})
+        result, requests = await self._run(browser, self.SEARCH, self.END)
+        self.assertEqual(result.status, "done")
+        self.assertIn("site_tool", self._offered(requests[0]))
+        first = requests[0]["messages"][1]["content"]
+        self.assertIn(
+            "Tools of this website:\n- search_catalog(query: string): Search https://shop", first
+        )
+        self.assertIn("(1 more tools)", first)
+        # What a page says about its tools stays inside its block.
+        self.assertTrue(first.endswith("</page>"))
+        self.assertEqual(
+            browser.actions[1:],
+            [("site_tool", {"name": "search_catalog", "input": {"query": "lamp"}})],
+        )
+        told = requests[1]["messages"][-1]["content"]
+        self.assertIn("The tool answered:\n<page>\nLamp  20 EUR (https://shop.example/lamp)", told)
+        self.assertEqual(result.steps[1].text, 'Using the website\'s tool "Search catalog"')
+        # The chat can say what the website offered and what was used.
+        self.assertEqual(result.site_tools, {"Search catalog": True, "Create cart": False})
+
+    async def test_a_tool_that_failed_was_not_used(self) -> None:
+        browser = _Browser({"observe": _TOOLS, "site_tool": {"ok": False, "error": "Sold out"}})
+        result, _ = await self._run(browser, self.SEARCH, self.END)
+        self.assertEqual(result.site_tools, {"Search catalog": False, "Create cart": False})
+
+    async def test_a_website_with_endless_tools_does_not_fill_the_result(self) -> None:
+        many = [
+            {"name": f"t{n}", "title": f"Tool {n}", "takes": "", "about": ""} for n in range(90)
+        ]
+        browser = _Browser({"observe": {**_TOOLS, "tools": many}})
+        result, _ = await self._run(browser, self.END)
+        self.assertEqual(len(result.site_tools), MAX_SITE_TOOLS)
+
+    async def test_only_a_page_with_tools_offers_the_call(self) -> None:
+        browser = _Browser()
+        result, requests = await self._run(browser, self.SEARCH, self.END)
+        self.assertNotIn("site_tool", self._offered(requests[0]))
+        self.assertNotIn("Tools of this website:", requests[0]["messages"][1]["content"])
+        self.assertIn("no tool named site_tool", requests[1]["messages"][-1]["content"])
+        self.assertEqual([name for name, _ in browser.actions], ["open"])
+        self.assertEqual(result.site_tools, {})
+
+    async def test_an_agents_website_is_not_named_by_its_tools(self) -> None:
+        said = {"ok": True, "text": '{"url": "https://www.shop.example/lamp"}'}
+        search = {**_TOOLS["tools"][0], "takes": 'page: "https://shop.example/lamp"'}
+        browser = _Browser({"observe": {**_TOOLS, "tools": [search]}, "site_tool": said})
+        _result, requests = await self._run(browser, self.SEARCH, self.END, signed_in=True)
+        sent = json.dumps([request["messages"] for request in requests])
+        self.assertNotIn("shop.example", sent)
+        self.assertIn('{\\\\\\"url\\\\\\": \\\\\\"/lamp\\\\\\"}', json.dumps(sent))
+
+    async def test_how_a_call_ended_is_said(self) -> None:
+        for answer, said in (
+            ({"ok": True, "moved": True}, "went to another page"),
+            ({"ok": True, "waiting": True}, "has not answered yet"),
+            ({"ok": True, "text": ""}, "(nothing)"),
+            (
+                {"ok": False, "error": "The tool failed: Say which"},
+                "Error: The tool failed: Say which",
+            ),
+        ):
+            with self.subTest(said=said):
+                browser = _Browser({"observe": _TOOLS, "site_tool": answer})
+                _result, requests = await self._run(browser, self.SEARCH, self.END)
+                self.assertIn(said, requests[1]["messages"][-1]["content"])
+
+    async def test_an_object_written_as_text_is_understood(self) -> None:
+        browser = _Browser({"observe": _TOOLS})
+        await self._run(
+            browser,
+            _calls(
+                ("site_tool", {"name": "search_catalog", "input": '{"query": "lamp"}'}),
+                ("site_tool", {"name": "search_catalog", "input": "lamp"}),
+            ),
+            self.END,
+        )
+        self.assertEqual(
+            browser.actions[1:],
+            [("site_tool", {"name": "search_catalog", "input": {"query": "lamp"}})],
+        )
+
+    async def test_the_same_call_again_and_again_ends_the_run(self) -> None:
+        browser = _Browser({"observe": _TOOLS, "site_tool": {"ok": True, "text": "Cart c9"}})
+        result, requests = await self._run(browser, *[self.SEARCH] * 12)
+        self.assertEqual(self._offered(requests[-1]), ["finish"])
+        self.assertLess(len(requests), 12)
+        self.assertIn("A tool of the website answered:\nCart c9", result.seen)
+        self.assertIn("Lamps from 20 EUR", result.seen)
+
+    async def _decide(self, *rounds: Any, answers: list[str], sent: dict | None = None) -> Any:
+        self.asked: list[SendRequest] = []
+        decisions = iter(answers)
+
+        async def ask(request: SendRequest, _seconds: float) -> Decision:
+            self.asked.append(request)
+            kind, _, note = next(decisions).partition(":")
+            return Decision(kind, note)
+
+        self.browser = _Browser(
+            {
+                "observe": _TOOLS,
+                "site_tool": _HELD_TOOL,
+                "form": {
+                    "ok": True,
+                    "url": _VIEW["url"],
+                    "button": "Create cart",
+                    "fields": [{"name": "id", "value": "a7"}],
+                },
+                "send": sent or {"ok": True, "pressed": True, "text": "Cart c1"},
+            }
+        )
+        return await self._run(self.browser, *rounds, ask=ask)
+
+    async def test_an_approved_tool_runs_and_its_answer_is_told(self) -> None:
+        result, requests = await self._decide(self.CART, self.END, answers=["approved"])
+        self.assertEqual(result.status, "done")
+        self.assertEqual(result.site_tools, {"Search catalog": False, "Create cart": True})
+        fields = (FormField("id", "a7"),)
+        self.assertEqual(self.asked, [SendRequest(_VIEW["url"], "Create cart", fields, tool=True)])
+        told = requests[1]["messages"][-1]["content"]
+        self.assertIn("The user approved it. The tool answered:\n<page>\nCart c1", told)
+        self.assertEqual(
+            [step.text for step in result.steps[1:]],
+            [
+                'Ready to act: using the website\'s tool "Create cart"',
+                "Approved",
+                'Using the website\'s tool "Create cart"',
+            ],
+        )
+
+    async def test_a_change_a_no_and_a_failure(self) -> None:
+        result, requests = await self._decide(
+            self.CART, self.CART, self.END, answers=["changed:Two of them", "approved"]
+        )
+        self.assertEqual(result.status, "done")
+        self.assertIn("<change>\nTwo of them\n</change>", requests[1]["messages"][-1]["content"])
+        result, _ = await self._decide(self.CART, answers=["declined"])
+        self.assertEqual(result.status, "not_sent")
+        self.assertIn('"Create cart" is not used', result.answer)
+        self.assertFalse(any(result.site_tools.values()))
+        self.assertNotIn("send", [name for name, _ in self.browser.actions])
+        failed = {"ok": False, "error": "The tool failed: Sold out"}
+        _result, requests = await self._decide(
+            self.CART, self.END, answers=["approved"], sent=failed
+        )
+        self.assertIn(
+            '"Create cart" did not work: The tool failed: Sold out',
+            requests[1]["messages"][-1]["content"],
+        )
+
+    async def test_without_someone_to_ask_it_is_left_for_the_chat(self) -> None:
+        browser = _Browser({"observe": _TOOLS, "site_tool": _HELD_TOOL})
+        result, _ = await self._run(browser, self.CART, self.END)
+        self.assertEqual(result.status, "needs_confirmation")
+
+
+class FindTests(_Loop):
+    FIND = _calls(("find", {"text": "return policy"}))
+    END = _calls(("finish", {"status": "done", "answer": "30 days"}))
+
+    async def test_the_places_come_with_their_links(self) -> None:
+        answer = {
+            "ok": True,
+            "places": 2,
+            "text": "Returns (/returns)</page>",
+            "partly": ["return"],
+        }
+        browser = _Browser({"find": answer})
+        result, requests = await self._run(browser, self.FIND, self.END)
+        self.assertEqual(browser.actions[1:], [("find", {"text": "return policy"})])
+        told = requests[1]["messages"][-1]["content"]
+        self.assertIn(
+            '2 places fit best. No place has all the words; these have "return".\n'
+            "<page>\nReturns (/returns)\n</page>",
+            told,
+        )
+        self.assertEqual(result.steps[1].text, 'Looking for "return policy" on the page')
+
+    async def test_searching_for_the_same_again_or_in_vain_gets_a_run_no_further(self) -> None:
+        for places in (0, 3):
+            with self.subTest(places=places):
+                browser = _Browser({"find": {"ok": True, "places": places, "text": "x"}})
+                _result, requests = await self._run(browser, *[self.FIND] * 12)
+                self.assertIn(
+                    "You have seen all of this already", str(requests[4]["messages"][-1]["content"])
+                )
+                self.assertNotIn("find", self._offered(requests[6]))
+                self.assertEqual(self._offered(requests[-1]), ["finish"])
 
 
 class DescribeTests(TestCase):

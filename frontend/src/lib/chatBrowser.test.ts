@@ -102,6 +102,7 @@ describe("parseBrowserEvent", () => {
       },
     });
     expect(parseBrowserEvent({ ...QUESTION, status: "approved", auto: true })).toMatchObject({ question: { auto: true } });
+    expect(parseBrowserEvent({ ...QUESTION, status: "waiting", tool: true })).toMatchObject({ question: { tool: true } });
     expect(parseBrowserEvent({ ...QUESTION, status: "sent" })).toBeNull();
     expect(parseBrowserEvent({ ...QUESTION, status: "waiting", question_id: "../1" })).toBeNull();
   });
