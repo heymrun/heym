@@ -49,18 +49,19 @@ function cardClass(edit: WorkflowEdit): string {
     </div>
 
     <div class="space-y-2 max-h-[600px] overflow-y-auto pr-2">
+      <!-- The whole card chooses the version, its comment included. The button inside is for the keyboard. -->
       <div
         v-for="edit in edits"
         :key="edit.version_number"
-        class="rounded-lg border transition-all duration-200 hover:border-primary/40"
+        class="cursor-pointer rounded-lg border transition-all duration-200 hover:border-primary/40"
         :class="cardClass(edit)"
         :data-testid="`edit-history-version-${edit.version_number}`"
+        @click="emit('select', edit.version_number)"
       >
         <button
           type="button"
           class="w-full rounded-t-lg p-3 pb-2 text-left"
           :aria-pressed="edit.version_number === selectedVersion"
-          @click="emit('select', edit.version_number)"
         >
           <span class="flex items-center gap-2 mb-1">
             <GitBranch class="w-4 h-4 text-muted-foreground shrink-0" />

@@ -4,6 +4,7 @@ import { MessageSquare, Pencil } from "lucide-vue-next";
 
 import Button from "@/components/ui/Button.vue";
 import Textarea from "@/components/ui/Textarea.vue";
+import { commentAuthor, commentPreview } from "@/lib/workflowEditComment";
 import type { WorkflowEdit } from "@/types/workflow";
 
 interface Props {
@@ -23,12 +24,7 @@ const draft = ref("");
 const field = ref<InstanceType<typeof Textarea> | null>(null);
 
 const tooLong = computed(() => draft.value.length > MAX_LENGTH);
-/** Named only when somebody else than the editor of the version wrote the comment. */
-const author = computed(() =>
-  props.edit.comment_by && props.edit.comment_by.id !== props.edit.edited_by?.id
-    ? props.edit.comment_by.name
-    : null,
-);
+const author = computed(() => commentAuthor(props.edit));
 
 async function startEditing(): Promise<void> {
   draft.value = props.edit.comment ?? "";
@@ -99,7 +95,7 @@ async function submit(): Promise<void> {
         class="whitespace-pre-wrap break-words"
         data-testid="edit-history-comment-text"
       >
-        {{ edit.comment }}
+        {{ commentPreview(edit.comment) }}
       </p>
       <p
         v-if="author"

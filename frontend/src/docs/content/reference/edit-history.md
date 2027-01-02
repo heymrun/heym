@@ -28,6 +28,8 @@ Write a comment to remember what a version changed and why. Comments are optiona
 1. Click **Add a comment** under a version. **Current** takes one too, and it stays with that version after the next save.
 2. Write up to 2,000 characters and click **Save**.
 
+The list shows the first 200 characters of a comment. Click the version, or the comment itself, to read the whole text above **Changes**, where you can fold it away and open it again.
+
 Click the pencil to change a comment. Save it empty to remove it.
 
 - Everyone with **Write** access can add and change comments. With **Read** access you can only read them.

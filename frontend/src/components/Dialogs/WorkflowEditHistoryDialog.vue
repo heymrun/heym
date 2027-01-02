@@ -19,6 +19,7 @@ import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import { workflowApi } from "@/services/api";
 import { useWorkflowStore } from "@/stores/workflow";
+import WorkflowEditCommentDetail from "@/components/Dialogs/WorkflowEditCommentDetail.vue";
 import WorkflowEditHistoryList from "@/components/Dialogs/WorkflowEditHistoryList.vue";
 import WorkflowVersionPreviewDialog from "@/components/Dialogs/WorkflowVersionPreviewDialog.vue";
 import type {
@@ -209,6 +210,8 @@ async function loadDiff(edit: WorkflowEdit | null): Promise<void> {
 }
 
 function selectVersion(versionNumber: number): void {
+  // A click into the comment field of the chosen version must not fold its changes.
+  if (versionNumber === selectedNumber.value) return;
   selectedNumber.value = versionNumber;
   expandedChanges.value = new Set();
 }
@@ -422,7 +425,9 @@ async function clearVersionHistory(): Promise<void> {
           @load-more="loadMore"
         />
 
-        <div class="space-y-4">
+        <div class="min-w-0 space-y-4">
+          <WorkflowEditCommentDetail :edit="selectedEdit" />
+
           <div class="flex items-center justify-between">
             <h3 class="text-sm font-semibold">
               Changes

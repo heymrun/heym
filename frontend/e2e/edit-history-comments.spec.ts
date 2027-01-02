@@ -79,6 +79,55 @@ test("names who saved each version and keeps an optional comment", async ({ page
   }
 });
 
+test("a click on a comment chooses its version and shows the whole text above the changes", async ({
+  page,
+}) => {
+  const workflow = await createWorkflow(page, `Edit History Long ${Date.now()}`);
+  const comment = `${"Long reason ".repeat(20)}\nlast line`;
+  try {
+    await saveNode(page, workflow.id, "first");
+    await saveNode(page, workflow.id, "second");
+    await expectOk(
+      await page.request.put(`/api/workflows/${workflow.id}/edits/2/comment`, {
+        data: { comment },
+      }),
+    );
+    await openEditHistory(page, workflow.id);
+
+    const detail = page.getByTestId("edit-history-comment-detail");
+    await expect(page.getByText("This is the current version")).toBeVisible();
+    await expect(detail).toHaveCount(0);
+
+    const preview = page.getByTestId("edit-history-version-2").getByTestId("edit-history-comment-text");
+    await expect(preview).toHaveText(`${comment.slice(0, 200).trimEnd()}...`);
+    await preview.click();
+    await expect(page.getByText("Nodes (1)")).toBeVisible();
+    await expect(detail).toContainText("last line");
+
+    const commentBox = await detail.boundingBox();
+    const changesBox = await page.getByRole("heading", { name: "Changes" }).boundingBox();
+    expect(commentBox?.y ?? 0).toBeLessThan(changesBox?.y ?? 0);
+
+    const toggle = detail.getByRole("button", { name: "Comment" });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(detail).not.toContainText("last line");
+    await toggle.click();
+    await expect(detail).toContainText("last line");
+
+    // Editing starts from the whole text, and a click into the field keeps open changes open.
+    await page.locator("[data-change-id='node-input']").getByRole("button").click();
+    await expect(page.getByText("Changed Fields:")).toBeVisible();
+    await page.getByRole("button", { name: "Edit comment" }).click();
+    const field = page.getByLabel("Comment", { exact: true });
+    await expect(field).toHaveValue(comment);
+    await field.click();
+    await expect(page.getByText("Changed Fields:")).toBeVisible();
+  } finally {
+    await deleteWorkflow(page, workflow.id);
+  }
+});
+
 test("clearing the history keeps the number of edits", async ({ page }) => {
   const workflow = await createWorkflow(page, `Edit History Clear ${Date.now()}`);
   try {

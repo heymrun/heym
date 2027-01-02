@@ -36,6 +36,7 @@ New table `workflow_edits`, one small row per version of a workflow. Row N descr
 
 - The list comes from `/edits`, 50 at a time. Name and time are those of the save that produced the version.
 - A comment is written and edited in the list, also on Current. Read-only users see it without the edit controls.
+- The list shows the first 200 characters. A click anywhere on a version chooses it, and its whole comment stands above Changes, folded and unfolded with its header.
 - A version whose graph is gone says so and offers no Preview or Revert.
 - The graph of one version is loaded for Preview only. Before, opening the dialog loaded 50 graphs.
 
